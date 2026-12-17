@@ -1,5 +1,17 @@
 # Changelog
 
+## M1.3 — accepted (2026-12-17)
+
+- **Core acceptance passed on real DSH Desktop** with `deepseek-flash`: five consecutive tutor turns in one dedicated per-course `learning-tutor` session. First turn input context **11,152 tokens** with `cacheRead=0`, down from the M1.2 baseline **131,469** (**−91.52%**, meeting <30,000 and ≥70% targets); later turns reused the same session (cacheRead 12,032 → 16,128) for follow-up and code questions. See `m1.3-final-acceptance/`.
+- Course Author and Learning Tutor contexts are separated: learning questions no longer run in the course-author/main session; tutor has its own preset (persona/time-context/compaction only), session mapping, history and streaming binding. Per-course mapping is scoped by hashed profile key + stable course ID; one tutor session is created lazily only on the first real send, shared by full-width and right-sidebar entries, and restored on revisit.
+- Added budgeted local context builder: user question and explicit selection are preserved (explicit over-limit errors, never silent truncation); Markdown gets owning paragraph, heading and adjacent paragraphs; code gets filename, language, actual line numbers, enclosing function signature/body and variable definitions; plain questions use only the active section or a bounded code excerpt. No full lesson/code/handoff/authoring history injection.
+- Tuned generation prompts in Skill v4 (`course-author-m1.3-v4`): inline teaching-consistency self-check, compact handoff and shorter final replies. No automatic per-lesson worker or independent review Agent.
+- Stop safety: only a plugin-owned, claimed generation whose latest durable user turn carries this plugin's requestId may call session-level cancel; shared/unknown/other-task turns fall back to pause-only and report honestly. Stale requestId/attemptId rejection retained.
+- Build diagnostics: plugin version, shared Host/Client build ID, protocol version and hashed profile key behind a technical details entry.
+- Fixed two real renderer-freeze defects: do not attach a tutor session merely on course open; break the `retain → session-list update → restore effect → retain` feedback loop with a ref-only list check and in-flight attach dedupe; stabilize observable subscriptions and wait for session readiness/plain input phase before sending.
+- Tests: **18 files / 106 tests**; `npm run check` passes. Real acceptance build `4f46874-dirty-ce37cb6d` contains the same final code; screenshots and raw usage are in `m1.3-final-acceptance/`. Merged locally to main; no push, tag or publish.
+- Follow-up validation before community release (not claimed complete): real cross-course/cross-profile isolation, real cancel and send-failure recovery, preset/global tool permission restrictions, long-course generation efficiency, Skill v4 real teaching quality, and full light/dark visual acceptance.
+
 ## Unreleased — M1.2 real DSH Desktop acceptance
 
 - Real `course-author` preset session generated a complete three-lesson Embedding course with `deepseek-flash`; owner UI confirmed outline, stored natural-language style feedback, stopped/resumed remaining generation, previewed, saved into `courses/embedding-numpy`, and read all lessons/code/split/tutor Q&A in light and dark themes.

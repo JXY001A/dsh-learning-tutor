@@ -61,16 +61,18 @@ Client 一共注册了四个界面座位（slot）：
 
 两个入口最终都渲染 `LessonReader`，但**会话来源不同**：
 
-- 右侧栏 tab 是 session-scoped，DSH 会传入 session 的 `useChat` / `useInput` / `inputActions`。
-- `main` 是 root-scoped，不自动带 session。`LearningMainPage` 从当前选中的会话 id（`dsh.sessions.current`，没有时从 `sessions` 的 `mainView` 保留项找）开始，`sessions.retain(...)` 保留会话，再通过 `uiSession.bindingSource(reference)` 取得 `chat` / `input` / `inputActions`，桥接给同一个 `LessonReader`。
+- 右侧栏 tab 与全宽 `main` 均不再把 DSH 传入的当前会话 `useChat` / `useInput` / `inputActions` 当作学习助教上下文。两者都通过 `LearningMainPage` / `LearningTutorTab` → 同一个 `TutorWorkspace` → `useTutorSession`，按 `profileKey::courseId` 查找或懒创建独立 `learning-tutor` 会话，再 `retain` + `uiSession.bindingSource(reference)` 取真实 chat/input/inputActions；没有主会话/作者历史回退。
+- 创建时机：打开课程/切章/仅展开空抽屉不创建；首次真实发送才创建。`retain` 会更新 session 列表（`retainedBy`），恢复 effect 不得依赖该列表，且 attach 要有 in-flight 去重；否则会出现真实 Renderer 无限更新并卡死。mapping/订阅与卡死修复细节见 `m1.3-final-acceptance/SESSION_ISOLATION.md` 与 `INCIDENT_FREEZE.md`。
 
 ```text
 左侧「学习教程」 → sidebar.panellist(id=lesson-reader)
            └────→ main(key=lesson-reader)
-                     └─ LearningMainPage（绑定当前会话）
-                                  └─ LessonReader ─┐
-右侧栏 tab → sidebar.right.pane.tab(kind=...)        ├─ 同一套阅读器
-                     └─ LessonReader ────────────────┘
+                     └─ LearningMainPage ─┐
+右侧栏 tab → sidebar.right.pane.tab(kind=...)  ├─ 同一套 TutorWorkspace/useTutorSession
+                     └─ LearningTutorTab ──┘        │
+                                                    ├─ profileKey::courseId 映射
+                                                    ├─ 独立 learning-tutor 会话（首次真实发送时创建）
+                                                    └─ LessonReader / TutorDrawer（局部上下文 + 独立历史）
 ```
 
 ## 4. 数据与交互流
@@ -81,7 +83,7 @@ sequenceDiagram
     participant C as Client (React + Zustand)
     participant H as Host 路由
     participant F as 统一学习库
-    participant S as 当前 DSH 会话
+    participant T as 独立学习助教会话 (learning-tutor)
 
     U->>C: 打开课程
     C->>H: GET /dsh-learning-tutor/library.json
@@ -92,18 +94,19 @@ sequenceDiagram
     C->>C: Zustand 保存 load / lessonId / view
     C->>C: react-markdown + remark-gfm + remark-math + rehype-katex
     U->>C: 在讲义 / 代码中划选文本
-    C->>S: inputActions.insertQuote(带【学习教程助教】的引用与问题)
-    C->>S: inputActions.submit()
-    S-->>C: useChat snapshot（user / assistant 节点与流式 partial）
-    C->>C: 只保留带标记的助教线程
-    C-->>U: TutorDrawer 展示回答；不另开会话，不另调模型
+    Note over C: 打开课程不 attach；首次真实发送才创建/恢复
+    C->>T: sessions.create({agentPreset:"learning-tutor"})（无映射时）
+    C->>T: retain(..., {facets:{conversation:true}}) + bindingSource
+    C->>T: 构造局部上下文后 inputActions.insertQuote() / submit()
+    T-->>C: chat / input observable snapshots（流式 partial 与历史）
+    C-->>U: TutorDrawer 展示独立学习会话；主/作者会话不接收学习问题
 ```
 
 数据职责：
 
 - **Host** 负责校验 Course Pack v1、按课程隔离读取学习库并响应；还提供版本号、旧版导入预览与 owner 确认的复制导入路由。`webServer` 是它唯一声明的 Host service；`ctx.effect` 保证路由随插件销毁而注销。
 - **Client** 负责全部渲染和交互；`Zustand` 保存当前阅读器实例的 `load / lessonId / view / ask / aiOpen / splitRatio` 等状态。
-- 课程和会话不进入同一个 store：课程快照由插件自己 fetch；chat / input 仍是宿主的 snapshot，store 只记录发问结果与当前引用。
+- 课程和会话不进入同一个 store：课程快照由插件自己 fetch；学习助教的 chat / input 来自独立的 `learning-tutor` 会话 snapshot，store 只记录发问结果与当前引用。
 - 浏览器到 Host 的地址由 `src/client/lib/lessons.ts` 的 `routeUrl()` 统一生成：普通 `http(s)` 页面用同源 URL，Desktop 的 `dsh-app://` 页面也用同源 URL（走 DSH 的协议桥），不能直接访问另一个 origin。
 - 学习库根目录默认 `$DSH_HOME/data/learning-tutor/<profileName>/`（可用 `DSH_LEARNING_TUTOR_LIBRARY_DIR` 覆盖）；旧版课程只在用户触发导入预览时读取，导入成功后写入 `courses/<courseId>/`。
 
@@ -176,13 +179,10 @@ window.__ModuleLoader__.load({
 ### 6.4 会话能力（本插件的特殊必要条件）
 
 - `sidebar.panellist` 的 `id` 与 `main` 的 `key` 对应，才能从左导航开到主面板。
-- `main` 是 root-scoped，不会自动获得 session。要发送问题，必须走：
-  - 当前 session id →
-  - `sessions.retain(id, { source: 'mainView', facets: { conversation: true } })` →
-  - `uiSession.bindingSource(reference)` →
-  - snapshot 里的 `hooks.chat` / `hooks.input` / `props.inputActions`。
-- 提问不自己创建会话、不调用第二个模型；用 `inputActions.insertQuote()` + `submit()` 把带标记的引用和问题交给当前 DSH 会话，再用 `useChat` 只读展示带标记的线程。
-- 发问前要检查输入状态：必须为 `plain`、没有草稿和附件，避免覆盖用户正在写的内容；发送过程要有提交锁。
+- 学习助教使用独立 `learning-tutor` preset 与每课程独立普通会话；`main` 是 root-scoped，不继承主会话。两条入口（全宽与右栏）共用 `useTutorSession` / `TutorWorkspace`：本地映射 key 为 `profileKey::courseId`，首次真正发送才创建，打开课程/抽屉只恢复已有会话，不产生空聊天记录。
+- 绑定真实会话必须走：`sessions.retain(id, { source: 'lessonTutor', facets: { conversation: true } })` → 等待 `reference.ready` → `uiSession.bindingSource(reference)` → snapshot 的 `hooks.chat` / `hooks.input` / `props.inputActions`，并等待输入 `phase === 'plain'` 再提交。不要把 `retain` 会改变的 session 列表放进 attach/restore 依赖，也不能每次渲染重新创建订阅闭包，否则会触发真实 Renderer 卡死。
+- 发问前由 `buildTutorPrompt` 只构造局部预算上下文（问题、主动划选、当前章节/函数及定义、邻段/附近代码、课程/课标题与目标）；明确超限时保留输入并提示，不静默截断。用户问题进入独立 tutor 会话，不调用课程作者或主会话，不另调第二个模型。
+- 提交锁、创建中切换课程保护、失败保留输入、失效映射重建、并发生成去重均在 Client 侧；取消 API 只在插件独占且 durable event 证明当前 turn 归属本插件请求时调用，否则仅安全暂停。
 
 ### 6.5 Locale、图标和安装
 
@@ -197,7 +197,7 @@ window.__ModuleLoader__.load({
 - Client：Vite 6 → `dist/client.js`；生产构建必须验证模块包装和外部依赖白名单。
 - 改完 `package.json` 的 exports 或 bundle 路径后，**DSH 不会只凭页面刷新就重新读取 manifest**：停用再启用插件行，或重启 DSH。然后刷新页面验证。
 - 调试时可用 `cordis_inspect` 的 Client `Slots.listSubTree` 查看 slot 的 owner props / registration 字段；在 DSH 打开 DevTools 查看 Console。
-- 仓库自检：`pnpm check`（typecheck、lint、26 个测试、build、产物检查）；安装后最好再做一次真实 DSH 冒烟（本插件已验证：总览 → 讲义 → 代码 → 分屏、右侧栏、AI 抽屉）。
+- 仓库自检：`npm run check`（typecheck、lint、18 文件/106 测试、build、产物检查）；改代码后需重新构建并重新启用插件行加载新 bundle。M1.3 真实验收见 [m1.3-final-acceptance/REPORT.md](../m1.3-final-acceptance/REPORT.md)。
 
 ## 7. 最小接入骨架
 

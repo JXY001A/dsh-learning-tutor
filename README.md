@@ -32,8 +32,8 @@
 - **课程作者（M1.2）**：主会话加载 `course-author` Skill；对应 `course-author` Agent preset 也可在新建会话时选择。Host 提供 8 个 `course_*` 工具：创建草稿、读取草稿、保存大纲、认领/写入第一课、认领/写入后续课、只读质量检查 `course_validate_draft`；确认、开始后续课和保存到学习库均为 owner-only 路由，没有对应 Agent 工具。学习库首页草稿卡展示完整大纲、每课生成进度、确认/继续/新建会话、预览完整草稿和「保存到学习库」按钮。未保存草稿及生成中的课时只在 `.drafts/` 和只读预览中，不会半发布到 `courses/`。
 - **旧版导入（M0）**：学习库首页的「导入旧版课程」先展示预览，确认后才能复制为 Course Pack；不会修改原目录。
 - **阅读工作台**：52px 顶栏、可折叠章节目录、Markdown 讲义、参考代码、可拖动分屏对照。
-- **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把引用与问题送入当前 DSH 会话。
-- **AI 助教抽屉**：展示当前会话中由本插件发起的真实提问、流式回答和追问；提示词带 `【学习教程助教】` 标记以区分普通对话。
+- **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把带局部上下文的引用与问题送入该课程独立的 `learning-tutor` 会话。
+- **AI 助教抽屉**：展示该课程独立学习会话的历史、流式回答与追问；首次真正发送时才创建会话，全宽与右栏共用同一映射。局部上下文有字符预算，不注入整篇讲义、Handoff 或课程作者历史。
 - **主题**：跟随 DSH 的浅色 / 深色主题信号，不改宿主主题。
 - **Markdown / 数学**：GFM 表格、任务列表、代码块、表格、引用、`<details>` 折叠块、行内公式和块级公式；公式由 KaTeX 渲染。
 
@@ -117,8 +117,8 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 
 1. 点击左侧导航的 **学习教程**。
 2. 在学习库首页选择课程和课时，或从右侧栏的 **学习教程** 标签页进入。
-3. 选中讲义文字或代码，点击浮出的 **问助教**；问题会进入当前 DSH 会话的输入队列，由会话里的真实助教回答。
-4. 在讲义右侧打开 **AI 助教** 抽屉，可以看到本插件发出的问题和回答；也可以直接继续追问。
+3. 选中讲义文字或代码，点击浮出的 **问助教**；问题会进入该课程独立的 `learning-tutor` 会话，由助教结合当前课程局部上下文回答。
+4. 在讲义右侧打开 **AI 助教** 抽屉，可以恢复该课程已有学习对话并继续追问；右栏与全宽入口共用同一学习会话。
 
 全宽学习页和右侧栏标签共用同一个 `LessonReader`。全宽页通过当前选中的 DSH 会话桥接 `useChat` / `useInput` / `inputActions`，所以两种入口都能向真实会话提问。
 
@@ -205,8 +205,8 @@ icon.svg                   插件图标
 - 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。
 - 旧版目录（默认 `~/Desktop/learn-embedding`）只在用户点「导入旧版课程」时读取并预览；导入是复制，不修改原目录。
 - Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1 的 owner-only POST `/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`、`/author/generate-remaining`、`/author/publish`（保存必须 `confirm:true`），以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。`/author/continue` 会按草稿阶段续跑第一课或剩余课程；`/author/rebind` 也适用于两个阶段。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
-- AI 面板不建立独立会话，也不调用额外模型；它读取当前会话已有消息，并通过现有输入动作让助教在当前会话回答。
-- 插件发出的提问带可见标记 `【学习教程助教】`；AI 抽屉只展示带该标记的提问及其后连续的助手正文。在主聊天里直接发送的消息不会进入该抽屉。
+- AI 面板使用独立 `learning-tutor` 会话（不是当前主会话）：按 `profileKey::courseId` 映射，首次发送时懒创建，切换/返回课程恢复原学习对话；不向主会话或课程作者会话发送学习问题，也不调用额外模型。
+- 每个提问带 `【学习教程助教】` 标记与预算化局部上下文（当前章节/所选段落/函数定义等）；AI 抽屉仅展示该独立学习会话的线程。取消/停止只对 plugins 独占且可证明归属的生成会话生效，否则安全暂停。
 
 ## 行为说明与限制
 
