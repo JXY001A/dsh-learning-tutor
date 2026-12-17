@@ -134,7 +134,7 @@ ROADMAP.md            后续方向
 - **编程优先**：先做编程课程；后续再扩展到其它主题。
 - **统一学习库**：不再读死某个桌面目录；旧版课程与新生成课程都进统一学习库，历史课程通过迁移 / 导入流程进入。
 
-具体交互见 [ROADMAP.md](ROADMAP.md) 与 [`docs/design/`](docs/design/) 的两张讨论稿。设计稿中的「课程生成 / 历史课程导入」目前**尚未实现**，以本 README 上半部分的当前能力为准。
+具体交互见 [ROADMAP.md](ROADMAP.md) 与 [`docs/design/`](docs/design/) 的两张讨论稿。完整的目标、决策、协议草案、风险与待审计问题见 [docs/PRODUCT_PLAN_FOR_REVIEW.md](docs/PRODUCT_PLAN_FOR_REVIEW.md)。设计稿中的「课程生成 / 历史课程导入」目前**尚未实现**，以本 README 上半部分的当前能力为准。
 
 ## License
 
