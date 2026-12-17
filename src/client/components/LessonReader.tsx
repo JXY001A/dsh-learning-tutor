@@ -1,7 +1,7 @@
 import * as Tooltip from '@radix-ui/react-tooltip'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { LessonWorkspace } from '@/client/components/LessonWorkspace'
-import type { MainPageProps, SessionBindingSnapshot, SessionBindingSource, SessionsSnapshot } from '@/client/dsh'
+import type { MainPageProps, SessionBindingSnapshot, SessionBindingSource, SessionReference, SessionsSnapshot } from '@/client/dsh'
 import { I18nProvider } from '@/client/i18n/context'
 import { loadDiagnostics } from '@/client/lib/lessons'
 import { createWorkspaceStore, type WorkspaceStore } from '@/client/store/workspace'
@@ -18,6 +18,7 @@ export interface LessonReaderProps {
   requestTutorActions?: () => Promise<InputActions>
   standalone?: boolean
   onCourseChange?: (courseId: string | null, title?: string) => void
+  onTutorOpenChange?: (open: boolean) => void
   tutorIssue?: string | null
 }
 
@@ -36,6 +37,7 @@ export function LessonReader(props: LessonReaderProps) {
             requestTutorActions={props.requestTutorActions}
             standalone={props.standalone}
             onCourseChange={props.onCourseChange}
+            onTutorOpenChange={props.onTutorOpenChange}
             tutorIssue={props.tutorIssue}
           />
         </Tooltip.Provider>
@@ -140,7 +142,7 @@ export async function ensureTutorSession(api: MainPageProps['api'], key: string,
 interface TutorBinding {
   courseId: string
   sessionId: string
-  reference: { release: () => void }
+  reference: SessionReference
   source: SessionBindingSource
 }
 
@@ -151,7 +153,13 @@ class TutorAttachError extends Error {
 
 function actionsFrom(snapshot: SessionBindingSnapshot | undefined): InputActions | null {
   const actions = snapshot?.props?.inputActions
-  return snapshot?.hooks?.chat !== undefined && snapshot?.hooks?.input !== undefined && actions !== undefined && actions !== null ? actions : null
+  if (snapshot?.hooks?.chat === undefined || snapshot?.hooks?.input === undefined || actions === undefined || actions === null) return null
+  // InputActions are only safe to drive once the retained session has opened and the composer is ready to accept a quote.
+  try {
+    const input = snapshot.hooks.input.getSnapshot()
+    if (input?.phase !== undefined && input.phase !== 'plain') return null
+  } catch { return null }
+  return actions
 }
 
 function waitForActions(source: SessionBindingSource, timeoutMs = 6000): Promise<InputActions> {
@@ -189,7 +197,7 @@ interface TutorRegistration {
  * existing mapped session on course open; a new DSH session is created exclusively by requestActions
  * on the first real send.
  */
-function useTutorSession(api: MainPageProps['api'], courseId: string | null, courseTitle: string, list: SessionsSnapshot | null | undefined): TutorRegistration {
+function useTutorSession(api: MainPageProps['api'], courseId: string | null, courseTitle: string, list: SessionsSnapshot | null | undefined, enabled: boolean): TutorRegistration {
   const [profileKey, setProfileKey] = useState<string | null>(null)
   const [binding, setBinding] = useState<TutorBinding | null>(null)
   const [creating, setCreating] = useState(false)
@@ -223,7 +231,7 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
   const attach = useCallback(async (sessionId: string, courseIdAt: string): Promise<TutorBinding> => {
     const current = bindingRef.current
     if (current !== null && current.courseId === courseIdAt && current.sessionId === sessionId) return current
-    let reference: { release: () => void }
+    let reference: SessionReference
     try {
       reference = api.sessions.retain(sessionId, { source: 'lessonTutor', facets: { conversation: true } })
     } catch (error) {
@@ -239,7 +247,18 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
     const switched = () => activeCourseRef.current !== courseIdAt
     if (switched()) { try { reference.release() } catch { /* ignore */ } throw new TutorAttachError('course-switched', '课程已切换') }
     try {
-      await waitForActions(source)
+      // `retain` starts opening the session asynchronously. Wait for its real ready promise before touching input actions,
+      // otherwise a newly created tutor session can briefly appear bound while its composer is still cold.
+      if (reference.ready !== undefined) {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          await Promise.race([
+            reference.ready,
+            new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new TutorAttachError('binding-timeout', '助教会话打开超时，请重试。')), 6000) }),
+          ])
+        } finally { if (timer !== undefined) clearTimeout(timer) }
+      }
+      await waitForActions(source, 8000)
     } catch (error) {
       try { reference.release() } catch { /* ignore */ }
       throw error
@@ -256,7 +275,7 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
 
   // Restore an existing tutor conversation when its course is reopened. Never create here.
   useEffect(() => {
-    if (courseId === null || profileKey === null) return undefined
+    if (!enabled || courseId === null || profileKey === null) return undefined
     const key = tutorMappingKey(profileKey, courseId)
     const entry = readStore()[key]
     if (entry === undefined) return undefined
@@ -274,7 +293,7 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
       setIssue('无法恢复该课程的学习助教会话：' + messageOf(error))
     })
     return () => { cancelled = true }
-  }, [courseId, profileKey, known, attach])
+  }, [enabled, courseId, profileKey, known, attach])
 
   const requestActions = useCallback(async (): Promise<InputActions> => {
     const targetCourse = courseId
@@ -344,33 +363,30 @@ const EMPTY_INPUT_SNAPSHOT: InputSnapshot = { phase: 'plain', draft: '', attachm
 const EMPTY_CHAT_STORE: ChatStore = { subscribe: () => () => undefined, getSnapshot: () => EMPTY_CHAT_SNAPSHOT }
 const EMPTY_INPUT_STORE: InputStore = { subscribe: () => () => undefined, getSnapshot: () => EMPTY_INPUT_SNAPSHOT }
 
-function TutorBoundReader(props: { t: MainPageProps['t']; source: SessionBindingSource | null; onCourseChange: (courseId: string | null, title?: string) => void; tutorIssue: string | null; requestTutorActions: () => Promise<InputActions> }) {
+type ObservableLike<T> = { subscribe: (listener: () => void) => () => void; getSnapshot: () => T | null | undefined }
+
+function makeSelectorHook<T>(source: ObservableLike<T>, fallback: T): SnapshotHook<T> {
+  // Mirrors DSH's bindSnapshotSelector: capture subscribe/getSnapshot once per observable so React never
+  // resubscribes merely because its parent re-rendered. Re-subscribing DSH conversation targets on every
+  // render can trigger their activation path and trap the renderer in an update loop.
+  const subscribe = (listener: () => void) => source.subscribe(listener)
+  const getSnapshot = () => source.getSnapshot() ?? fallback
+  return function useSelector<S>(selector: (value: T) => S): S {
+    return selector(useSyncExternalStore(subscribe, getSnapshot, getSnapshot))
+  }
+}
+
+function TutorBoundReader(props: { t: MainPageProps['t']; source: SessionBindingSource | null; onCourseChange: (courseId: string | null, title?: string) => void; onTutorOpenChange: (open: boolean) => void; tutorIssue: string | null; requestTutorActions: () => Promise<InputActions> }) {
   const source = props.source ?? EMPTY_SOURCE
-  const snapshot = useSyncExternalStore(
-    callback => source.subscribe(callback),
-    () => source.getSnapshot(),
-    () => source.getSnapshot(),
-  )
+  const subscribeSource = useCallback((callback: () => void) => source.subscribe(callback), [source])
+  const getSourceSnapshot = useCallback(() => source.getSnapshot(), [source])
+  const snapshot = useSyncExternalStore(subscribeSource, getSourceSnapshot, getSourceSnapshot)
   const hooks = snapshot?.hooks ?? null
   const inputActions = snapshot?.props?.inputActions ?? undefined
   const chat = hooks?.chat ?? EMPTY_CHAT_STORE
   const input = hooks?.input ?? EMPTY_INPUT_STORE
-  const useChat: SnapshotHook<ChatSnapshot> = selector => {
-    const value = useSyncExternalStore(
-      callback => chat.subscribe(callback),
-      () => chat.getSnapshot(),
-      () => chat.getSnapshot(),
-    )
-    return selector((value ?? EMPTY_CHAT_SNAPSHOT) as ChatSnapshot)
-  }
-  const useInput: SnapshotHook<InputSnapshot> = selector => {
-    const value = useSyncExternalStore(
-      callback => input.subscribe(callback),
-      () => input.getSnapshot(),
-      () => input.getSnapshot(),
-    )
-    return selector((value ?? EMPTY_INPUT_SNAPSHOT) as InputSnapshot)
-  }
+  const useChat = useMemo<SnapshotHook<ChatSnapshot>>(() => makeSelectorHook<ChatSnapshot>(chat, EMPTY_CHAT_SNAPSHOT), [chat])
+  const useInput = useMemo<SnapshotHook<InputSnapshot>>(() => makeSelectorHook<InputSnapshot>(input, EMPTY_INPUT_SNAPSHOT), [input])
   return (
     <>
       {props.tutorIssue === null ? null : <div role="alert" style={{ position: 'fixed', top: 8, right: 8, zIndex: 9999 }} className="lr-draftActionError">{props.tutorIssue}</div>}
@@ -382,6 +398,7 @@ function TutorBoundReader(props: { t: MainPageProps['t']; source: SessionBinding
         requestTutorActions={props.requestTutorActions}
         standalone
         onCourseChange={props.onCourseChange}
+        onTutorOpenChange={props.onTutorOpenChange}
         tutorIssue={props.tutorIssue}
       />
     </>
@@ -392,15 +409,20 @@ function TutorWorkspace(props: MainPageProps & { courseList?: SessionsSnapshot |
   const t = props.t
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null)
   const [activeTitle, setActiveTitle] = useState('')
+  const [tutorOpen, setTutorOpen] = useState(false)
   const handleCourse = useCallback((courseId: string | null, title?: string) => {
     setActiveCourseId(courseId)
     if (courseId !== null) setActiveTitle(title && title !== '' ? title : courseId)
   }, [])
-  const tutor = useTutorSession(props.api, activeCourseId, activeTitle, props.courseList)
+  const handleTutorOpen = useCallback((open: boolean) => {
+    setTutorOpen(open && activeCourseId !== null)
+  }, [activeCourseId])
+  useEffect(() => { setTutorOpen(false) }, [activeCourseId])
+  const tutor = useTutorSession(props.api, activeCourseId, activeTitle, props.courseList, tutorOpen)
   useEffect(() => {
     if (tutor.issue !== null) console.warn('dsh-learning-tutor: dedicated tutor session unavailable', tutor.issue)
   }, [tutor.issue])
-  return <TutorBoundReader t={t} source={tutor.binding?.source ?? null} onCourseChange={handleCourse} tutorIssue={tutor.issue} requestTutorActions={tutor.requestActions} />
+  return <TutorBoundReader t={t} source={tutor.binding?.source ?? null} onCourseChange={handleCourse} onTutorOpenChange={handleTutorOpen} tutorIssue={tutor.issue} requestTutorActions={tutor.requestActions} />
 }
 
 const EMPTY_SESSIONS: SessionsSnapshot = { byId: {} }

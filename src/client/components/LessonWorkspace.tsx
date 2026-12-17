@@ -54,6 +54,7 @@ interface LessonWorkspaceProps {
   requestTutorActions?: () => Promise<InputActions>
   standalone?: boolean
   onCourseChange?: (courseId: string | null, title?: string) => void
+  onTutorOpenChange?: (open: boolean) => void
   tutorIssue?: string | null
 }
 
@@ -72,6 +73,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const reloadTick = useWorkspace(state => state.reloadTick)
   const lessonId = useWorkspace(state => state.lessonId)
   const view = useWorkspace(state => state.view)
+  const aiOpen = useWorkspace(state => state.aiOpen)
   const ask = useWorkspace(state => state.ask)
   const notice = useWorkspace(state => state.notice)
   const splitRatio = useWorkspace(state => state.splitRatio)
@@ -96,10 +98,15 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const activeCourseId = lesson?.courseId ?? null
   const activeCourseTitle = lesson === null ? '' : (courses.find(course => course.id === lesson.courseId)?.title ?? '')
   const onCourseChange = props.onCourseChange
+  const onTutorOpenChange = props.onTutorOpenChange
 
   useEffect(() => {
     onCourseChange?.(activeCourseId, activeCourseTitle)
   }, [activeCourseId, activeCourseTitle, onCourseChange])
+
+  useEffect(() => {
+    onTutorOpenChange?.(aiOpen && activeCourseId !== null)
+  }, [aiOpen, activeCourseId, onTutorOpenChange])
 
   const tutorIssue = props.tutorIssue ?? null
   useEffect(() => {

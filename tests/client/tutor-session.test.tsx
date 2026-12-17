@@ -29,6 +29,7 @@ interface Harness {
   retainCalls: Array<{ id: string; spec: unknown; released: boolean }>
   inserted: Array<{ text: string; summary: unknown }>
   submits: number
+  chatSubscribeCalls: number
   api: any
   sessionsSnapshot: { byId: Record<string, unknown> }
 }
@@ -49,14 +50,14 @@ async function harness(options: { deferCreate?: boolean; failCreate?: boolean } 
   const emitInput = () => { for (const listener of inputListeners) listener() }
   const bindingSnapshot = {
     hooks: {
-      chat: { subscribe: () => () => {}, getSnapshot: () => chatSnapshot },
+      chat: { subscribe: () => { state.chatSubscribeCalls += 1; return () => {} }, getSnapshot: () => chatSnapshot },
       input: { subscribe: (listener: () => void) => { inputListeners.add(listener); return () => { inputListeners.delete(listener) } }, getSnapshot: () => inputSnapshot },
     },
     props: { inputActions: { insertQuote: (text: string, summary: unknown) => { state.inserted.push({ text, summary }); return true }, submit: () => { state.submits += 1; inputSnapshot = { ...inputSnapshot, phase: 'sending' }; emitInput(); setTimeout(() => { inputSnapshot = { ...inputSnapshot, phase: 'plain' }; emitInput() }, 0) } } },
   }
   let counter = 0
   const state: Harness & { resolveCreate?: (id: string) => void } = {
-    snapshot, createCalls: [], renameCalls: [], retainCalls: [], inserted: [], submits: 0,
+    snapshot, createCalls: [], renameCalls: [], retainCalls: [], inserted: [], submits: 0, chatSubscribeCalls: 0,
     sessionsSnapshot: { byId: {} },
     api: {
       sessions: {
@@ -148,10 +149,12 @@ describe('dedicated per-course tutor sessions (M1.3 final)', () => {
 
     render(<LearningTutorTab t={t} api={h.api} useSessions={(selector: (s: any) => any) => selector(h.sessionsSnapshot)} />)
     await openRow(h.snapshot.courses[0]!.lessons[0]!.title)
+    await new Promise(r => setTimeout(r, 40))
+    expect(h.retainCalls).toHaveLength(1)
+    await ask('从右栏继续追问')
+    await waitFor(() => expect(h.submits).toBe(2), { timeout: 3000 })
     await waitFor(() => expect(h.retainCalls.length).toBeGreaterThanOrEqual(2))
     expect(h.retainCalls[h.retainCalls.length - 1]!.id).toBe('session-tutor-1')
-    await ask('从右栏继续追问')
-    await waitFor(() => expect(h.submits).toBe(2))
     expect(h.createCalls).toHaveLength(1)
     expect(h.inserted[1]!.text).toContain('从右栏继续追问')
     expect(JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}').sessions[tutorMappingKey(PROFILE, h.snapshot.courses[0]!.id)].sessionId).toBe('session-tutor-1')
@@ -179,7 +182,10 @@ describe('dedicated per-course tutor sessions (M1.3 final)', () => {
     fireEvent.click(screen.getByRole('button', { name: t('action.back'), hidden: true }))
     await screen.findByRole('button', { name: t('catalog.open', { number: '01', title: titleA }) })
     await openRow(titleA)
-    await waitFor(() => expect(h.retainCalls.some(r => r.id === 'session-tutor-1' && !r.released)).toBe(true))
+    await ask('回到原课程的问题')
+    await waitFor(() => expect(h.submits).toBe(3), { timeout: 3000 })
+    expect(h.inserted[2]!.text).toContain('回到原课程的问题')
+    expect(h.retainCalls.some(r => r.id === 'session-tutor-1' && !r.released)).toBe(true)
     expect(h.createCalls).toHaveLength(2)
   })
 
@@ -215,12 +221,33 @@ describe('dedicated per-course tutor sessions (M1.3 final)', () => {
     const recovered = await harness()
     renderMain(recovered)
     await openRow(recovered.snapshot.courses[0]!.lessons[0]!.title)
-    await waitFor(() => expect(JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}').sessions[key]).toBeUndefined())
+    await new Promise(r => setTimeout(r, 30))
     expect(recovered.createCalls).toHaveLength(0)
     await ask('失效后重新提问')
     await waitFor(() => expect(recovered.submits).toBe(1))
     expect(recovered.createCalls).toHaveLength(1)
     expect(JSON.parse(localStorage.getItem(STORE_KEY) ?? '{}').sessions[key].sessionId).toBe('session-tutor-1')
+  })
+
+  it('does not attach on course open and subscribes to chat only once after the drawer opens (no render/subscribe loop)', async () => {
+    const h = await harness()
+    const key = tutorMappingKey(PROFILE, 'embedding-lookup')
+    localStorage.setItem(STORE_KEY, JSON.stringify({ version: 2, sessions: { [key]: { sessionId: 'session-existing' } } }))
+    h.sessionsSnapshot.byId['session-existing'] = { id: 'session-existing', retainedBy: null }
+    renderMain(h)
+    await openRow(h.snapshot.courses[0]!.lessons[0]!.title)
+    await new Promise(r => setTimeout(r, 120))
+    // Merely clicking the course must never bind/subscribe a tutor session.
+    expect(h.retainCalls).toHaveLength(0)
+    expect(h.chatSubscribeCalls).toBe(0)
+    fireEvent.click(screen.getByRole('button', { name: t('ai.toggle'), hidden: true }))
+    await waitFor(() => expect(h.retainCalls).toHaveLength(1))
+    await waitFor(() => expect(h.chatSubscribeCalls).toBeGreaterThanOrEqual(1))
+    const first = h.chatSubscribeCalls
+    await new Promise(r => setTimeout(r, 150))
+    // Stable per-source closures: additional renders (diagnostics/profile/title) must not resubscribe.
+    expect(h.chatSubscribeCalls).toBe(first)
+    expect(h.createCalls).toHaveLength(0)
   })
 
   it('does not send or bind a question across courses when the user switches while creation is pending', async () => {

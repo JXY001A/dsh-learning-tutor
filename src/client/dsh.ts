@@ -4,6 +4,8 @@ import type { InputActions, InputSnapshot, ChatSnapshot, ChatStore, InputStore, 
 
 export interface SessionReference {
   release: () => void
+  /** Real DSH ClientSessionReference resolves when the retained session is open and ready. */
+  ready?: Promise<unknown>
 }
 
 export interface SessionBindingSnapshot {
