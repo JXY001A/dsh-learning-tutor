@@ -203,9 +203,14 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
   const [creating, setCreating] = useState(false)
   const [issue, setIssue] = useState<string | null>(null)
   const bindingRef = useRef<TutorBinding | null>(null)
+  const attachInFlightRef = useRef<{ key: string; promise: Promise<TutorBinding> } | null>(null)
   const activeCourseRef = useRef(courseId)
   activeCourseRef.current = courseId
   const known = list?.byId
+  // Keep the latest list in a ref. Retaining a reference itself publishes a new sessions list snapshot
+  // (retainedBy changes); making that snapshot an effect dependency creates a retain -> rerender -> retain loop.
+  const knownRef = useRef(known)
+  knownRef.current = known
 
   const releaseCurrent = useCallback(() => {
     const current = bindingRef.current
@@ -228,49 +233,59 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
     return releaseCurrent
   }, [courseId, profileKey, releaseCurrent])
 
-  const attach = useCallback(async (sessionId: string, courseIdAt: string): Promise<TutorBinding> => {
+  const attach = useCallback((sessionId: string, courseIdAt: string): Promise<TutorBinding> => {
     const current = bindingRef.current
-    if (current !== null && current.courseId === courseIdAt && current.sessionId === sessionId) return current
-    let reference: SessionReference
-    try {
-      reference = api.sessions.retain(sessionId, { source: 'lessonTutor', facets: { conversation: true } })
-    } catch (error) {
-      throw new TutorAttachError('binding-failed', messageOf(error))
-    }
-    let source: SessionBindingSource
-    try {
-      source = api.uiSession.bindingSource(reference)
-    } catch (error) {
-      try { reference.release() } catch { /* ignore */ }
-      throw new TutorAttachError('binding-failed', messageOf(error))
-    }
-    const switched = () => activeCourseRef.current !== courseIdAt
-    if (switched()) { try { reference.release() } catch { /* ignore */ } throw new TutorAttachError('course-switched', '课程已切换') }
-    try {
-      // `retain` starts opening the session asynchronously. Wait for its real ready promise before touching input actions,
-      // otherwise a newly created tutor session can briefly appear bound while its composer is still cold.
-      if (reference.ready !== undefined) {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        try {
-          await Promise.race([
-            reference.ready,
-            new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new TutorAttachError('binding-timeout', '助教会话打开超时，请重试。')), 6000) }),
-          ])
-        } finally { if (timer !== undefined) clearTimeout(timer) }
+    if (current !== null && current.courseId === courseIdAt && current.sessionId === sessionId) return Promise.resolve(current)
+    const key = courseIdAt + '::' + sessionId
+    const inFlight = attachInFlightRef.current
+    if (inFlight !== null && inFlight.key === key) return inFlight.promise
+    const task = (async (): Promise<TutorBinding> => {
+      let reference: SessionReference
+      try {
+        reference = api.sessions.retain(sessionId, { source: 'lessonTutor', facets: { conversation: true } })
+      } catch (error) {
+        throw new TutorAttachError('binding-failed', messageOf(error))
       }
-      await waitForActions(source, 8000)
-    } catch (error) {
-      try { reference.release() } catch { /* ignore */ }
-      throw error
-    }
-    if (switched()) { try { reference.release() } catch { /* ignore */ } throw new TutorAttachError('course-switched', '课程已切换') }
-    const previous = bindingRef.current
-    if (previous !== null) { try { previous.reference.release() } catch { /* ignore */ } }
-    const next: TutorBinding = { courseId: courseIdAt, sessionId, reference, source }
-    bindingRef.current = next
-    setBinding(next)
-    setIssue(null)
-    return next
+      let source: SessionBindingSource
+      try {
+        source = api.uiSession.bindingSource(reference)
+      } catch (error) {
+        try { reference.release() } catch { /* ignore */ }
+        throw new TutorAttachError('binding-failed', messageOf(error))
+      }
+      const switched = () => activeCourseRef.current !== courseIdAt
+      if (switched()) { try { reference.release() } catch { /* ignore */ } throw new TutorAttachError('course-switched', '课程已切换') }
+      try {
+        // `retain` starts opening the session asynchronously. Wait for its real ready promise before touching input actions,
+        // otherwise a newly created tutor session can briefly appear bound while its composer is still cold.
+        if (reference.ready !== undefined) {
+          let timer: ReturnType<typeof setTimeout> | undefined
+          try {
+            await Promise.race([
+              reference.ready,
+              new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new TutorAttachError('binding-timeout', '助教会话打开超时，请重试。')), 6000) }),
+            ])
+          } finally { if (timer !== undefined) clearTimeout(timer) }
+        }
+        await waitForActions(source, 8000)
+      } catch (error) {
+        try { reference.release() } catch { /* ignore */ }
+        throw error
+      }
+      if (switched()) { try { reference.release() } catch { /* ignore */ } throw new TutorAttachError('course-switched', '课程已切换') }
+      const previous = bindingRef.current
+      if (previous !== null) { try { previous.reference.release() } catch { /* ignore */ } }
+      const next: TutorBinding = { courseId: courseIdAt, sessionId, reference, source }
+      bindingRef.current = next
+      setBinding(next)
+      setIssue(null)
+      return next
+    })()
+    attachInFlightRef.current = { key, promise: task }
+    void task.finally(() => {
+      if (attachInFlightRef.current?.promise === task) attachInFlightRef.current = null
+    }).catch(() => undefined)
+    return task
   }, [api.sessions, api.uiSession])
 
   // Restore an existing tutor conversation when its course is reopened. Never create here.
@@ -279,7 +294,8 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
     const key = tutorMappingKey(profileKey, courseId)
     const entry = readStore()[key]
     if (entry === undefined) return undefined
-    if (known !== undefined && !Object.prototype.hasOwnProperty.call(known, entry.sessionId) && !recentlyCreatedSessions.has(entry.sessionId)) {
+    const knownNow = knownRef.current
+    if (knownNow !== undefined && !Object.prototype.hasOwnProperty.call(knownNow, entry.sessionId) && !recentlyCreatedSessions.has(entry.sessionId)) {
       const store = readStore(); delete store[key]; writeStore(store)
       return undefined
     }
@@ -293,7 +309,8 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
       setIssue('无法恢复该课程的学习助教会话：' + messageOf(error))
     })
     return () => { cancelled = true }
-  }, [enabled, courseId, profileKey, known, attach])
+    // Deliberately no session-list dependency here: retain() changes retainedBy and republishes the list.
+  }, [enabled, courseId, profileKey, attach])
 
   const requestActions = useCallback(async (): Promise<InputActions> => {
     const targetCourse = courseId
@@ -303,7 +320,7 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
     const profile = diag.profileKey
     setProfileKey(profile)
     const key = tutorMappingKey(profile, targetCourse)
-    const knownNow = known
+    const knownNow = knownRef.current
     let entry: TutorMapEntry | undefined = readStore()[key]
     if (entry !== undefined && knownNow !== undefined && !Object.prototype.hasOwnProperty.call(knownNow, entry.sessionId) && !recentlyCreatedSessions.has(entry.sessionId)) {
       const store = readStore(); delete store[key]; writeStore(store); entry = undefined

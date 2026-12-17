@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { resolve } from 'node:path'
+import { useSyncExternalStore } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LearningMainPage, LearningTutorTab, ensureTutorSession, resetTutorSessionRegistryForTests, tutorMappingKey } from '@/client/components/LessonReader'
@@ -30,6 +31,7 @@ interface Harness {
   inserted: Array<{ text: string; summary: unknown }>
   submits: number
   chatSubscribeCalls: number
+  useSessions: (selector: (snapshot: any) => any) => any
   api: any
   sessionsSnapshot: { byId: Record<string, unknown> }
 }
@@ -56,9 +58,12 @@ async function harness(options: { deferCreate?: boolean; failCreate?: boolean } 
     props: { inputActions: { insertQuote: (text: string, summary: unknown) => { state.inserted.push({ text, summary }); return true }, submit: () => { state.submits += 1; inputSnapshot = { ...inputSnapshot, phase: 'sending' }; emitInput(); setTimeout(() => { inputSnapshot = { ...inputSnapshot, phase: 'plain' }; emitInput() }, 0) } } },
   }
   let counter = 0
+  const listListeners = new Set<() => void>()
+  const emitList = () => { for (const listener of listListeners) listener() }
   const state: Harness & { resolveCreate?: (id: string) => void } = {
     snapshot, createCalls: [], renameCalls: [], retainCalls: [], inserted: [], submits: 0, chatSubscribeCalls: 0,
     sessionsSnapshot: { byId: {} },
+    useSessions: selector => selector(useSyncExternalStore(listener => { listListeners.add(listener); return () => { listListeners.delete(listener) } }, () => state.sessionsSnapshot)),
     api: {
       sessions: {
         create: (opts: unknown) => {
@@ -67,11 +72,17 @@ async function harness(options: { deferCreate?: boolean; failCreate?: boolean } 
           if (options.deferCreate === true) return new Promise<string>(resolve => { state.resolveCreate = resolve })
           counter += 1
           const id = 'session-tutor-' + counter
-          state.sessionsSnapshot.byId[id] = { id, retainedBy: null }
+          state.sessionsSnapshot = { ...state.sessionsSnapshot, byId: { ...state.sessionsSnapshot.byId, [id]: { id, retainedBy: null } } }
+          emitList()
           return Promise.resolve(id)
         },
         rename: async (id: string, title: string) => { state.renameCalls.push({ id, title }) },
-        retain: (id: string, spec: unknown) => { const rec = { id, spec, released: false }; state.retainCalls.push(rec); return { release: () => { rec.released = true } } },
+        retain: (id: string, spec: unknown) => {
+          const rec = { id, spec, released: false }; state.retainCalls.push(rec)
+          state.sessionsSnapshot = { ...state.sessionsSnapshot, byId: { ...state.sessionsSnapshot.byId, [id]: { ...(state.sessionsSnapshot.byId[id] ?? { id }), retainedBy: { lessonTutor: 1 } } } }
+          emitList()
+          return { release: () => { rec.released = true } }
+        },
       },
       uiSession: {
         bindingSource: () => ({
@@ -85,7 +96,7 @@ async function harness(options: { deferCreate?: boolean; failCreate?: boolean } 
 }
 
 function renderMain(h: Harness) {
-  return render(<LearningMainPage t={t} api={h.api} useSessions={(selector: (s: any) => any) => selector(h.sessionsSnapshot)} />)
+  return render(<LearningMainPage t={t} api={h.api} useSessions={h.useSessions} />)
 }
 
 async function openRow(title: string) {
@@ -147,7 +158,7 @@ describe('dedicated per-course tutor sessions (M1.3 final)', () => {
     main.unmount()
     expect(h.retainCalls.every(r => r.released)).toBe(true)
 
-    render(<LearningTutorTab t={t} api={h.api} useSessions={(selector: (s: any) => any) => selector(h.sessionsSnapshot)} />)
+    render(<LearningTutorTab t={t} api={h.api} useSessions={h.useSessions} />)
     await openRow(h.snapshot.courses[0]!.lessons[0]!.title)
     await new Promise(r => setTimeout(r, 40))
     expect(h.retainCalls).toHaveLength(1)
@@ -244,8 +255,9 @@ describe('dedicated per-course tutor sessions (M1.3 final)', () => {
     await waitFor(() => expect(h.retainCalls).toHaveLength(1))
     await waitFor(() => expect(h.chatSubscribeCalls).toBeGreaterThanOrEqual(1))
     const first = h.chatSubscribeCalls
-    await new Promise(r => setTimeout(r, 150))
-    // Stable per-source closures: additional renders (diagnostics/profile/title) must not resubscribe.
+    await new Promise(r => setTimeout(r, 250))
+    // retain() publishes a new sessions list (retainedBy). That must not re-run restore/attach or resubscribe hooks.
+    expect(h.retainCalls).toHaveLength(1)
     expect(h.chatSubscribeCalls).toBe(first)
     expect(h.createCalls).toHaveLength(0)
   })
