@@ -4,7 +4,7 @@
 
 在 DSH 左侧导航点「学习教程」，打开全宽学习页；课程讲义、参考代码、分屏对照、划选提问和 AI 助教都在同一页完成。也可以把它当作右侧边栏标签使用，边聊天边读。
 
-> **当前状态：0.2.0，工程化后的早期阅读器。** 0.2.0 把原来的单文件 `client.js` 拆成了 TypeScript + React + Vite 6 的源码项目；产品能力仍以本地课程阅读器为主，课程继续从 `~/Desktop/learn-embedding` 读取。规划中的「通用课程库、课程生成、历史课程导入」见 [ROADMAP.md](ROADMAP.md)。
+> **当前状态：0.2.0 + M0 统一学习库。** 0.2.0 把原来的单文件 `client.js` 拆成了 TypeScript + React + Vite 6 的源码项目；M0 加入 Course Pack v1、按 profile 分目录的统一学习库、旧版课程预览与复制导入、动态 Reader 与最小学习库首页。AI 课程生成尚未实现，见 [ROADMAP.md](ROADMAP.md)。
 
 ![课程总览与全宽学习工作台](docs/images/overview.jpg)
 
@@ -27,7 +27,9 @@
 ## 现在能做什么
 
 - **左侧一级入口**：`学习教程` 与「插件」「自动化任务」「上下文洞察」并列；点击后占据主区域，保留左侧导航。右侧栏原标签页继续可用。
-- **课程总览**：从本地编号课程目录生成总览；显示课名、摘要、参考代码数量。
+- **学习库首页（M0）**：展示每个课程的目标、来源、课时与参考文件数量；课程下直接列课时。
+- **统一学习库（M0）**：读取 `DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；课程与课时的稳定 ID、可变课时数、任意语言参考代码。
+- **旧版导入（M0）**：学习库首页的「导入旧版课程」先展示预览，确认后才能复制为 Course Pack；不会修改原目录。
 - **阅读工作台**：52px 顶栏、可折叠章节目录、Markdown 讲义、参考代码、可拖动分屏对照。
 - **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把引用与问题送入当前 DSH 会话。
 - **AI 助教抽屉**：展示当前会话中由本插件发起的真实提问、流式回答和追问；提示词带 `【学习教程助教】` 标记以区分普通对话。
@@ -54,35 +56,35 @@ pnpm build
 
 > 从 0.1.0 的旧单文件形态升级时，`package.json` 的 exports 已改变。请重新安装 / 重启插件行或重启 DSH，让 Host 重新读取 manifest；旧页面刷新后才会拿到新的 `dist/client.js`。
 
-### 当前课程目录格式
+### 统一学习库与 Course Pack v1（M0）
 
-当前版本仍是一个固定目录的阅读器原型：
+学习库默认位于 `$DSH_HOME/data/learning-tutor/<profileName>/`，按 profile 分目录；开发/测试可用 `DSH_LEARNING_TUTOR_LIBRARY_DIR` 覆盖。
 
 ```text
-~/Desktop/learn-embedding/
-  01_lesson-slug/
-    README.md            # 课名取 H1；正文是 Markdown
-    example.py           # 可选：同层参考代码
-  02_another-lesson/
-    README.md
-  ...
+<library>/
+  courses/
+    <courseId>/
+      course.json
+      lessons/
+        <lessonId>/
+          README.md          # content 指向的讲义
+          examples/…         # examples 列出的参考文件
 ```
 
-- 顶层目录按 `01_` … `10_` 编号（可以有缺口，不一定正好十课）。
-- 参考代码读取每课同层的 `.py` 文件；当前只支持 Python 参考文件。
-- 快速试玩：把仓库里的 fixture 复制过去即可。
+`course.json` 是最小 Course Pack v1：必需 `schemaVersion: 1`、`id`、`title`、`lessons`（每课 `id`、`title`、`content`）；可选 `goal`、`summary`、`locale`、`technicalContext`（language / dependencies / conventions）、`provenance`（origin: generated / legacy-import / external-import），以及每课的 `examples`、`dependsOn`、`deliverables`。课程和课时 ID 为稳定的 lowercase kebab-case；课时顺序取 `lessons` 数组顺序，文件路径相对本课目录。
+
+用仓库 fixture 试玩：
 
 ```bash
-mkdir -p ~/Desktop/learn-embedding
-cp -R tests/fixtures/sample-course/* ~/Desktop/learn-embedding/
+export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 ```
 
-然后把 `~/Desktop/learn-embedding` 里的目录换成你自己的课程。当前路径和编号规则会在「通用课程库」中替换，见 [ROADMAP.md](ROADMAP.md)。
+旧版 `01_`…`10_` 编号目录不再是阅读运行时数据源：首页「导入旧版课程」先显示预览（课数、参考文件数、警告），确认后**复制**为 `legacy-import` 来源的 Course Pack；重复导入会分配新的课程 ID 作为副本。`DSH_LEARNING_TUTOR_LESSONS_DIR` 可指向旧目录做本地检查。旧版目录结构为每课 `README.md` + 同层顶层 `.py` 文件。
 
 ## 使用方式
 
 1. 点击左侧导航的 **学习教程**。
-2. 在课程总览选择一课，或从右侧栏的 **学习教程** 标签页进入。
+2. 在学习库首页选择课程和课时，或从右侧栏的 **学习教程** 标签页进入。
 3. 选中讲义文字或代码，点击浮出的 **问助教**；问题会进入当前 DSH 会话的输入队列，由会话里的真实助教回答。
 4. 在讲义右侧打开 **AI 助教** 抽屉，可以看到本插件发出的问题和回答；也可以直接继续追问。
 
@@ -102,7 +104,7 @@ pnpm check          # typecheck + lint + test + build + package check
 ```
 
 - `pnpm dev` 只做监听构建，不启动替代的 Web 服务器；页面仍由已安装的 DSH 提供，客户端变更通过 DSH 的 HMR 或刷新页面生效。
-- Host 读取的课程目录可用 `DSH_LEARNING_TUTOR_LESSONS_DIR=/absolute/path/to/course` 在请求时覆盖；测试脚本使用 `tests/fixtures/sample-course`，不依赖个人 Desktop。
+- Host 学习库目录默认 `$DSH_HOME/data/learning-tutor/<profileName>/`，可用 `DSH_LEARNING_TUTOR_LIBRARY_DIR=/absolute/path/to/library` 覆盖；旧版目录用 `DSH_LEARNING_TUTOR_LESSONS_DIR` 覆盖。测试分别使用 `tests/fixtures/library` 与 `tests/fixtures/sample-course`，不依赖个人 Desktop。
 - 构建后的 `dist/client.js` 先由 Vite 输出为 CommonJS 包，再由仓库自己的 Rollup banner/footer 包进 DSH 的 `window.__ModuleLoader__.load({ id, factory })`。React、React DOM 和 JSX runtime 使用 DSH 共享基线，其余依赖全部打包；外部请求只允许这四个基线 id。
 - CSS 以 `?inline` 文本随 bundle 注入，KaTeX 的 woff2 字体与 Material Symbols SVG 都在构建时内联，没有远程资源。
 - `dist/` 是生成目录，已在 `.gitignore` 中忽略。发布到 npm 或通过 git 安装时，`prepare` 会构建；本地目录安装前请先运行 `pnpm build`。
@@ -114,11 +116,14 @@ pnpm check          # typecheck + lint + test + build + package check
 ```text
 src/
   host/
-    index.ts               Cordis Host 入口：注册只读路由
-    lessons.ts             扫描编号目录、提取标题 / 摘要 / 代码
+    index.ts               Cordis Host 入口：library / version / preview / import 路由
+    course-pack.ts         Course Pack v1 校验与课程文件加载
+    library.ts             统一学习库根目录、扫描与版本指纹
+    import-legacy.ts       旧版目录识别、预览、复制导入
+    lessons.ts             旧版编号目录读取器（仅导入预览时使用）
   shared/
     constants.ts           包名、路由、slot id、助教标记
-    types.ts               LessonSnapshot 等共享类型
+    types.ts               LibrarySnapshot / Course Pack 等共享类型
   client/
     main.ts                __ModuleLoader__ 的 apply / inject 导出
     apply.ts               locale、样式、左侧栏、main 与右侧栏注册
@@ -130,7 +135,8 @@ src/
 tests/
   host/                    Host 路由与课程读取测试
   client/                  Markdown、tutor、store 与 DOM 交互测试
-  fixtures/sample-course/  自检样例课程
+  fixtures/library/        Course Pack v1 样例学习库
+  fixtures/sample-course/  旧版目录样例（导入测试）
 scripts/
   check-package.mjs        manifest 与构建产物契约检查
   clean.mjs               清理 dist
@@ -159,19 +165,20 @@ icon.svg                   插件图标
 
 ## 数据与隐私
 
-- 当前版本只读取 `~/Desktop/learn-embedding/` 下编号为 `01_`…`10_` 的目录。
-- 只读取每课 `README.md` 和同层 `.py` 文件；不进入子目录，不读取 `.pt` / `.npy` 等数据文件，不修改原文件。
-- Host 半边只注册一个需要已登录 Peer 的同源只读 GET 路由：`/dsh-learning-tutor/lessons.json`。浏览器半边不访问其它数据源、不联网。
+- 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。
+- 旧版目录（默认 `~/Desktop/learn-embedding`）只在用户点「导入旧版课程」时读取并预览；导入是复制，不修改原目录。
+- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，以及 POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`）。浏览器半边不访问其它数据源、不联网。
 - AI 面板不建立独立会话，也不调用额外模型；它读取当前会话已有消息，并通过现有输入动作让助教在当前会话回答。
 - 插件发出的提问带可见标记 `【学习教程助教】`；AI 抽屉只展示带该标记的提问及其后连续的助手正文。在主聊天里直接发送的消息不会进入该抽屉。
 
 ## 行为说明与限制
 
-- 当前版本是**课程阅读器原型**，不是通用课程生成器；数据目录写死在桌面路径、课程数上限 10、参考代码只支持 `.py`。
+- 当前版本不是课程生成器：没有 AI 生成、课程作者 Agent、Mermaid 渲染、学习进度、外部 ZIP 导入或正式课程编辑/删除。
+- 学习库只读取已校验的 Course Pack v1；单门课程损坏会被隔离为警告，其余课程仍可阅读。
 - 发问前检查 DSH 输入状态：必须处于可输入状态、无草稿、无附件；否则提示，不覆盖用户草稿。引用通过 DSH 原有输入动作发送，有提交锁避免重复发送。
 - 若宿主未提供 `useChat` / `useInput` 标准能力，AI 面板会退化为空 / 不可发送状态。
 - 全宽页绑定当前选中的会话（`dsh.sessions.current` / `mainView`）；没有可用会话时会显示提示，可先新建会话或点左侧会话返回。
-- 课程 / 模式状态保留在学习页或右侧栏标签内存中，刷新或重新打开回到课程总览。
+- 课程 / 模式状态保留在学习页或右侧栏标签内存中，刷新或重新打开回到学习库首页。
 - 字体声明 `Inter` / `Noto Sans SC` / `JetBrains Mono`；未打包字体，缺失时回退到 DSH 字体变量和系统中文字体。
 - 页面不执行生成内容中的代码；参考代码只读展示。原始 Markdown HTML 先经过白名单清洗；链接不会在宿主内执行。
 - 课程中的图片会按 Markdown 原样加载，来源由课程内容决定；当前阅读器不会主动请求外部资源。
@@ -185,7 +192,7 @@ icon.svg                   插件图标
 - **编程优先**：先做编程课程；后续再扩展到其它主题。
 - **统一学习库**：不再读死某个桌面目录；旧版课程与新生成课程都进统一学习库，历史课程通过迁移 / 导入流程进入。
 
-具体交互见 [ROADMAP.md](ROADMAP.md) 与 [`docs/design/`](docs/design/) 的两张讨论稿。完整的目标、决策、协议草案、风险与待审计问题见 [docs/PRODUCT_PLAN_FOR_REVIEW.md](docs/PRODUCT_PLAN_FOR_REVIEW.md)。设计稿中的「课程生成 / 历史课程导入」目前**尚未实现**，以本 README 上半部分的当前能力为准。
+具体交互见 [ROADMAP.md](ROADMAP.md) 与 [`docs/design/`](docs/design/) 的两张讨论稿。完整的目标、决策、协议草案、风险与待审计问题见 [docs/PRODUCT_PLAN_FOR_REVIEW.md](docs/PRODUCT_PLAN_FOR_REVIEW.md)。M0 统一学习库已实现；课程生成 / 课程作者 Agent 仍未实现。
 
 ## License
 
@@ -195,6 +202,6 @@ icon.svg                   插件图标
 
 ## English summary
 
-**dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. 0.2.0 moves it to a standard TypeScript + React + Vite 6 project with Radix UI primitives, a Zustand workspace store, Material Symbols Outlined icons, and `react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX for notes and formulas. It renders numbered Markdown lessons from `~/Desktop/learn-embedding` (with optional Python reference files), supports a resizable split view, and turns selected text or code into quoted questions sent to the current DSH session.
+**dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. 0.2.0 moves it to a standard TypeScript + React + Vite 6 project with Radix UI primitives, a Zustand workspace store, Material Symbols Outlined icons, and `react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX for notes and formulas. It reads Course Pack v1 courses from the profile-scoped unified library (`$DSH_HOME/data/learning-tutor/<profileName>/courses/`), supports variable lesson counts, multilingual reference files, a minimal library home and legacy copy-import preview, and turns selected text or code into quoted questions sent to the current DSH session.
 
-A generic unified course library, course authoring prompts, guided generation, and historical-course import are planned and not implemented yet. Verify with `pnpm check`; package tests use only `tests/fixtures/sample-course`.
+Course authoring prompts, guided generation, Mermaid, progress tracking and external ZIP import are planned and not implemented yet. Verify with `pnpm check`; package tests use only `tests/fixtures/library` and `tests/fixtures/sample-course`.

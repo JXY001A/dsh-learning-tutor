@@ -4,12 +4,12 @@ import { Icon } from '@/client/components/Icon'
 import { IconButton } from '@/client/components/IconButton'
 import { useT } from '@/client/i18n/context'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
-import type { Lesson } from '@/shared/types'
+import type { LibraryLesson } from '@/shared/types'
 import type { ReadingView, ViewMode } from '@/client/types'
 
 interface TopbarProps {
-  lessons: Lesson[]
-  lesson: Lesson | null
+  lessons: LibraryLesson[]
+  lesson: LibraryLesson | null
   view: ViewMode
   sourcePath: string
   busy: boolean
@@ -64,7 +64,8 @@ export function Topbar(props: TopbarProps) {
     )
   }
 
-  const lesson = props.lesson as Lesson
+  const lesson = props.lesson as LibraryLesson
+  const hasCode = lesson.code.length > 0
   return (
     <header className="lr-topbar">
       <div className="lr-topbarLeft">
@@ -72,7 +73,7 @@ export function Topbar(props: TopbarProps) {
         <span className="lr-vrule" />
         <div className="lr-courseSwitch">
           <span className="lr-courseNumber">{lesson.number}</span>
-          <Select.Root value={lesson.id} onValueChange={props.onOpenLesson}>
+          <Select.Root value={lesson.key} onValueChange={props.onOpenLesson}>
             <Select.Trigger className="lr-courseSelect" aria-label={t('select.label')}>
               <Select.Value />
               <span className="lr-courseChevron"><Icon name="expand" size={16} /></span>
@@ -87,7 +88,7 @@ export function Topbar(props: TopbarProps) {
               >
                 <Select.Viewport className="lr-selectViewport">
                   {props.lessons.map(item => (
-                    <Select.Item key={item.id} value={item.id} className="lr-selectItem">
+                    <Select.Item key={item.key} value={item.key} className="lr-selectItem">
                       <span className="lr-selectNumber">{item.number}</span>
                       <Select.ItemText>{item.title}</Select.ItemText>
                       <Select.ItemIndicator className="lr-selectIndicator">
@@ -108,7 +109,7 @@ export function Topbar(props: TopbarProps) {
         onValueChange={value => props.onChangeView(value as ReadingView)}
       >
         <Tabs.List className="lr-modeTabs" aria-label={t('view.label')}>
-          {VIEW_TABS.map(tab => (
+          {VIEW_TABS.filter(tab => hasCode || tab.value === 'readme').map(tab => (
             <Tabs.Trigger
               key={tab.value}
               value={tab.value}

@@ -30,13 +30,14 @@
 │  │  │ Host                  │  │          │  │  __ModuleLoader__.load │  │ │
 │  │  │ apply(ctx)            │  │  HTTP    │  │  → factory(require)   │  │ │
 │  │  │ inject: webServer     │  │◄─────────┼──┤  → apply(ctx)         │  │ │
-│  │  ├─ 只读路由             │  │ same-    │  ├─ slots + locale       │  │ │
+│  │  ├─ library / import 路由 │  │ same-    │  ├─ slots + locale       │  │ │
 │  │  │ /dsh-learning-tutor/  │  │ origin   │  │ 注册侧栏 / 主面板 / 右栏 │  │ │
-│  │  │ lessons.json          │  │ auth     │  │ 渲染 React 组件          │  │ │
+│  │  │ library.json          │  │ auth     │  │ 渲染 React 组件          │  │ │
 │  │  └──────────┬────────────┘  │          │  └───────────┬───────────┘  │ │
 │  │             │ fs.readFile   │          │              │              │ │
 │  │             ▼               │          │              ▼              │ │
-│  │  ~/Desktop/learn-embedding  │          │  Slot: 主页面 / 右侧栏 / 目录 │ │
+│  │  $DSH_HOME/data/learning-   │          │  Slot: 主页面 / 右侧栏 / 目录 │ │
+│  │  tutor/<profile>/courses    │          │                              │ │
 │  └─────────────────────────────┘          └─────────────────────────────┘ │
 │                                                                         │
 │                    React / ReactDOM / JSX runtime = 共享基线              │
@@ -79,15 +80,15 @@ sequenceDiagram
     participant U as 用户
     participant C as Client (React + Zustand)
     participant H as Host 路由
-    participant F as 本地课程目录
+    participant F as 统一学习库
     participant S as 当前 DSH 会话
 
     U->>C: 打开课程
-    C->>H: GET /dsh-learning-tutor/lessons.json
+    C->>H: GET /dsh-learning-tutor/library.json
     Note over C,H: credentials: same-origin；auth: required
-    H->>F: 读取 README.md 与顶层 .py
+    H->>F: 校验 Course Pack v1 并读取课时文件
     F-->>H: 文件内容
-    H-->>C: LessonSnapshot JSON（cache-control: no-store）
+    H-->>C: LibrarySnapshot JSON（cache-control: no-store）
     C->>C: Zustand 保存 load / lessonId / view
     C->>C: react-markdown + remark-gfm + remark-math + rehype-katex
     U->>C: 在讲义 / 代码中划选文本
@@ -100,10 +101,11 @@ sequenceDiagram
 
 数据职责：
 
-- **Host** 只负责读目录、拼快照和响应。`webServer` 是它唯一声明的 Host service；`ctx.effect` 保证路由随插件销毁而注销。
+- **Host** 负责校验 Course Pack v1、按课程隔离读取学习库并响应；还提供版本号、旧版导入预览与 owner 确认的复制导入路由。`webServer` 是它唯一声明的 Host service；`ctx.effect` 保证路由随插件销毁而注销。
 - **Client** 负责全部渲染和交互；`Zustand` 保存当前阅读器实例的 `load / lessonId / view / ask / aiOpen / splitRatio` 等状态。
 - 课程和会话不进入同一个 store：课程快照由插件自己 fetch；chat / input 仍是宿主的 snapshot，store 只记录发问结果与当前引用。
-- 浏览器到 Host 的地址由 `lessonsUrl()` 统一生成：普通 `http(s)` 页面用同源 URL，Desktop 的 `dsh-app://` 页面也用同源 URL（走 DSH 的协议桥），不能直接访问另一个 origin。
+- 浏览器到 Host 的地址由 `src/client/lib/lessons.ts` 的 `routeUrl()` 统一生成：普通 `http(s)` 页面用同源 URL，Desktop 的 `dsh-app://` 页面也用同源 URL（走 DSH 的协议桥），不能直接访问另一个 origin。
+- 学习库根目录默认 `$DSH_HOME/data/learning-tutor/<profileName>/`（可用 `DSH_LEARNING_TUTOR_LIBRARY_DIR` 覆盖）；旧版课程只在用户触发导入预览时读取，导入成功后写入 `courses/<courseId>/`。
 
 ## 5. 构建产物是什么
 

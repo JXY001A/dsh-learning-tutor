@@ -8,7 +8,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Lesson, LessonSnapshot, LessonWarning } from '../shared/types.js'
+import type { LegacyLesson as Lesson, LegacyLessonSnapshot as LessonSnapshot, LegacyLessonWarning as LessonWarning } from '../shared/types.js'
 
 /** Only the numbered lesson folders 01 through 10 belong to this page. */
 const LESSON_DIR_RE = /^(0[1-9]|10)_[^/]+$/

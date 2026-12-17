@@ -14,6 +14,9 @@
   .lr-modeTab { padding: 4px 9px; }
   .lr-codeMain { padding: 16px; }
   .lr-overview { padding: 26px 18px 40px; }
+  .lr-courseCardHead { flex-direction: column; padding: 16px 18px 12px; }
+  .lr-courseCardMeta { justify-content: flex-start; }
+  .lr-courseRow { padding: 14px 18px; gap: 12px; }
 }
 @container lr (max-width: 760px) {
   .lr-topbar { flex-wrap: wrap; height: auto; min-height: 52px; padding-top: 6px; padding-bottom: 6px; row-gap: 4px; }

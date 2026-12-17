@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla'
-import type { LessonSnapshot } from '@/shared/types'
+import type { LibrarySnapshot } from '@/shared/types'
 import type {
   LoadState,
   Notice,
@@ -28,7 +28,7 @@ export interface WorkspaceState {
 
   refresh: () => void
   beginLoad: () => void
-  loadSuccess: (data: LessonSnapshot) => void
+  loadSuccess: (data: LibrarySnapshot) => void
   loadFailure: (message: string) => void
   openLesson: (id: string) => void
   showCatalog: () => void

@@ -7,10 +7,10 @@ import { useT } from '@/client/i18n/context'
 import { copyText } from '@/client/lib/clipboard'
 import { cx } from '@/client/lib/cx'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
-import type { Lesson } from '@/shared/types'
+import type { LibraryLesson } from '@/shared/types'
 
 interface CodePanelProps {
-  lesson: Lesson
+  lesson: LibraryLesson
   variant: 'full' | 'split'
   codeScrollRef: RefObject<HTMLDivElement | null>
   onAskFile: (index: number) => void

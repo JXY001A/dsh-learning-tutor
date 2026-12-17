@@ -35,7 +35,7 @@ export interface Notice {
 
 export type LoadState =
   | { status: 'loading' }
-  | { status: 'ready'; data: import('@/shared/types').LessonSnapshot; refreshing: boolean }
+  | { status: 'ready'; data: import('@/shared/types').LibrarySnapshot; refreshing: boolean }
   | { status: 'error'; message: string }
 
 export interface ChatNode {

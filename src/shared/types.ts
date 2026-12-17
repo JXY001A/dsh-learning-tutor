@@ -1,11 +1,14 @@
+/** Shared data shapes for the Host library service and the Client reader. */
+
 /** A reference file shown next to a lesson's notes. */
 export interface LessonCodeFile {
+  /** Path relative to the lesson directory (for example examples/lookup.py). */
   name: string
   content: string
 }
 
-/** One numbered lesson folder. */
-export interface Lesson {
+/** One numeric legacy folder as read by the old desktop reader. */
+export interface LegacyLesson {
   id: string
   number: string
   title: string
@@ -14,16 +17,130 @@ export interface Lesson {
   code: LessonCodeFile[]
 }
 
-/** One numbered folder that could not be read. */
-export interface LessonWarning {
+/** One numbered legacy folder that could not be read. */
+export interface LegacyLessonWarning {
   id: string
   message: string
 }
 
-/** The read-only payload returned by the Host route. */
-export interface LessonSnapshot {
+/** The read-only payload returned by the old legacy reader. */
+export interface LegacyLessonSnapshot {
   source: string
   fetchedAt: string
-  lessons: Lesson[]
-  warnings: LessonWarning[]
+  lessons: LegacyLesson[]
+  warnings: LegacyLessonWarning[]
+}
+
+/** Technical conventions a course expects future lessons to follow. */
+export interface CourseTechnicalContext {
+  language?: string
+  dependencies?: string[]
+  conventions?: string[]
+}
+
+/** Where a course came from. Unknown facts stay absent. */
+export type CourseOrigin = 'generated' | 'legacy-import' | 'external-import'
+
+export interface CourseProvenance {
+  origin: CourseOrigin
+  source?: string
+  createdAt?: string
+  importedAt?: string
+  promptVersion?: string
+}
+
+/** One lesson entry in course.json. Arrays omitted by an author normalize to []. */
+export interface CoursePackLesson {
+  id: string
+  title: string
+  /** Relative path of the lesson Markdown inside the lesson directory. */
+  content: string
+  examples: string[]
+  dependsOn: string[]
+  deliverables: string[]
+}
+
+/** The on-disk Course Pack v1 manifest stored at courses/<courseId>/course.json. */
+export interface CoursePackManifest {
+  schemaVersion: 1
+  id: string
+  title: string
+  goal?: string
+  summary?: string
+  locale?: string
+  technicalContext?: CourseTechnicalContext
+  lessons: CoursePackLesson[]
+  provenance?: CourseProvenance
+}
+
+/** One lesson, with its validated files loaded for the Reader. */
+export interface LibraryLesson {
+  /** Stable lesson ID inside the course. */
+  id: string
+  /** Reader key: courseId/lessonId (unique across the library). */
+  key: string
+  courseId: string
+  /** Display ordinal derived from array position, not the stable ID. */
+  number: string
+  title: string
+  summary: string
+  readme: string
+  code: LessonCodeFile[]
+  dependsOn: string[]
+  deliverables: string[]
+}
+
+/** One validated course, ready for the library home and Reader. */
+export interface LibraryCourse {
+  id: string
+  title: string
+  goal: string
+  summary: string
+  locale: string
+  technicalContext: CourseTechnicalContext | null
+  provenance: CourseProvenance | null
+  lessons: LibraryLesson[]
+}
+
+/** A non-fatal problem isolated to one library entry. */
+export interface LibraryWarning {
+  scope: 'library' | 'course' | 'lesson'
+  courseId?: string
+  lessonId?: string
+  message: string
+}
+
+/** The authenticated library snapshot read by the Client. */
+export interface LibrarySnapshot {
+  /** Display path of the library root (home-relative where possible). */
+  source: string
+  fetchedAt: string
+  /** Lightweight content fingerprint for version polling. */
+  version: string
+  courses: LibraryCourse[]
+  warnings: LibraryWarning[]
+}
+
+/** Admission preview of the old numbered desktop course directory. */
+export interface LegacyPreview {
+  title: string
+  suggestedId: string
+  /** ID the import would actually use (may carry a duplicate suffix). */
+  targetId: string
+  alreadyImported: boolean
+  source: string
+  lessonCount: number
+  codeCount: number
+  lessons: Array<{ id: string; number: string; title: string; summary: string; codeCount: number }>
+  warnings: string[]
+}
+
+export type LegacyPreviewResult =
+  | { available: false }
+  | { available: true; preview: LegacyPreview }
+
+/** Result returned after a copy import into the unified library. */
+export interface LegacyImportResult {
+  courseId: string
+  title: string
 }

@@ -7,10 +7,10 @@ import { useT } from '@/client/i18n/context'
 import { copyText } from '@/client/lib/clipboard'
 import { compactTutorContext, quoteContextTitle, type TutorThread } from '@/client/lib/tutor'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
-import type { Lesson } from '@/shared/types'
+import type { LibraryLesson } from '@/shared/types'
 
 interface TutorDrawerProps {
-  lesson: Lesson | null
+  lesson: LibraryLesson | null
   phase: string
   thread: TutorThread
   onSubmit: () => void

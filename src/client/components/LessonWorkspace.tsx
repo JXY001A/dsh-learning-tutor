@@ -14,11 +14,11 @@ import { SelectionToolbar } from '@/client/components/SelectionToolbar'
 import { Toc } from '@/client/components/Toc'
 import { Topbar } from '@/client/components/Topbar'
 import { TutorDrawer } from '@/client/components/TutorDrawer'
-import { EmptyState, ErrorState, LoadingState } from '@/client/components/WorkspaceStates'
+import { ErrorState, LoadingState } from '@/client/components/WorkspaceStates'
 import { useT } from '@/client/i18n/context'
 import { copyText } from '@/client/lib/clipboard'
 import { cx } from '@/client/lib/cx'
-import { loadLessons } from '@/client/lib/lessons'
+import { loadLibrary } from '@/client/lib/lessons'
 import { collectHeadings, tocFromHeadings } from '@/client/lib/markdown'
 import { collectTutorThread, type TutorThread } from '@/client/lib/tutor'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
@@ -80,9 +80,11 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const scrollPositions = useRef<Record<string, number>>({})
   const submitLock = useRef(false)
 
-  const lessons = load.status === 'ready' ? load.data.lessons : []
-  const lesson = lessonId === null ? null : (lessons.find(item => item.id === lessonId) ?? null)
-  const actualView: ViewMode = lesson === null ? 'catalog' : view
+  const courses = load.status === 'ready' ? load.data.courses : []
+  const lessons = courses.flatMap(course => course.lessons)
+  const lesson = lessonId === null ? null : (lessons.find(item => item.key === lessonId) ?? null)
+  const courseLessons = lesson === null ? [] : (courses.find(course => course.id === lesson.courseId)?.lessons ?? [])
+  const actualView: ViewMode = lesson === null ? 'catalog' : lesson.code.length === 0 && view !== 'readme' ? 'readme' : view
   const isCatalog = actualView === 'catalog'
 
   const toc = useMemo(
@@ -97,7 +99,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   useEffect(() => {
     const controller = new AbortController()
     store.getState().beginLoad()
-    loadLessons(controller.signal).then(
+    loadLibrary(controller.signal).then(
       data => store.getState().loadSuccess(data),
       (error: unknown) => {
         if (error instanceof Error && error.name === 'AbortError') return
@@ -476,10 +478,8 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     body = <LoadingState />
   } else if (load.status === 'error') {
     body = <ErrorState message={load.message} onRetry={() => store.getState().refresh()} />
-  } else if (lessons.length === 0) {
-    body = <EmptyState />
   } else if (isCatalog) {
-    body = <Catalog lessons={lessons} warnings={load.data.warnings} onOpenLesson={openLesson} />
+    body = <Catalog snapshot={load.data} onOpenLesson={openLesson} />
   } else if (lesson !== null && actualView === 'code') {
     body = (
       <div className="lr-workbench">
@@ -566,7 +566,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       </div>
     )
   } else {
-    body = <EmptyState />
+    body = <Catalog snapshot={load.data} onOpenLesson={openLesson} />
   }
 
   const sourcePath = load.status === 'ready' && typeof load.data.source === 'string' ? load.data.source : ''
@@ -580,7 +580,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       onMouseDown={hideAskForPointer}
     >
       <Topbar
-        lessons={lessons}
+        lessons={courseLessons}
         lesson={actualLesson}
         view={actualView}
         sourcePath={sourcePath}

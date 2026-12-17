@@ -149,6 +149,37 @@
 .lr-courseArrow { flex: none; display: inline-flex; color: var(--lr-muted); }
 .lr-courseRow:hover .lr-courseArrow { color: var(--lr-primary); }
 
+/* ── Unified library home (M0) ────────────────────────────────────────── */
+.lr-libraryCourses { display: flex; flex-direction: column; gap: 18px; }
+.lr-courseCard { border: 1px solid var(--lr-border); border-radius: 10px; background: var(--lr-surface); overflow: hidden; }
+.lr-courseCardHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 18px 24px 14px; }
+.lr-courseCardHeading { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.lr-courseCardTitle { margin: 0; font-size: 18px; line-height: 26px; font-weight: 600; letter-spacing: -0.1px; }
+.lr-courseCardGoal { margin: 0; color: var(--lr-muted); font-size: 13px; line-height: 20px; }
+.lr-courseCardMeta { flex: none; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+.lr-originBadge { display: inline-flex; align-items: center; padding: 2px 7px; border: 1px solid var(--lr-border); border-radius: 999px; color: var(--lr-muted); font-size: 11px; line-height: 17px; white-space: nowrap; }
+.lr-lessonList { border: 0; border-top: 1px solid var(--lr-borderSubtle); border-radius: 0; }
+.lr-libraryEmpty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 30px 20px; border: 1px dashed var(--lr-border); border-radius: 10px; text-align: center; }
+.lr-warningList { margin: 6px 0 0; padding-left: 18px; color: var(--lr-muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.lr-import { margin: 0 0 20px; }
+.lr-importBar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.lr-importBtn { display: inline-flex; align-items: center; gap: 5px; }
+.lr-importHint { color: var(--lr-muted); font-size: 12px; line-height: 18px; }
+.lr-importPanel { margin: 0 0 12px; padding: 16px 20px; border: 1px solid var(--lr-border); border-radius: 10px; background: var(--lr-surface); }
+.lr-importHead { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.lr-importTitle { font-size: 15px; line-height: 22px; font-weight: 600; }
+.lr-importCounts { color: var(--lr-muted); font-size: 12px; line-height: 18px; }
+.lr-importSource { margin: 4px 0 10px; color: var(--lr-muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.lr-importExisting { margin: 0 0 10px; padding: 6px 9px; border: 1px solid color-mix(in srgb, var(--lr-warning) 45%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--lr-warning) 10%, transparent); font-size: 12px; line-height: 18px; }
+.lr-importLessons { list-style: none; margin: 0 0 10px; padding: 0; max-height: 220px; overflow-y: auto; border: 1px solid var(--lr-borderSubtle); border-radius: 8px; }
+.lr-importLesson { display: flex; align-items: baseline; gap: 10px; padding: 6px 10px; font-size: 13px; line-height: 20px; }
+.lr-importLesson + .lr-importLesson { border-top: 1px solid var(--lr-borderSubtle); }
+.lr-importLessonNum { flex: none; color: var(--lr-primary); font-family: var(--lr-font-code); font-size: 12px; }
+.lr-importLessonTitle { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-importLessonMeta { flex: none; color: var(--lr-muted); font-size: 12px; white-space: nowrap; }
+.lr-importError { color: var(--lr-error); }
+.lr-importActions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+
 /* skeleton */
 .lr-skeleton { width: 100%; max-width: 860px; margin: 0 auto; padding: 32px 24px; display: flex; flex-direction: column; gap: 9px; }
 .lr-skeletonLine { height: 10px; border-radius: 5px; background: var(--lr-borderSubtle); }

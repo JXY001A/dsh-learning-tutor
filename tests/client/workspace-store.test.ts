@@ -44,7 +44,7 @@ describe('workspace store', () => {
 
   it('marks a ready snapshot as refreshing instead of hiding it', () => {
     const store = createWorkspaceStore()
-    const data = { source: '~', fetchedAt: '', lessons: [], warnings: [] }
+    const data = { source: '~', fetchedAt: '', version: '', courses: [], warnings: [] }
     store.getState().loadSuccess(data)
     store.getState().beginLoad()
     expect(store.getState().load).toEqual({ status: 'ready', data, refreshing: true })

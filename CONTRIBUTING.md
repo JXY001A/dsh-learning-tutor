@@ -24,14 +24,17 @@ pnpm check            # all of the above plus the built-artifact checks
 
 `pnpm dev` emits `dist/host` with `tsc --watch` and `dist/client.js` with `vite build --watch`. It does not start a second web server. Open the existing DSH app; client rebuilds are picked up through DSH's HMR where available. If a manifest or bundle contract changes, reload the page or restart the plugin row.
 
-`tests/fixtures/sample-course` is the only course used by tests. No test writes to the lessons directory. `tests/client/LessonReader.test.tsx` renders the full reader in jsdom and exercises catalog navigation, Radix tabs, the tutor dialog and the selection-to-question flow with a fake DSH input.
+`tests/fixtures/library` (Course Pack v1) and `tests/fixtures/sample-course` (legacy directory) are the only courses used by tests. Tests use temporary library roots; they never write to a real library or legacy directory. `tests/client/LessonReader.test.tsx` renders the full reader in jsdom and exercises library-home navigation, Radix tabs, the tutor dialog and the selection-to-question flow with a fake DSH input.
 
 ## Project map
 
 | Path | Responsibility |
 | --- | --- |
-| `src/host/index.ts` | Cordis Host entry; registers the authenticated, same-origin `/dsh-learning-tutor/lessons.json` GET route. |
-| `src/host/lessons.ts` | Reads numbered lesson folders, README Markdown and top-level `.py` files into a `LessonSnapshot`. |
+| `src/host/index.ts` | Cordis Host entry; registers authenticated library, library-version, legacy-preview GET resources and the owner-confirmed POST import handler. |
+| `src/host/course-pack.ts` | Course Pack v1 validation and bounded course-file loading. |
+| `src/host/library.ts` | Profile-scoped library root, per-course isolated scan and lightweight version fingerprint. |
+| `src/host/import-legacy.ts` | Legacy numbered-directory recognition, preview and staging-based copy import. |
+| `src/host/lessons.ts` | Legacy numbered-directory reader (used for import preview only). |
 | `src/shared/` | Package ids, slot ids, constants and types shared by both faces. |
 | `src/client/main.ts`, `src/client/apply.tsx` | DSH module exports, locale/style registration, left sidebar, main page and right sidebar slots. |
 | `src/client/components/` | React components. `LessonReader` owns the DSH bridge; the other components consume context and props. |
@@ -50,7 +53,7 @@ pnpm check            # all of the above plus the built-artifact checks
 - **Two locales.** User-facing copy lives in `src/client/i18n/dictionaries.ts`; plugin inventory metadata lives in `locale/{zh,en}.json`. Update both languages together.
 - **Self-contained build.** React, React DOM and the JSX runtime are the only external requests allowed in `dist/client.js`. All other dependencies, CSS, KaTeX fonts and Material Symbols SVGs are bundled or inlined. Do not add a CDN, remote font or runtime fetch to another origin.
 - **Safe course HTML.** Raw Markdown HTML must remain behind the `rehype-raw` → `rehype-sanitize` pipeline. Keep the details/task-list allowlist narrow.
-- **Host data stays read-only.** Course collection reads README and top-level `.py` files only. Do not write into the lessons directory or add credentials to the repository.
+- **Host data stays read-only except copy import.** Reading a Course Pack does not write; legacy import copies into the unified library only after an owner-confirmed request and never modifies the legacy directory. Do not add credentials or personal absolute paths to the repository.
 - **Build output is generated.** `dist/` is ignored by git. `pnpm build` (and `prepare`, which runs it) recreates it from `src/`. Do not hand-edit `dist/`.
 
 ## DSH bundle contract

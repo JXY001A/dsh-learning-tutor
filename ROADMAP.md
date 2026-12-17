@@ -1,13 +1,14 @@
 # Roadmap
 
-> This is a direction note, not a release commitment. The current shipped behavior is still the reader prototype in [README.md](README.md).
+> This is a direction note, not a release commitment. Current behavior is described in [README.md](README.md).
 
-## Now — 0.2.0 reader prototype
+## Now — 0.2.0 + M0 unified library
 
 - Full-width left-sidebar learning workspace + optional right-sidebar tab.
 - Curriculum overview, chapter TOC, Markdown lessons, Python reference code, split view.
 - Selection toolbar and real-session AI tutor drawer (`useChat` / `useInput` / `inputActions`).
-- Fixed local source: numbered `01_`…`10_` folders under `~/Desktop/learn-embedding`.
+- Course Pack v1, profile-scoped unified library (`$DSH_HOME/data/learning-tutor/<profileName>/`), per-course validation, dynamic Reader.
+- Legacy numbered-directory preview and copy import (the old Desktop directory is no longer a reading source).
 - Standard TypeScript + React + Vite 6 project layout (Radix UI, Zustand, Material Symbols, react-markdown + KaTeX).
 
 ## Next — under discussion
@@ -28,7 +29,6 @@ Not implemented yet, and not promised for a specific version:
 
 - Course generation prompt pack and outline confirmation UI.
 - Main-session authoring tools and a shared Host course service.
-- Unified library, `course.json` protocol, validation, and migration/import flow.
 - Regenerating lessons, editing generated courses, learning progress, quizzes.
 - Non-programming subjects, cloud sync, sharing.
 

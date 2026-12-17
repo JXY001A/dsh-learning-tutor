@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "embedding-lookup",
+  "title": "用 NumPy 理解 Embedding 查表",
+  "goal": "实现向量查表并解释输出形状",
+  "summary": "三节课走通一次课程包：讲义、可运行示例和跨课依赖。",
+  "locale": "zh-CN",
+  "technicalContext": {
+    "language": "python",
+    "dependencies": [
+      "numpy"
+    ],
+    "conventions": [
+      "E 的形状为 (V, D)",
+      "ids 是一维整数数组"
+    ]
+  },
+  "lessons": [
+    {
+      "id": "hello",
+      "title": "第 1 课｜你好，学习教程",
+      "content": "README.md",
+      "examples": [
+        "examples/hello.py"
+      ],
+      "deliverables": [
+        "运行第一个 Python 示例"
+      ]
+    },
+    {
+      "id": "loops",
+      "title": "第 2 课｜用循环整理数据",
+      "content": "README.md",
+      "examples": [
+        "examples/loops.py",
+        "examples/loops.js"
+      ],
+      "dependsOn": [
+        "hello"
+      ]
+    },
+    {
+      "id": "project",
+      "title": "第 3 课｜把步骤串成一个小项目",
+      "content": "README.md",
+      "dependsOn": [
+        "loops"
+      ],
+      "deliverables": [
+        "把前两课的例子合并成一个脚本并写出检查点"
+      ]
+    }
+  ],
+  "provenance": {
+    "origin": "generated",
+    "source": "m0-fixture",
+    "createdAt": "2026-12-17T00:00:00.000Z",
+    "promptVersion": "m0-fixture"
+  }
+}

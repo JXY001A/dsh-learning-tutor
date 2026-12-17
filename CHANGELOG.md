@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — M0 unified library
+
+- Added Course Pack v1 (`course.json`) validation and bounded file loading: safe lesson IDs, relative paths, examples, `dependsOn`, `deliverables`, `technicalContext` and `provenance`.
+- Replaced the fixed Desktop reader source with `$DSH_HOME/data/learning-tutor/<profileName>/courses/` (override: `DSH_LEARNING_TUTOR_LIBRARY_DIR`); a broken course is isolated as a warning.
+- Added authenticated library, library-version, legacy-preview routes and an owner-confirmed POST copy-import route. Legacy imports go through staging and never modify the source directory.
+- Reader now reads variable-length, multi-language courses; the catalog became a minimal library home with an explicit legacy import preview.
+- Added 19 new tests (45 total) covering validation, isolation, versioning, import, routes and library-home UI regressions.
+
 ## 0.2.0 — 2026-12-17
 
 Engineering migration; the reader feature set is intentionally unchanged.
