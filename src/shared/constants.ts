@@ -25,11 +25,15 @@ export const AUTHOR_STATUS_ROUTE = '/dsh-learning-tutor/author/status'
 export const AUTHOR_DRAFTS_ROUTE = '/dsh-learning-tutor/author/drafts'
 /** Owner-only action: create a new course-author session from the persisted draft. */
 export const AUTHOR_REBIND_ROUTE = '/dsh-learning-tutor/author/rebind'
+/** Owner-only action: generate the remaining lessons after the first-lesson preview. */
+export const AUTHOR_GENERATE_ROUTE = '/dsh-learning-tutor/author/generate-remaining'
+/** Owner-only action: strictly revalidate the full draft and save it into courses/. */
+export const AUTHOR_PUBLISH_ROUTE = '/dsh-learning-tutor/author/publish'
 
 /** DSH-native authoring identities; the preset id is the session-visible value. */
 export const COURSE_AUTHOR_SKILL_NAME = 'course-author'
 export const COURSE_AUTHOR_PRESET_ID = 'course-author'
-export const COURSE_AUTHOR_PROMPT_VERSION = 'course-author-m1.1-v2'
+export const COURSE_AUTHOR_PROMPT_VERSION = 'course-author-m1.2-v3'
 
 /** Legacy alias kept for callers that still name the snapshot route. */
 export const LESSONS_ROUTE = LIBRARY_ROUTE

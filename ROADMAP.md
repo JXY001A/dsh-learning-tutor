@@ -2,7 +2,7 @@
 
 > This is a direction note, not a release commitment. Current behavior is described in [README.md](README.md).
 
-## Now — 0.2.0 + M0 unified library
+## Now — 0.2.0 + M0 unified library + M1.2 course author
 
 - Full-width left-sidebar learning workspace + optional right-sidebar tab.
 - Curriculum overview, chapter TOC, Markdown lessons, Python reference code, split view.
@@ -10,6 +10,8 @@
 - Course Pack v1, profile-scoped unified library (`$DSH_HOME/data/learning-tutor/<profileName>/`), per-course validation, dynamic Reader.
 - Legacy numbered-directory preview and copy import (the old Desktop directory is no longer a reading source).
 - Standard TypeScript + React + Vite 6 project layout (Radix UI, Zustand, Material Symbols, react-markdown + KaTeX).
+- M1.1: `course-author` Skill and preset, owner-confirmed outline drafts, first-lesson generation and read-only preview.
+- M1.2: owner-requested generation of the remaining lessons in order (per-lesson claim/write tools with relevant handoffs and retry recovery), full-draft preview, and owner-only strict revalidation plus atomic save into `courses/` without overwriting existing courses.
 
 ## Next — under discussion
 
@@ -27,9 +29,8 @@ Design discussion drafts:
 
 Not implemented yet, and not promised for a specific version:
 
-- Course generation prompt pack and outline confirmation UI.
-- Main-session authoring tools and a shared Host course service.
-- Regenerating lessons, editing generated courses, learning progress, quizzes.
+- Mermaid rendering, executing generated code, independent model review, automatic grading.
+- Editing or regenerating published courses, version history, learning progress, quizzes.
 - Non-programming subjects, cloud sync, sharing.
 
 See [docs/design/README.md](docs/design/README.md) for the state of the design artifacts.

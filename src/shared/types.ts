@@ -151,14 +151,20 @@ export interface LegacyImportResult {
   title: string
 }
 
-/** M1.1 course-authoring draft states. */
+/** M1 course-authoring draft states (first-lesson preview in M1.1, remaining lessons and save in M1.2). */
 export type CourseDraftStatus =
   | 'outline_draft'
   | 'outline_confirmed'
   | 'generating_first_lesson'
   | 'first_lesson_review'
+  | 'generating_remaining'
+  | 'course_review'
+  | 'published'
   | 'needs_retry'
   | 'needs_revision'
+
+/** Which generation phase a retry or continuation belongs to. */
+export type CourseDraftPhase = 'first_lesson' | 'remaining_lessons'
 
 export interface CourseOutlineLesson {
   id: string
@@ -225,14 +231,27 @@ export interface CourseDraftTimings {
   outlineGenerateMs: number | null
   firstLessonGenerateMs: number | null
   firstReadableMs: number | null
+  /** Time from requesting remaining lessons to the last one being saved. */
+  fullCourseGenerateMs: number | null
 }
 
 export interface CourseDraftMetrics {
   firstLessonAttempts: number
+  /** Invalid submissions after (or beyond) the first attempt of any lesson. */
   retryCount: number
+  /** Submissions for lessons after the first. */
+  remainingAttempts: number
   modelCalls: number | null
   tokens: number | null
   tokenNote: string
+}
+
+/** Record created by the owner-only final save into courses/<courseId>/. */
+export interface CourseDraftPublication {
+  courseId: string
+  publishedAt: string
+  revision: number
+  lessonCount: number
 }
 
 /** The small, stable view the existing library home and draft UI consume. */
@@ -247,8 +266,16 @@ export interface CourseDraftView {
   updatedAt: string
   outline: CourseOutline | null
   firstLesson: { lessonId: string; title: string } | null
+  /** Lessons already saved for the current confirmed revision, in outline order. */
+  generatedLessons: Array<{ lessonId: string; title: string }>
+  totalLessons: number
   previewLessonKey: string | null
   canContinue: boolean
+  canGenerateRemaining: boolean
+  canPublish: boolean
+  phase: CourseDraftPhase | null
+  publishedCourseId: string | null
+  publishedAt: string | null
   continuation: { state: 'requested' | 'failed' | 'idle'; message?: string } | null
   lastError: string | null
   sources: CourseSource[]
@@ -265,6 +292,12 @@ export interface CourseDraftStatusView {
   updatedAt: string
   canContinue: boolean
   previewLessonKey: string | null
+  generatedLessonCount: number
+  totalLessons: number
+  canGenerateRemaining: boolean
+  canPublish: boolean
+  phase: CourseDraftPhase | null
+  publishedCourseId: string | null
   continuationState: 'requested' | 'failed' | 'idle' | null
   lastError: string | null
 }

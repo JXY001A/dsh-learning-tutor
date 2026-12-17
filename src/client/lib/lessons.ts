@@ -2,6 +2,8 @@ import {
   AUTHOR_CONFIRM_ROUTE,
   AUTHOR_CONTINUE_ROUTE,
   AUTHOR_DRAFTS_ROUTE,
+  AUTHOR_GENERATE_ROUTE,
+  AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
@@ -226,6 +228,16 @@ export function continueFirstLesson(draftId: string, revision: number): Promise<
 /** Owner-only action: create a new Course Author preset session and continue this draft. */
 export function rebindFirstLessonSession(draftId: string, revision: number): Promise<AuthorActionResponse> {
   return authorAction(AUTHOR_REBIND_ROUTE, draftId, revision, { confirm: true })
+}
+
+/** Owner-only action: after reviewing the first lesson, generate the remaining outline lessons. */
+export function generateRemainingLessons(draftId: string, revision: number): Promise<AuthorActionResponse> {
+  return authorAction(AUTHOR_GENERATE_ROUTE, draftId, revision)
+}
+
+/** Owner-only action: revalidate the complete draft and save it into the formal library. */
+export function saveDraftToLibrary(draftId: string, revision: number): Promise<AuthorActionResponse> {
+  return authorAction(AUTHOR_PUBLISH_ROUTE, draftId, revision, { confirm: true })
 }
 
 /** Minimal polling payload: only draft status fields, never full courses or lesson text. */

@@ -11,6 +11,8 @@ import {
   AUTHOR_CONFIRM_ROUTE,
   AUTHOR_CONTINUE_ROUTE,
   AUTHOR_DRAFTS_ROUTE,
+  AUTHOR_GENERATE_ROUTE,
+  AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
@@ -19,16 +21,21 @@ import {
 } from '@/shared/constants'
 import {
   claimFirstLesson,
+  claimNextLesson,
   confirmOutline,
+  continueDraftGeneration,
   createDraft,
+  publishDraft,
   readDraft,
   readDraftSnapshot,
   readDraftStatusSnapshot,
   readLibraryWithDrafts,
   rebindFirstLessonSession,
   requestFirstLessonContinuation,
+  requestRemainingContinuation,
   saveOutline,
   writeFirstLesson,
+  writeNextLesson,
   type AuthorSessionController,
 } from '../../src/host/author.js'
 
@@ -252,6 +259,103 @@ describe('course draft UI', () => {
     expect(statusCalls).toBeGreaterThanOrEqual(2)
     expect(draftsCalls).toBe(1)
     expect(libraryCalls).toBe(1)
+  })
+
+  it('generates remaining lessons from the first-lesson preview and saves the full draft to the library only after the owner clicks', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-lt-author-full-ui-'))
+    roots.push(root)
+    const firstLesson = outline().lessons[0]!
+    const fullOutline = {
+      ...outline(),
+      lessons: [
+        firstLesson,
+        { id: 'second', title: '做一张查表', objective: '理解词表与矩阵行', keyConcepts: ['词表', '索引'], practice: '写出索引矩阵', checkpoint: '能说出 X[2] 是哪一行', dependsOn: ['first'], estimatedMinutes: 25 },
+        { id: 'third', title: '写完整查找函数', objective: '实现 lookup(ids)', keyConcepts: ['fancy indexing', 'shape'], practice: '实现 lookup', checkpoint: '返回形状正确', dependsOn: ['second'], estimatedMinutes: 30 },
+      ],
+    }
+    const draft = await createDraft(root, { goal: '理解 Embedding', profileName: 'test', sessionId: 'bound-session' })
+    const saved = await saveOutline(root, { draftId: draft.draftId, expectedRevision: 0, outline: fullOutline })
+    await confirmOutline(root, draft.draftId, saved.revision)
+    const promptCalls: string[] = []
+    const controller: AuthorSessionController = { async prompt(request) { promptCalls.push(request.requestId); return { accepted: true } } }
+    await requestFirstLessonContinuation(root, draft.draftId, saved.revision, controller)
+    const firstClaim = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: saved.revision, requestId: promptCalls[0]! })
+    await writeFirstLesson(root, {
+      draftId: draft.draftId, expectedRevision: saved.revision, attemptId: firstClaim.attemptId, lessonId: 'first', content, handoff,
+      examples: [{ path: 'examples/points.py', content: 'points = {"猫": [0.9, 0.8]}\n' }],
+    })
+    let snapshot = await readLibraryWithDrafts(root)
+    let publishBody: Record<string, unknown> | null = null
+
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = init?.method ?? 'GET'
+      if (url.endsWith(LIBRARY_ROUTE) && method === 'GET') return ok(snapshot)
+      if (url.endsWith(AUTHOR_STATUS_ROUTE) && method === 'GET') return ok(await readDraftStatusSnapshot(root))
+      if (url.endsWith(AUTHOR_DRAFTS_ROUTE) && method === 'GET') return ok(await readDraftSnapshot(root))
+      if (method === 'POST' && url.endsWith(AUTHOR_GENERATE_ROUTE)) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { draftId: string; revision: number }
+        const continuation = await requestRemainingContinuation(root, body.draftId, body.revision, controller)
+        snapshot = await readLibraryWithDrafts(root)
+        return ok({ draft: snapshot.drafts?.[0], library: snapshot, started: continuation.started, ...(continuation.error === undefined ? {} : { continuationError: continuation.error }) })
+      }
+      if (method === 'POST' && url.endsWith(AUTHOR_CONTINUE_ROUTE)) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { draftId: string; revision: number }
+        const continuation = await continueDraftGeneration(root, body.draftId, body.revision, controller)
+        snapshot = await readLibraryWithDrafts(root)
+        return ok({ draft: snapshot.drafts?.[0], library: snapshot, started: continuation.started, ...(continuation.error === undefined ? {} : { continuationError: continuation.error }) })
+      }
+      if (method === 'POST' && url.endsWith(AUTHOR_PUBLISH_ROUTE)) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { draftId: string; revision: number; confirm?: boolean }
+        publishBody = body
+        expect(body.confirm).toBe(true)
+        await publishDraft(root, body.draftId, body.revision)
+        snapshot = await readLibraryWithDrafts(root)
+        return ok({ draft: snapshot.drafts?.[0], library: snapshot, started: false })
+      }
+      if (url.endsWith(IMPORT_PREVIEW_ROUTE)) return ok({ available: false })
+      throw new Error('unexpected fetch: ' + url)
+    }))
+
+    render(<LessonReader t={t} />)
+    const readFirst = await screen.findByRole('button', { name: t('draft.readFirstLesson') })
+    expect(readFirst).toBeTruthy()
+    // Nothing is in the formal library yet.
+    expect(snapshot.courses).toEqual([])
+
+    const generate = screen.getByRole('button', { name: t('draft.generateRemaining') })
+    fireEvent.click(generate)
+    await screen.findByText(t('draft.status.generating_remaining'))
+    expect(promptCalls).toHaveLength(2)
+    const remainingRequestId = promptCalls[1]!
+    expect(remainingRequestId).toContain('course-remaining-')
+
+    const remaining = [
+      { id: 'second', title: '做一张查表', exampleFiles: [] as string[] },
+      { id: 'third', title: '写完整查找函数', exampleFiles: [] as string[] },
+    ]
+    for (const lesson of remaining) {
+      const claimed = await claimNextLesson(root, { draftId: draft.draftId, expectedRevision: saved.revision, requestId: remainingRequestId })
+      expect(claimed.lesson.id).toBe(lesson.id)
+      await writeNextLesson(root, {
+        draftId: draft.draftId, expectedRevision: saved.revision, attemptId: claimed.attemptId, lessonId: lesson.id, content,
+        handoff: { ...handoff, lessonId: lesson.id, title: lesson.title, exampleFiles: lesson.exampleFiles },
+      })
+    }
+    expect((await readLibraryWithDrafts(root)).courses).toEqual([])
+
+    const publish = await screen.findByRole('button', { name: t('draft.publish') }, { timeout: 4500 })
+    expect(screen.getByText(t('draft.fullQualityPassed', { count: 3 }))).toBeTruthy()
+    expect(screen.getByRole('button', { name: t('draft.readDraft', { done: 3, total: 3 }) })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: t('draft.generateRemaining') })).toBeNull()
+    expect(promptCalls).toHaveLength(2)
+
+    fireEvent.click(publish)
+    await screen.findAllByText(t('draft.status.published'))
+    expect(publishBody).toMatchObject({ draftId: draft.draftId, revision: saved.revision, confirm: true })
+    expect(snapshot.courses.map(course => course.id)).toEqual(['embedding'])
+    expect(snapshot.courses[0]?.lessons).toHaveLength(3)
+    expect((await readDraft(root, draft.draftId)).draft.status).toBe('published')
   })
 
 })

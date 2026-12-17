@@ -4,7 +4,7 @@
 
 在 DSH 左侧导航点「学习教程」，打开全宽学习页；课程讲义、参考代码、分屏对照、划选提问和 AI 助教都在同一页完成。也可以把它当作右侧边栏标签使用，边聊天边读。
 
-> **当前状态：0.2.0 + M0 统一学习库 + M1.1 课程作者首课预览。** 主会话输入学习目标后，Course Author Skill 生成课程大纲草稿；用户在插件 UI 确认后，Host 会请求原会话继续生成第一课，并可在现有 Reader 中预览。M1.1 只生成第一课，尚未支持完整多课生成或最终保存到学习库。
+> **当前状态：0.2.0 + M0 统一学习库 + M1.2 课程作者全量草稿与保存入学习库。** 主会话输入学习目标后，Course Author Skill 生成课程大纲草稿；用户在插件 UI 确认后，Host 先请求原会话只生成第一课供预览；用户看过首课后点击「生成剩余课程」，会话按大纲顺序逐课生成剩余课时并逐课校验保存到草稿。全部课时完成后，用户可在插件预览完整草稿并点击「保存到学习库」，由 Host 再严格校验并原子写入正式 `courses/`。课程作者不会自行确认、继续或保存；代码只做静态/结构校验，不会自动运行。
 
 ![课程总览与全宽学习工作台](docs/images/overview.jpg)
 
@@ -29,7 +29,7 @@
 - **左侧一级入口**：`学习教程` 与「插件」「自动化任务」「上下文洞察」并列；点击后占据主区域，保留左侧导航。右侧栏原标签页继续可用。
 - **学习库首页（M0）**：展示每个课程的目标、来源、课时与参考文件数量；课程下直接列课时。
 - **统一学习库（M0）**：读取 `DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；课程与课时的稳定 ID、可变课时数、任意语言参考代码。
-- **课程作者首课预览（M1.1）**：主会话加载 `course-author` Skill；对应 `course-author` Agent preset 也可在新建会话时选择。Host 提供 `course_*` 工具，把大纲和第一课写入 `<library>/.drafts/`。学习库首页展示草稿、完整大纲、确认按钮、生成状态和第一课预览入口；草稿不会写入 `courses/`。
+- **课程作者（M1.2）**：主会话加载 `course-author` Skill；对应 `course-author` Agent preset 也可在新建会话时选择。Host 提供 7 个 `course_*` 工具：创建草稿、读取草稿、保存大纲、认领/写入第一课、认领/写入后续课；确认、开始后续课和保存到学习库均为 owner-only 路由，没有对应 Agent 工具。学习库首页草稿卡展示完整大纲、每课生成进度、确认/继续/新建会话、预览完整草稿和「保存到学习库」按钮。未保存草稿及生成中的课时只在 `.drafts/` 和只读预览中，不会半发布到 `courses/`。
 - **旧版导入（M0）**：学习库首页的「导入旧版课程」先展示预览，确认后才能复制为 Course Pack；不会修改原目录。
 - **阅读工作台**：52px 顶栏、可折叠章节目录、Markdown 讲义、参考代码、可拖动分屏对照。
 - **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把引用与问题送入当前 DSH 会话。
@@ -86,7 +86,7 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 
 `dependsOn` 只能依赖 `lessons` 数组中排在前面的课时。读取时某个 `examples` 文件缺失只会产生 warning 并保留该课其他内容；导入与发布走 strict 校验。课程包限制 200 课、300 个引用文件、单文件 1 MiB、合计 20 MiB。
 
-### 课程作者（M1.1 首课预览）
+### 课程作者（M1.2 全量草稿与保存入学习库）
 
 主会话输入类似“请为我设计一门 3 节 Python/NumPy Embedding 实践教程”的目标即可。模型可自动加载 `course-author` Skill，调用 `course_create_draft` → `course_save_outline`；这次回合只保存大纲并提示用户去插件页面查看。
 
@@ -98,12 +98,16 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
   lessons/<lessonId>/
     README.md
     examples/…
-    handoff.json           # 第一课已教内容、术语、函数、变量、练习与下一课前提
+    handoff.json           # 本课已教内容、术语、函数、变量、练习、限制与下一课前提
 ```
 
 用户在学习库草稿卡点击「确认大纲」后，owner-only 的 `POST /dsh-learning-tutor/author/confirm` 会记录 `confirmedRevision`，再通过 DSH 的 `sessionController.prompt` 给绑定会话排队一条带 `draftId`、`revision`、`requestId` 的续作消息。收到消息的 Agent 直接调用 `course_claim_first_lesson`（返回当前 outline）→ `course_write_first_lesson`。生成活跃时，学习库只轮询轻量 `GET /dsh-learning-tutor/author/status`；版本变化时才拉取只含草稿的 `GET /dsh-learning-tutor/author/drafts`，不重新读取正式课程。生成失败可点「继续生成」；若原会话失效或长时间无响应，可点「新建会话继续」让 Host 创建新的 Course Author 会话，从同一草稿和确认继续。旧 requestId、attemptId 的迟到提交会被 Host 拒绝。
 
-第一课只通过 M0 校验与 M1.1 最低内容检查后，才以 `preview-<draftId>` 的只读预览课程出现在学习库首页；它不会进入正式 `courses/`。代码仅做静态/结构校验，**不会自动运行**；Token 使用数据不能从工具上下文取得（字段为 null），本轮验收的会话日志数字见 [M1.1 实施报告](docs/M1.1_IMPLEMENTATION_REPORT.md)。
+第一课只通过 M0 校验与内容静态检查后，才出现在学习库草稿卡的首课预览中；此时状态为 `first_lesson_review`，尚未进入正式 `courses/`。用户看过首课后，owner-only 的 `POST /dsh-learning-tutor/author/generate-remaining` 会让绑定会话开始剩余课程：Agent 用 `course_claim_next_lesson` 认领唯一下一课（返回大纲、目标、`attemptId` 以及直接依赖课与上一课的 `handoff`），写完后用 `course_write_next_lesson` 提交。Host 按大纲顺序逐课校验并原子落盘；某一课无效不会写入文件，已完成的课时保留，续跑只从下一课继续。生成剩余课程期间状态为 `generating_remaining`，每课完成后可在 `preview-<draftId>` 的只读预览中阅读已生成课时。
+
+全部课时完成后草稿进入 `course_review`。用户预览确认后点击「保存到学习库」，owner-only 的 `POST /dsh-learning-tutor/author/publish`（必须 `confirm: true`）会重新读取并严格校验草稿中的每课文件、示例与 handoff，再构造 Course Pack v1：`course.json` 的 `provenance` 记录 `generated`、`promptVersion` 与草稿 ID；只发布通过校验的完整课程。发布先写入草稿目录内的临时区并严格加载校验，再原子重命名为 `courses/<courseId>/`；同名课程已存在时分配后缀，不覆盖已有课程。任何失败都保留 `course_review` 草稿且不污染正式学习库；成功后状态变为 `published`，正式课程立即出现在学习库。`handoff.json` 留在草稿中，不复制进正式课程。
+
+代码仅做静态/结构校验，**不会自动运行**，也没有独立模型审校；Token 使用数据不能从工具上下文取得（字段为 null）。M1.1 的历史验收见 [M1.1 实施报告](docs/M1.1_IMPLEMENTATION_REPORT.md)；M1.2 本轮交付与自动化验证见 [M1.2 实施报告](docs/M1.2_IMPLEMENTATION_REPORT.md)。
 
 课程作者专用 preset 由 `cordis.patch.yml` 的 `preset-course-author` 行装配，使用课程作者 persona、Skill 工具、提问工具、官方文档查询与压缩插件；它未挂载标准模式的 Shell / 文件编辑插件。DSH 共享工具（例如 `cua_run_code`）仍可能出现在工具表里，Host 的 owner 校验、revision 校验和 path 边界才是最终写入边界。
 
@@ -198,13 +202,13 @@ icon.svg                   插件图标
 
 - 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。
 - 旧版目录（默认 `~/Desktop/learn-embedding`）只在用户点「导入旧版课程」时读取并预览；导入是复制，不修改原目录。
-- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1.1 的 owner-only POST `/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`，以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
+- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1 的 owner-only POST `/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`、`/author/generate-remaining`、`/author/publish`（保存必须 `confirm:true`），以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。`/author/continue` 会按草稿阶段续跑第一课或剩余课程；`/author/rebind` 也适用于两个阶段。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
 - AI 面板不建立独立会话，也不调用额外模型；它读取当前会话已有消息，并通过现有输入动作让助教在当前会话回答。
 - 插件发出的提问带可见标记 `【学习教程助教】`；AI 抽屉只展示带该标记的提问及其后连续的助手正文。在主聊天里直接发送的消息不会进入该抽屉。
 
 ## 行为说明与限制
 
-- M1.1 只做首课预览：只有已确认大纲的第一课，没有后续课生成、最终保存到学习库、Mermaid 渲染、自动执行代码、进度统计、已发布课程编辑或外部 ZIP 导入。离开页面后草稿会保留；重新加载可读取。确认后的自动续作优先走绑定的原会话；失败时可用「继续生成」用原会话重试，或用「新建会话继续」让 Host 在用户主动点击后创建新的 Course Author 会话。若原会话长期不响应，界面不会无限等待无操作：轮询只读草稿状态，用户可随时点新建会话继续。
+- M1.2 支持已确认大纲 → 第一课预览 → 顺序生成剩余课程草稿 → 完整草稿预览 → owner 保存到学习库。仍是草稿阶段的生成：没有 Mermaid 渲染、自动执行代码、独立模型审校、自动评分、已发布课程编辑/版本树、进度统计、后台队列或外部 ZIP 导入。保存后的课程是普通 Course Pack v1；再次生成同名课程会分配新课程 ID，不覆盖旧课程。离开页面后草稿和已完成课时会保留；重新加载可读取。生成活跃时只轮询轻量 `/author/status`，版本变化后才拉取草稿快照，不重读正式课程。失败时可用「继续生成」续跑当前阶段，或用「新建会话继续」让 Host 在用户主动点击后创建新的 Course Author 会话；已生成课时不丢失，旧 requestId/attemptId 的迟到提交仍被拒绝。
 - 学习库只读取已校验的 Course Pack v1；单门课程损坏会被隔离为警告，其余课程仍可阅读。
 - 发问前检查 DSH 输入状态：必须处于可输入状态、无草稿、无附件；否则提示，不覆盖用户草稿。引用通过 DSH 原有输入动作发送，有提交锁避免重复发送。
 - 若宿主未提供 `useChat` / `useInput` 标准能力，AI 面板会退化为空 / 不可发送状态。
@@ -223,7 +227,7 @@ icon.svg                   插件图标
 - **编程优先**：先做编程课程；后续再扩展到其它主题。
 - **统一学习库**：不再读死某个桌面目录；旧版课程与新生成课程都进统一学习库，历史课程通过迁移 / 导入流程进入。
 
-具体交互见 [ROADMAP.md](ROADMAP.md) 与 [`docs/design/`](docs/design/) 的两张讨论稿。完整的目标、决策、协议草案、风险与待审计问题见 [docs/PRODUCT_PLAN_FOR_REVIEW.md](docs/PRODUCT_PLAN_FOR_REVIEW.md)。M0 统一学习库与 M1.1 首课预览已实现；完整多课生成和最终保存到学习库仍未实现。
+具体交互见 [ROADMAP.md](ROADMAP.md) 与 [`docs/design/`](docs/design/) 的两张讨论稿。完整的目标、决策、协议草案、风险与待审计问题见 [docs/PRODUCT_PLAN_FOR_REVIEW.md](docs/PRODUCT_PLAN_FOR_REVIEW.md)。M0 统一学习库、M1.1 首课预览与 M1.2 剩余课逐课生成/保存到学习库已实现；真实宿主上的 M1.2 多课生成与保存验收仍需按 [M1.2 实施报告](docs/M1.2_IMPLEMENTATION_REPORT.md) 的说明补做。
 
 ## License
 
@@ -235,4 +239,4 @@ icon.svg                   插件图标
 
 **dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. 0.2.0 moves it to a standard TypeScript + React + Vite 6 project with Radix UI primitives, a Zustand workspace store, Material Symbols Outlined icons, and `react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX for notes and formulas. It reads Course Pack v1 courses from the profile-scoped unified library (`$DSH_HOME/data/learning-tutor/<profileName>/courses/`), supports variable lesson counts, multilingual reference files, a minimal library home and legacy copy-import preview, and turns selected text or code into quoted questions sent to the current DSH session.
 
-M1.1 adds a `course-author` Skill and specialized Agent preset, owner-confirmed outline drafts, first-lesson generation with host validation, and preview through the existing Reader. Only the first lesson and in-memory drafts are supported; Mermaid, multi-lesson generation, final library save, progress tracking and external ZIP import remain future work. Verify with `pnpm check`; package tests use only fixtures.
+M1.1 added a `course-author` Skill and specialized Agent preset, owner-confirmed outline drafts, first-lesson generation with host validation, and preview through the existing Reader. M1.2 extends the same draft ledger: after the first-lesson preview the owner can request the remaining lessons, the Agent claims and writes them one at a time with relevant handoffs, and the owner can save the fully validated draft atomically into `courses/`. Mermaid, code execution, independent model review, progress tracking and external ZIP import remain future work. Verify with `pnpm check`; package tests use only fixtures.

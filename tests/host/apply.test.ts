@@ -9,6 +9,8 @@ import {
   AUTHOR_CONFIRM_ROUTE,
   AUTHOR_CONTINUE_ROUTE,
   AUTHOR_DRAFTS_ROUTE,
+  AUTHOR_GENERATE_ROUTE,
+  AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
@@ -125,6 +127,8 @@ describe('Host routes', () => {
         AUTHOR_CONFIRM_ROUTE,
         AUTHOR_CONTINUE_ROUTE,
         AUTHOR_DRAFTS_ROUTE,
+        AUTHOR_GENERATE_ROUTE,
+        AUTHOR_PUBLISH_ROUTE,
         AUTHOR_REBIND_ROUTE,
         AUTHOR_STATUS_ROUTE,
       ].sort(),
@@ -140,6 +144,8 @@ describe('Host routes', () => {
     expect(route(AUTHOR_CONFIRM_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_CONTINUE_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_REBIND_ROUTE).handler).toBeTypeOf('function')
+    expect(route(AUTHOR_GENERATE_ROUTE).handler).toBeTypeOf('function')
+    expect(route(AUTHOR_PUBLISH_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_STATUS_ROUTE).resource).toBeTypeOf('function')
     expect(route(AUTHOR_DRAFTS_ROUTE).resource).toBeTypeOf('function')
   })
@@ -227,7 +233,7 @@ describe('Host routes', () => {
 });
 
 describe('M1.1 author routes', () => {
-  it('registers the Course Author Skill and all five course tools through the Host registries', () => {
+  it('registers the Course Author Skill and all seven course tools through the Host registries', () => {
     const skills: Array<{ name: string; source: string; content?: string }> = []
     const toolNames: string[] = []
     install({
@@ -243,7 +249,11 @@ describe('M1.1 author routes', () => {
       'course_save_outline',
       'course_claim_first_lesson',
       'course_write_first_lesson',
+      'course_claim_next_lesson',
+      'course_write_next_lesson',
     ])
+    expect(skills[0]?.content).toContain('course_claim_next_lesson')
+    expect(skills[0]?.content).not.toContain('course_publish_course')
   })
 
   it('requires the owner for outline confirmation and sends one continuation prompt to the bound session', async () => {

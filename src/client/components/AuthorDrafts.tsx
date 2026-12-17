@@ -4,14 +4,16 @@ import { useT } from '@/client/i18n/context'
 import {
   confirmDraftOutline,
   continueFirstLesson,
+  generateRemainingLessons,
   loadDraftSnapshot,
   loadDraftStatuses,
   rebindFirstLessonSession,
+  saveDraftToLibrary,
 } from '@/client/lib/lessons'
 import { useWorkspaceStore } from '@/client/store/context'
 import type { CourseDraftStatusView, CourseDraftView, LibrarySnapshot } from '@/shared/types'
 
-type ActionKind = 'confirm' | 'continue' | 'rebind'
+type ActionKind = 'confirm' | 'continue' | 'rebind' | 'generate' | 'publish'
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -26,6 +28,12 @@ function statusKey(draft: CourseDraftView): CourseDraftStatusView {
     updatedAt: draft.updatedAt,
     canContinue: draft.canContinue,
     previewLessonKey: draft.previewLessonKey,
+    generatedLessonCount: draft.generatedLessons.length,
+    totalLessons: draft.totalLessons,
+    canGenerateRemaining: draft.canGenerateRemaining,
+    canPublish: draft.canPublish,
+    phase: draft.phase,
+    publishedCourseId: draft.publishedCourseId,
     continuationState: draft.continuation?.state ?? null,
     lastError: draft.lastError,
   }
@@ -40,8 +48,13 @@ function viewStatusSignature(drafts: CourseDraftView[]): string {
 }
 
 function statusNote(t: ReturnType<typeof useT>, draft: CourseDraftView): { text: string; tone: 'info' | 'error' | 'success' } {
+  const done = draft.generatedLessons.length
+  const total = draft.totalLessons
   if (draft.continuation?.state === 'failed') {
-    return { text: t('draft.continuationFailed', { message: draft.lastError ?? draft.continuation.message ?? '' }), tone: 'error' }
+    const message = draft.lastError ?? draft.continuation.message ?? ''
+    return draft.phase === 'remaining_lessons'
+      ? { text: t('draft.remainingContinuationFailed', { message }), tone: 'error' }
+      : { text: t('draft.continuationFailed', { message }), tone: 'error' }
   }
   switch (draft.status) {
     case 'outline_draft':
@@ -51,10 +64,18 @@ function statusNote(t: ReturnType<typeof useT>, draft: CourseDraftView): { text:
       return { text: t('draft.confirmedNote'), tone: 'info' }
     case 'generating_first_lesson':
       return { text: t('draft.generatingNote'), tone: 'info' }
+    case 'generating_remaining':
+      return { text: t('draft.generatingRemainingNote', { done, total }), tone: 'info' }
     case 'needs_retry':
-      return { text: t('draft.retryNote'), tone: 'error' }
+      return draft.phase === 'remaining_lessons' && done > 0
+        ? { text: t('draft.remainingRetryNote', { done, total }), tone: 'error' }
+        : { text: t('draft.retryNote'), tone: 'error' }
     case 'first_lesson_review':
       return { text: draft.previewLessonKey === null ? t('draft.readMissing') : t('draft.firstLessonReady'), tone: 'success' }
+    case 'course_review':
+      return { text: t('draft.courseReviewNote', { total }), tone: 'success' }
+    case 'published':
+      return { text: draft.publishedCourseId === null ? t('draft.publishedNote') : t('draft.publishedNote'), tone: 'success' }
     default:
       return { text: '', tone: 'info' }
   }
@@ -71,6 +92,7 @@ function OutlineDetail(props: { draft: CourseDraftView }) {
   const outline = props.draft.outline
   if (outline === null) return null
   const defaultOpen = props.draft.status === 'outline_draft' || props.draft.status === 'needs_revision'
+  const generatedIds = new Set(props.draft.generatedLessons.map(item => item.lessonId))
   return (
     <details className="lr-draftOutline" open={defaultOpen}>
       <summary className="lr-draftOutlineSummary">
@@ -102,6 +124,7 @@ function OutlineDetail(props: { draft: CourseDraftView }) {
               <div className="lr-draftLessonHead">
                 <span className="lr-draftLessonNumber">{String(index + 1).padStart(2, '0')}</span>
                 <span className="lr-draftLessonTitle">{lesson.title}</span>
+                {generatedIds.has(lesson.id) ? <span className="lr-draftLessonDone"><Icon name="check" size={13} />{t('draft.lessonGenerated')}</span> : null}
                 <span className="lr-draftLessonMinutes">{t('draft.minutes', { count: lesson.estimatedMinutes })}</span>
               </div>
               <p className="lr-draftLessonObjective">{lesson.objective}</p>
@@ -142,14 +165,25 @@ function DraftCard(props: {
   const t = useT()
   const draft = props.draft
   const note = statusNote(t, draft)
+  const done = draft.generatedLessons.length
+  const total = draft.totalLessons
   const showConfirm = canConfirm(draft)
-  const showContinue = draft.canContinue && (draft.status === 'outline_confirmed' || draft.status === 'generating_first_lesson' || draft.status === 'needs_retry')
+  const showContinue = draft.canContinue
   const showRebind = showContinue
-  const showPreview = draft.status === 'first_lesson_review' && draft.previewLessonKey !== null
+  const showGenerate = draft.canGenerateRemaining
+  const showPublish = draft.canPublish
+  const showPreview = draft.previewLessonKey !== null
   const busy = props.busyKind !== null
-  const seconds = draft.timings.firstLessonGenerateMs === null
+  const published = draft.status === 'published'
+  const firstSeconds = draft.timings.firstLessonGenerateMs === null
     ? null
     : Math.round(draft.timings.firstLessonGenerateMs / 100) / 10
+  const remainingSeconds = draft.timings.fullCourseGenerateMs === null
+    ? null
+    : Math.round(draft.timings.fullCourseGenerateMs / 100) / 10
+  const previewLabel = draft.status === 'first_lesson_review'
+    ? t('draft.readFirstLesson')
+    : t('draft.readDraft', { done, total })
   return (
     <article className="lr-draftCard" aria-busy={busy} aria-label={draft.title}>
       <div className="lr-draftCardHead">
@@ -160,10 +194,11 @@ function DraftCard(props: {
         <span className={`lr-draftStatus is-${draft.status}`}>{t('draft.status.' + draft.status)}</span>
       </div>
       <div className="lr-draftMeta">
-        <span className="lr-draftBadge">{t('draft.notInLibrary')}</span>
+        <span className="lr-draftBadge">{published ? t('draft.savedToLibrary') : t('draft.notInLibrary')}</span>
         <span>{t('draft.lessons', { count: draft.outline?.lessons.length ?? 0 })}</span>
         {draft.outline === null ? null : <span>{t('draft.totalMinutes', { count: draft.outline.totalEstimatedMinutes })}</span>}
-        <span>{t('draft.savedAt', { time: new Date(draft.updatedAt).toLocaleString() })}</span>
+        {done > 0 && !published ? <span>{t('draft.generatedProgress', { done, total })}</span> : null}
+        <span>{published && draft.publishedAt !== null ? t('draft.publishedAt', { time: new Date(draft.publishedAt).toLocaleString() }) : t('draft.savedAt', { time: new Date(draft.updatedAt).toLocaleString() })}</span>
       </div>
       {draft.outline === null ? null : <OutlineDetail draft={draft} />}
       <div className={`lr-draftNote${note.tone === 'error' ? ' is-error' : note.tone === 'success' ? ' is-success' : ''}`} role={note.tone === 'error' ? 'alert' : 'status'}>
@@ -172,17 +207,23 @@ function DraftCard(props: {
           <span className="lr-draftErrorDetail"> · {draft.lastError}</span>
         ) : null}
       </div>
-      {draft.status === 'first_lesson_review' ? (
+      {draft.status === 'first_lesson_review' || draft.status === 'course_review' ? (
         <div className="lr-draftQuality">
           <Icon name="check" size={14} />
-          <span>{t('draft.qualityPassed')}</span>
-          {seconds === null ? null : <span>{t('draft.metrics', { seconds, retries: draft.metrics.retryCount })}</span>}
+          <span>{draft.status === 'course_review' ? t('draft.fullQualityPassed', { count: total }) : t('draft.qualityPassed')}</span>
+          {draft.status === 'first_lesson_review' && firstSeconds !== null ? <span>{t('draft.metrics', { seconds: firstSeconds, retries: draft.metrics.retryCount })}</span> : null}
+          {draft.status === 'course_review' && remainingSeconds !== null ? <span>{t('draft.fullMetrics', { seconds: remainingSeconds, retries: draft.metrics.retryCount })}</span> : null}
         </div>
       ) : null}
       <div className="lr-draftActions">
         {showConfirm ? (
           <button type="button" className="lr-primaryBtn lr-draftPrimary" disabled={busy} onClick={() => props.onAction(draft, 'confirm')}>
             {props.busyKind === 'confirm' ? t('draft.confirming') : t('draft.confirm')}
+          </button>
+        ) : null}
+        {showPublish ? (
+          <button type="button" className="lr-primaryBtn lr-draftPrimary" disabled={busy} onClick={() => props.onAction(draft, 'publish')}>
+            {props.busyKind === 'publish' ? t('draft.publishing') : t('draft.publish')}
           </button>
         ) : null}
         {showContinue ? (
@@ -195,12 +236,19 @@ function DraftCard(props: {
             {props.busyKind === 'rebind' ? t('draft.rebinding') : t('draft.rebindSession')}
           </button>
         ) : null}
+        {showGenerate ? (
+          <button type="button" className="lr-textBtn" disabled={busy} onClick={() => props.onAction(draft, 'generate')}>
+            {props.busyKind === 'generate' ? t('draft.generatingRemaining') : t('draft.generateRemaining')}
+          </button>
+        ) : null}
         {showPreview ? (
-          <button type="button" className="lr-primaryBtn lr-draftPrimary" onClick={() => props.onOpenLesson(draft.previewLessonKey as string)}>
-            {t('draft.readFirstLesson')}
+          <button type="button" className={showGenerate || showPublish || draft.status === 'generating_remaining' || draft.status === 'needs_retry' ? 'lr-textBtn' : 'lr-primaryBtn lr-draftPrimary'} onClick={() => props.onOpenLesson(draft.previewLessonKey as string)}>
+            {previewLabel}
           </button>
         ) : null}
       </div>
+      {showGenerate ? <p className="lr-draftRebindHint">{t('draft.generateHint')}</p> : null}
+      {showPublish ? <p className="lr-draftRebindHint">{t('draft.publishHint')}</p> : null}
       {showRebind ? <p className="lr-draftRebindHint">{t('draft.rebindHint')}</p> : null}
     </article>
   )
@@ -213,7 +261,7 @@ export function AuthorDrafts(props: { snapshot: LibrarySnapshot; onOpenLesson: (
   const drafts = props.snapshot.drafts ?? []
   const [busy, setBusy] = useState<{ draftId: string; kind: ActionKind } | null>(null)
   const [actionError, setActionError] = useState<{ draftId: string; message: string } | null>(null)
-  const polling = drafts.some(draft => draft.status === 'outline_confirmed' || draft.status === 'generating_first_lesson')
+  const polling = drafts.some(draft => draft.status === 'outline_confirmed' || draft.status === 'generating_first_lesson' || draft.status === 'generating_remaining')
   const signature = viewStatusSignature(drafts)
 
   useEffect(() => {
@@ -251,6 +299,16 @@ export function AuthorDrafts(props: { snapshot: LibrarySnapshot; onOpenLesson: (
     }
   }, [polling, signature, store])
 
+  const errorKey = (kind: ActionKind): Parameters<typeof t>[0] => {
+    switch (kind) {
+      case 'confirm': return 'draft.confirmFailed'
+      case 'rebind': return 'draft.rebindFailed'
+      case 'generate': return 'draft.generateFailed'
+      case 'publish': return 'draft.publishFailed'
+      default: return 'draft.continueFailed'
+    }
+  }
+
   const act = async (draft: CourseDraftView, kind: ActionKind) => {
     if (busy !== null) return
     setBusy({ draftId: draft.draftId, kind })
@@ -260,19 +318,24 @@ export function AuthorDrafts(props: { snapshot: LibrarySnapshot; onOpenLesson: (
         ? await confirmDraftOutline(draft.draftId, draft.revision)
         : kind === 'rebind'
           ? await rebindFirstLessonSession(draft.draftId, draft.revision)
-          : await continueFirstLesson(draft.draftId, draft.revision)
+          : kind === 'generate'
+            ? await generateRemainingLessons(draft.draftId, draft.revision)
+            : kind === 'publish'
+              ? await saveDraftToLibrary(draft.draftId, draft.revision)
+              : await continueFirstLesson(draft.draftId, draft.revision)
       store.getState().loadSuccess(result.library)
       if (result.continuationError !== undefined) {
-        const key = kind === 'confirm' ? 'draft.continuationFailed' : kind === 'rebind' ? 'draft.rebindFailed' : 'draft.continueFailed'
+        const key = kind === 'confirm' ? 'draft.continuationFailed' : kind === 'rebind' ? 'draft.rebindFailed' : kind === 'generate' ? 'draft.generateFailed' : 'draft.continueFailed'
         store.getState().showNotice(t(key, { message: result.continuationError }), 'error')
       } else if (kind === 'rebind' && result.started) {
         store.getState().showNotice(t('draft.rebindDone'), 'success')
+      } else if (kind === 'publish' && result.draft.status === 'published') {
+        store.getState().showNotice(t('draft.publishDone'), 'success')
       }
     } catch (error) {
       const message = messageOf(error)
       setActionError({ draftId: draft.draftId, message })
-      const key = kind === 'confirm' ? 'draft.confirmFailed' : kind === 'rebind' ? 'draft.rebindFailed' : 'draft.continueFailed'
-      store.getState().showNotice(t(key, { message }), 'error')
+      store.getState().showNotice(t(errorKey(kind), { message }), 'error')
       store.getState().refresh()
     } finally {
       setBusy(null)

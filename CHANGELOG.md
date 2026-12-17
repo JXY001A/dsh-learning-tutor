@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — M1.2 course author full draft and library save
+
+- Added `course_claim_next_lesson` / `course_write_next_lesson`: after the first-lesson preview, the owner can request the remaining outline lessons; the Agent claims and writes exactly one next lesson at a time, receiving the outline target and handoffs of direct dependencies plus the previous lesson.
+- Every later lesson passes the same Course Pack structure and static content checks before an atomic per-lesson write. Invalid submissions write nothing and stay retryable with the same attempt; completed lessons survive failures, retries and session rebinds.
+- Draft status/views now expose per-lesson progress, `generating_remaining`, `course_review` and `published`. The Reader preview covers all generated lessons of the current revision.
+- Added owner-only `POST /dsh-learning-tutor/author/generate-remaining`. `/author/continue` and `/author/rebind` now resume whichever phase (first lesson or remaining lessons) is unfinished; old requestIds/attempts are rejected.
+- Added owner-only `POST /dsh-learning-tutor/author/publish` with explicit `confirm: true`: it re-reads and strictly revalidates every lesson file, builds Course Pack v1 with `generated` provenance, stages and strictly loads it, then atomically renames into `courses/<courseId>/`. Existing courses are never overwritten (unique suffix), failures keep the `course_review` draft and leave `courses/` untouched.
+- Course Author Skill and preset updated to M1.2 v3; the Agent still has no confirm/continue/publish tool.
+- Tests now 16 files / 87 tests, including ordered remaining generation, invalid-submission isolation, stale attempts, retry/rebind continuation, strict publish, tamper rejection, slug collision, owner-only routes and the full draft UI flow. `npm run check` passes.
+- Verified by automated tests/build only in this round; real-host M1.2 multi-lesson generation and save acceptance remains pending.
+
 ## Unreleased — M0 unified library
 
 - Classified library-load failures into auth / route / profile / filesystem / server / network / parse, with accurate per-category hints and sanitized technical detail (HTTP status + code + message).

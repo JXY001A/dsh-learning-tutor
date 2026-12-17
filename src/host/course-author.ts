@@ -1,6 +1,7 @@
 /**
- * DSH-native Course Author contribution: one runtime Skill plus five narrow
- * course_* tools. Confirmation and final library save are intentionally absent.
+ * DSH-native Course Author contribution: one runtime Skill plus seven narrow
+ * course_* tools. Confirmation, starting remaining lessons and the final save
+ * into the library are owner-only Host routes and intentionally absent here.
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -15,12 +16,14 @@ import { COURSE_AUTHOR_PROMPT_VERSION, COURSE_AUTHOR_SKILL_NAME } from '../share
 import {
   AuthorError,
   claimFirstLesson,
+  claimNextLesson,
   createDraft,
   draftView,
   normalizeOutline,
   readDraft,
   saveOutline,
   writeFirstLesson,
+  writeNextLesson,
 } from './author.js'
 
 export const COURSE_AUTHOR_SKILL_DESCRIPTION = 'Design a practical, personalized programming course from a learner goal. Use when the user asks for a course, curriculum or structured learning path that needs an outline and lessons; not for a one-off technical question. Load it before creating a course draft.'
@@ -32,6 +35,8 @@ export const COURSE_AUTHOR_TOOL_NAMES = [
   'course_save_outline',
   'course_claim_first_lesson',
   'course_write_first_lesson',
+  'course_claim_next_lesson',
+  'course_write_next_lesson',
 ] as const
 
 export interface CourseAuthorRegistrationContext {
@@ -191,8 +196,14 @@ function courseDraftToolView(view: CourseDraftView): Record<string, unknown> {
     goal: view.goal,
     outline: view.outline,
     firstLesson: view.firstLesson,
+    generatedLessons: view.generatedLessons,
+    totalLessons: view.totalLessons,
     previewLessonKey: view.previewLessonKey,
     canContinue: view.canContinue,
+    canGenerateRemaining: view.canGenerateRemaining,
+    canPublish: view.canPublish,
+    phase: view.phase,
+    publishedCourseId: view.publishedCourseId,
     lastError: view.lastError,
   }
 }
@@ -375,6 +386,91 @@ export function registerCourseAuthor(ctx: CourseAuthorRegistrationContext, optio
           status: view.status,
           previewLessonKey: view.previewLessonKey,
           validation: { structural: true, staticContent: true, runtime: 'not-run' },
+        }
+      },
+    )))
+
+    disposers.push(ctx.tools.register(tool(
+      'course_claim_next_lesson',
+      'Claim the next remaining lesson (after the first) for the active owner-requested remaining run. Returns the current outline, the single next lesson target, attemptId and the relevant previous handoffs. Only the latest requestId is accepted; idempotent for the same request. Never call this for the first lesson.',
+      {
+        properties: {
+          draftId: { type: 'string' },
+          expectedRevision: { type: 'number' },
+          requestId: { type: 'string', description: 'The requestId from the remaining-lessons follow-up message; if you are resuming manually, a new unique non-empty string.' },
+        },
+        required: ['draftId', 'expectedRevision', 'requestId'],
+      },
+      async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const { draft, attemptId, lesson, index, handoffs } = await claimNextLesson(options.libraryRoot(), {
+          draftId: requireString(args, 'draftId'),
+          expectedRevision: requireRevision(args),
+          requestId: requireString(args, 'requestId'),
+        })
+        const view = draftView(draft)
+        return {
+          draftId: view.draftId,
+          revision: view.revision,
+          status: view.status,
+          attemptId,
+          lessonId: lesson.id,
+          lessonTitle: lesson.title,
+          lessonNumber: index + 1,
+          totalLessons: view.totalLessons,
+          completedLessonIds: view.generatedLessons.map(item => item.lessonId),
+          lesson,
+          outline: view.outline,
+          handoffs,
+        }
+      },
+    )))
+
+    disposers.push(ctx.tools.register(tool(
+      'course_write_next_lesson',
+      'Validate and save the single next remaining lesson returned by course_claim_next_lesson. Supplies Markdown, optional examples and handoff. Invalid content writes nothing and returns issues; an invalid attempt stays retryable. Never claim code was run.',
+      {
+        properties: {
+          draftId: { type: 'string' },
+          expectedRevision: { type: 'number' },
+          attemptId: { type: 'string' },
+          lessonId: { type: 'string', description: 'Must equal the next lesson id returned by course_claim_next_lesson.' },
+          content: { type: 'string', description: 'Complete README.md for this lesson only. No placeholders. Include a heading, sections, an example, practice, answer in details and a checkpoint.' },
+          examples: {
+            type: 'array',
+            items: { type: 'object', additionalProperties: false, properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] },
+            description: 'Optional reference code files. path is relative to the lesson directory and must be under examples/.',
+          },
+          handoff: handoffSchema,
+          sources: sourcesSchema,
+        },
+        required: ['draftId', 'expectedRevision', 'attemptId', 'lessonId', 'content', 'handoff'],
+      },
+      async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        const draft = await writeNextLesson(options.libraryRoot(), {
+          draftId: requireString(args, 'draftId'),
+          expectedRevision: requireRevision(args),
+          attemptId: requireString(args, 'attemptId'),
+          lessonId: requireString(args, 'lessonId'),
+          content: requireString(args, 'content'),
+          ...(args.examples === undefined ? {} : { examples: args.examples }),
+          handoff: args.handoff,
+          ...(args.sources === undefined ? {} : { sources: args.sources }),
+        })
+        const view = draftView(draft)
+        return {
+          draftId: view.draftId,
+          revision: view.revision,
+          status: view.status,
+          attemptId: draft.generation?.attemptId ?? null,
+          generatedLessonCount: view.generatedLessons.length,
+          totalLessons: view.totalLessons,
+          allLessonsGenerated: view.status === 'course_review',
+          validation: { structural: true, staticContent: true, runtime: 'not-run' },
+          nextAction: view.status === 'course_review'
+            ? 'All lessons are generated. Stop here; the owner reviews and saves the draft from the plugin.'
+            : 'Call course_claim_next_lesson with the same draftId, revision and requestId to get the next lesson.',
         }
       },
     )))

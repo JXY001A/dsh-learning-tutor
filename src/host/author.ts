@@ -1,25 +1,30 @@
 /**
- * M1.1 course-author draft service.
+ * M1 course-author draft service (M1.1 first-lesson preview + M1.2 remaining
+ * lessons and final save).
  *
  * The Host owns the draft, its revision/confirmation state, file paths and the
  * only write boundary for generated content. Agent tools can submit outline and
- * lesson content; only an owner UI action can confirm an outline and continue
- * generation. Drafts never enter courses/ in M1.1.
+ * lesson content for an active Host-issued request; only owner UI actions can
+ * confirm an outline, request remaining lessons and save the finished draft
+ * into courses/. Unpublished drafts never enter courses/.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type {
   CourseDraftMetrics,
+  CourseDraftPhase,
   CourseDraftSnapshot,
   CourseDraftStatus,
   CourseDraftStatusSnapshot,
   CourseDraftStatusView,
+  CourseDraftPublication,
   CourseDraftTimings,
   CourseDraftView,
   CourseOutline,
   CourseOutlineLesson,
   CourseSource,
+  CoursePackManifest,
   LessonCodeFile,
   LessonExampleFile,
   LessonHandoff,
@@ -32,6 +37,7 @@ import {
   COURSE_FILE_COUNT_MAX,
   COURSE_FILE_MAX_BYTES,
   COURSE_TOTAL_FILE_MAX_BYTES,
+  loadLibraryCourse,
   validateCoursePack,
 } from './course-pack.js'
 import { readLibrary } from './library.js'
@@ -39,7 +45,7 @@ import { summaryOf } from './lessons.js'
 
 const DRAFT_ID_RE = /^draft-[a-z0-9]+(?:-[a-z0-9]+)*$/
 const LESSON_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
-const FIRST_LESSON_MIN_CHARS = 500
+const LESSON_MIN_CHARS = 500
 const CONTINUE_COOLDOWN_MS = 8_000
 
 export class AuthorError extends Error {
@@ -55,7 +61,16 @@ export class AuthorError extends Error {
   }
 }
 
-export interface StoredFirstLesson {
+export interface StoredContinuation {
+  requestId: string
+  kind: 'first_lesson' | 'remaining_lessons'
+  state: 'requested' | 'failed' | 'idle'
+  requestedAt: string
+  error?: string
+}
+
+/** One validated lesson persisted under .drafts/<draftId>/lessons/<lessonId>/. */
+export interface StoredLesson {
   lessonId: string
   title: string
   revision: number
@@ -66,12 +81,9 @@ export interface StoredFirstLesson {
   validation: { structural: boolean; content: boolean; issues: string[] }
 }
 
-export interface StoredContinuation {
-  requestId: string
-  state: 'requested' | 'failed' | 'idle'
-  requestedAt: string
-  error?: string
-}
+export type StoredFirstLesson = StoredLesson
+
+export type StoredPublication = CourseDraftPublication
 
 export interface StoredGeneration {
   attemptId: string
@@ -94,7 +106,11 @@ export interface StoredDraft {
   constraints: string
   outline: CourseOutline | null
   sources: CourseSource[]
+  /** First lesson alias kept for the M1.1 preview/API; mirrors lessons[0]. */
   firstLesson: StoredFirstLesson | null
+  /** All lessons completed for the current revision, in outline order. */
+  lessons: StoredLesson[]
+  publication: StoredPublication | null
   timings: CourseDraftTimings
   metrics: CourseDraftMetrics
   continuation: StoredContinuation | null
@@ -234,10 +250,13 @@ function baseDraft(input: CreateDraftInput): StoredDraft {
     outline: null,
     sources: [],
     firstLesson: null,
-    timings: { outlineGenerateMs: null, firstLessonGenerateMs: null, firstReadableMs: null },
+    lessons: [],
+    publication: null,
+    timings: { outlineGenerateMs: null, firstLessonGenerateMs: null, firstReadableMs: null, fullCourseGenerateMs: null },
     metrics: {
       firstLessonAttempts: 0,
       retryCount: 0,
+      remainingAttempts: 0,
       modelCalls: null,
       tokens: null,
       tokenNote: TOKEN_NOTE,
@@ -281,7 +300,21 @@ export async function readDraft(root: string, draftId: string): Promise<ReadDraf
     || typeof raw.revision !== 'number' || typeof raw.status !== 'string' || !isRecord(raw.metrics) || !isRecord(raw.timings)) {
     throw new AuthorError('draft-invalid', 'course draft is malformed: ' + id, { status: 500 })
   }
-  return { draft: raw as unknown as StoredDraft, directory }
+  const draft = raw as unknown as StoredDraft
+  // Forward-compatible defaults for drafts persisted by M1.1 before M1.2 fields existed.
+  if (!Array.isArray(draft.lessons)) {
+    draft.lessons = draft.firstLesson !== null && draft.firstLesson !== undefined && draft.firstLesson.revision === draft.revision ? [draft.firstLesson] : []
+  }
+  if (draft.firstLesson === undefined) draft.firstLesson = draft.lessons.find(item => item.revision === draft.revision) ?? null
+  if (draft.publication === undefined) draft.publication = null
+  if (draft.sources === undefined) draft.sources = []
+  if (draft.continuation === undefined) draft.continuation = null
+  if (draft.continuation !== null && draft.continuation.kind === undefined) draft.continuation.kind = 'first_lesson'
+  if (draft.generation === undefined) draft.generation = null
+  if (draft.lastError === undefined) draft.lastError = null
+  if (draft.timings.fullCourseGenerateMs === undefined) draft.timings.fullCourseGenerateMs = null
+  if (typeof draft.metrics.remainingAttempts !== 'number') draft.metrics.remainingAttempts = 0
+  return { draft, directory }
 }
 
 export async function writeDraft(root: string, draft: StoredDraft): Promise<void> {
@@ -456,7 +489,7 @@ export async function saveOutline(root: string, input: SaveOutlineInput): Promis
   const { outline, issues } = normalizeOutline(input.outline, { lessonCountConfirmed: input.lessonCountConfirmed === true })
   if (outline === null) throw new AuthorError('outline-invalid', 'outline validation failed: ' + issues.join('; '), { issues })
   const sources = input.sources === undefined ? [] : normalizeSources(input.sources)
-  const hadProgress = draft.confirmedRevision !== null || draft.firstLesson !== null
+  const hadProgress = draft.confirmedRevision !== null || draft.firstLesson !== null || draft.lessons.length > 0 || draft.publication !== null
   draft.revision += 1
   draft.confirmedRevision = null
   draft.outline = outline
@@ -464,11 +497,15 @@ export async function saveOutline(root: string, input: SaveOutlineInput): Promis
   draft.generation = null
   draft.continuation = null
   draft.firstLesson = null
+  draft.lessons = []
+  draft.publication = null
   draft.lastError = null
   draft.sources = mergeSources(draft.sources, sources)
   draft.timings.outlineGenerateMs = Math.max(0, Date.now() - Date.parse(draft.createdAt))
   draft.timings.firstLessonGenerateMs = null
   draft.timings.firstReadableMs = null
+  draft.timings.fullCourseGenerateMs = null
+  draft.metrics.remainingAttempts = 0
   await writeDraft(root, draft)
   await writeJsonAtomic(join(draftDirectory(root, draft.draftId), 'outline.json'), outline)
   await writeJsonAtomic(join(draftDirectory(root, draft.draftId), 'sources.json'), draft.sources)
@@ -482,7 +519,8 @@ export async function confirmOutline(root: string, draftId: string, revision: nu
   }
   if (draft.outline === null) throw new AuthorError('outline-missing', 'cannot confirm a draft without an outline')
   if (draft.confirmedRevision === revision) return draft
-  if (draft.status === 'needs_retry' || draft.status === 'generating_first_lesson' || draft.status === 'first_lesson_review') {
+  if (draft.status === 'needs_retry' || draft.status === 'generating_first_lesson' || draft.status === 'first_lesson_review'
+    || draft.status === 'generating_remaining' || draft.status === 'course_review' || draft.status === 'published') {
     throw new AuthorError('invalid-state', `cannot confirm while draft is ${draft.status}`, { status: 409 })
   }
   draft.confirmedRevision = revision
@@ -542,7 +580,7 @@ export async function requestFirstLessonContinuation(
   const requestId = `course-resume-${randomUUID()}`
   draft.status = 'generating_first_lesson'
   draft.generation = null
-  draft.continuation = { requestId, state: 'requested', requestedAt: nowIso() }
+  draft.continuation = { requestId, kind: 'first_lesson', state: 'requested', requestedAt: nowIso() }
   draft.lastError = null
   await writeDraft(root, draft)
   if (draft.sessionId === null || draft.sessionId === '') {
@@ -652,8 +690,8 @@ export async function claimFirstLesson(
 function validateHandoff(raw: unknown, expected: { lessonId: string; title: string; examples: string[] }, now: string): { handoff: LessonHandoff | null; issues: string[] } {
   const issues: string[] = []
   if (!isRecord(raw)) return { handoff: null, issues: ['handoff must be an object'] }
-  if (!isText(raw.lessonId) || raw.lessonId !== expected.lessonId) issues.push('handoff.lessonId must match the first lesson')
-  if (!isText(raw.title) || raw.title !== expected.title) issues.push('handoff.title must match the first lesson title')
+  if (!isText(raw.lessonId) || raw.lessonId !== expected.lessonId) issues.push('handoff.lessonId must match the lesson')
+  if (!isText(raw.title) || raw.title !== expected.title) issues.push('handoff.title must match the lesson title')
   const strings = (key: string, required = true): string[] => {
     const value = uniqueStrings(raw[key])
     if (value === null) {
@@ -760,8 +798,8 @@ function validateExamples(raw: unknown): { examples: LessonExampleFile[]; issues
   return { examples, issues }
 }
 
-/** Validate the first lesson with M0's Course Pack validator plus M1.1 content minima. */
-export function validateFirstLesson(draft: StoredDraft, input: Pick<WriteFirstLessonInput, 'lessonId' | 'content' | 'examples' | 'handoff'>): {
+/** Validate one outline lesson with M0 Course Pack rules plus M1 content minima. */
+function validateLessonAt(draft: StoredDraft, index: number, input: Pick<WriteFirstLessonInput, 'lessonId' | 'content' | 'examples' | 'handoff'>): {
   validation: FirstLessonValidation
   handoff: LessonHandoff | null
   examples: LessonExampleFile[]
@@ -770,11 +808,13 @@ export function validateFirstLesson(draft: StoredDraft, input: Pick<WriteFirstLe
   if (draft.outline === null) {
     return { validation: { structural: false, content: false, issues: ['draft has no outline'] }, handoff: null, examples: [] }
   }
-  const lesson = draft.outline.lessons[0]
+  const lesson = draft.outline.lessons[index]
   if (lesson === undefined) {
-    return { validation: { structural: false, content: false, issues: ['outline has no first lesson'] }, handoff: null, examples: [] }
+    return { validation: { structural: false, content: false, issues: ['outline has no lesson at position ' + (index + 1)] }, handoff: null, examples: [] }
   }
-  if (!isText(input.lessonId) || input.lessonId !== lesson.id) issues.push(`lessonId must be the first outline lesson id: ${lesson.id}`)
+  const first = index === 0
+  const label = first ? 'first' : `lesson ${index + 1}`
+  if (!isText(input.lessonId) || input.lessonId !== lesson.id) issues.push(`lessonId must be the ${label} outline lesson id: ${lesson.id}`)
   const content = typeof input.content === 'string' ? input.content : ''
   if (content.trim() === '') issues.push('content must be a non-empty Markdown string')
   if (Buffer.byteLength(content, 'utf8') > COURSE_FILE_MAX_BYTES) issues.push('lesson Markdown is larger than 1 MiB')
@@ -791,11 +831,11 @@ export function validateFirstLesson(draft: StoredDraft, input: Pick<WriteFirstLe
     goal: draft.outline.goal,
     summary: draft.outline.goal,
     provenance: { origin: 'generated', promptVersion: COURSE_AUTHOR_PROMPT_VERSION },
-    lessons: draft.outline.lessons.map((item, index) => ({
+    lessons: draft.outline.lessons.map((item, itemIndex) => ({
       id: item.id,
       title: item.title,
-      content: `lessons/${item.id}/README.md`,
-      examples: index === 0 ? examples.map(example => example.path) : [],
+      content: 'README.md',
+      examples: itemIndex === index ? examples.map(example => example.path) : itemIndex < index ? draft.lessons.find(record => record.lessonId === item.id)?.examples ?? [] : [],
       dependsOn: item.dependsOn,
       deliverables: [item.practice],
     })),
@@ -806,7 +846,7 @@ export function validateFirstLesson(draft: StoredDraft, input: Pick<WriteFirstLe
   if (!/^#\s+\S/m.test(content)) issues.push('content needs a level-one heading (# ...)')
   const subheadings = content.match(/^#{2,3}\s+\S.*$/gm) ?? []
   if (subheadings.length < 2) issues.push('content needs at least two section headings (## or ###)')
-  if (content.trim().length < FIRST_LESSON_MIN_CHARS) issues.push(`content is shorter than ${FIRST_LESSON_MIN_CHARS} characters; write a complete guided first lesson`)
+  if (content.trim().length < LESSON_MIN_CHARS) issues.push(`content is shorter than ${LESSON_MIN_CHARS} characters; write a complete guided lesson`)
   if (!/(本课目标|学完.*能够|你将能够|学习目标|learning objective|by the end)/i.test(content)) issues.push('content needs a clear learner-facing objective')
   if (!/(练习|实践|动手|试一试|exercise|practice|try it|your turn)/i.test(content)) issues.push('content needs an independent practice task')
   if (!/(检查点|自查|验证|checkpoint|expected output|预期输出|预期结果|verify)/i.test(content)) issues.push('content needs a checkpoint or self-check')
@@ -820,6 +860,15 @@ export function validateFirstLesson(draft: StoredDraft, input: Pick<WriteFirstLe
     handoff,
     examples,
   }
+}
+
+/** Validate the first lesson with M0's Course Pack validator plus M1.1 content minima. */
+export function validateFirstLesson(draft: StoredDraft, input: Pick<WriteFirstLessonInput, 'lessonId' | 'content' | 'examples' | 'handoff'>): {
+  validation: FirstLessonValidation
+  handoff: LessonHandoff | null
+  examples: LessonExampleFile[]
+} {
+  return validateLessonAt(draft, 0, input)
 }
 
 async function replaceLessonDirectory(temp: string, target: string): Promise<void> {
@@ -899,7 +948,7 @@ export async function writeFirstLesson(root: string, input: WriteFirstLessonInpu
   try {
     await writeLessonDirectory(directory, lesson, input, checked.handoff, checked.examples)
     draft.sources = mergeSources(draft.sources, nextSources)
-    draft.firstLesson = {
+    const record: StoredLesson = {
       lessonId: lesson.id,
       title: lesson.title,
       revision: draft.revision,
@@ -909,6 +958,8 @@ export async function writeFirstLesson(root: string, input: WriteFirstLessonInpu
       savedAt: now,
       validation: { structural: true, content: true, issues: [] },
     }
+    draft.firstLesson = record
+    draft.lessons = [record]
     if (draft.timings.firstLessonGenerateMs === null) {
       const confirmedAt = draft.continuation?.requestedAt ?? now
       draft.timings.firstLessonGenerateMs = Math.max(0, Date.parse(now) - Date.parse(confirmedAt))
@@ -918,6 +969,7 @@ export async function writeFirstLesson(root: string, input: WriteFirstLessonInpu
     draft.lastError = null
     draft.continuation = null
     draft.generation = null
+    draft.publication = null
     await writeDraft(root, draft)
     await writeJsonAtomic(join(directory, 'sources.json'), draft.sources)
     return draft
@@ -926,6 +978,403 @@ export async function writeFirstLesson(root: string, input: WriteFirstLessonInpu
     draft.status = 'needs_retry'
     await writeDraft(root, draft)
     throw new AuthorError('first-lesson-write-failed', 'could not save the first lesson: ' + draft.lastError, { status: 500 })
+  }
+}
+
+/** Follow-up prompt for the remaining lessons after the first-lesson preview. */
+export function remainingContinuationPrompt(draft: StoredDraft, requestId: string): string {
+  const total = draft.outline?.lessons.length ?? 0
+  const done = orderedLessons(draft).length
+  return [
+    '【学习教程 · 课程草稿】用户已经在插件中确认了课程大纲，并完成第一课预览，现在要求继续生成剩余课程。',
+    `draftId: ${draft.draftId}`,
+    `revision: ${draft.revision}`,
+    `requestId: ${requestId}`,
+    `当前已生成 ${done}/${total} 课。请使用 Course Author Skill：直接用上面的 draftId、revision、requestId 调用 course_claim_next_lesson；它会返回当前 outline、下一课目标、attemptId 和前面相关课的 handoff。`,
+    '每次只生成返回的当前一课，并调用 course_write_next_lesson 提交正文、参考示例与 handoff。成功后若工具返回 allLessonsGenerated: true 就停止并简短汇报；否则再次调用 course_claim_next_lesson 认领并生成下一课，直到全部完成。',
+    '不要重新生成已完成的课时；不要先调用 course_get_draft（除非工具返回冲突需要核对）；不要再次请求大纲确认；不要直接写学习库。只有用户能在插件里点击保存到学习库。',
+    '如果当前状态不可继续，或版本/请求/attempt 不匹配，请说明原因并停止。',
+  ].join('\n')
+}
+
+/** Reserve and request the remaining-lessons run for an already confirmed draft. */
+export async function requestRemainingContinuation(
+  root: string,
+  draftId: string,
+  revision: number,
+  sessionController: AuthorSessionController | undefined,
+  options: { retry?: boolean } = {},
+): Promise<ContinuationResult> {
+  const { draft } = await readDraft(root, draftId)
+  if (revision !== draft.revision) throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${revision}`, { status: 409 })
+  if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
+  if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
+  const total = draft.outline.lessons.length
+  const ordered = orderedLessons(draft)
+  if (ordered.length === 0) return { draft, started: false }
+  if (ordered.length >= total) return { draft, started: false }
+  if (!options.retry) {
+    if (draft.status !== 'first_lesson_review') return { draft, started: false }
+    if (draft.continuation?.state === 'requested' || draft.generation !== null) return { draft, started: false }
+  } else {
+    if (draft.status !== 'generating_remaining' && draft.status !== 'needs_retry') return { draft, started: false }
+    if (draft.continuation?.state === 'requested') {
+      const elapsed = Date.now() - Date.parse(draft.continuation.requestedAt)
+      if (Number.isFinite(elapsed) && elapsed < CONTINUE_COOLDOWN_MS) return { draft, started: false }
+    }
+  }
+  const requestId = `course-remaining-${randomUUID()}`
+  draft.status = 'generating_remaining'
+  draft.generation = null
+  draft.continuation = { requestId, kind: 'remaining_lessons', state: 'requested', requestedAt: nowIso() }
+  draft.lastError = null
+  await writeDraft(root, draft)
+  if (draft.sessionId === null || draft.sessionId === '') {
+    return failContinuation(root, draftId, requestId, 'This draft is not linked to a DSH session.')
+  }
+  if (sessionController === undefined) {
+    return failContinuation(root, draftId, requestId, 'The DSH session controller is unavailable in this profile.')
+  }
+  try {
+    await sessionController.prompt({
+      sessionId: draft.sessionId,
+      requestId,
+      mode: 'queue',
+      content: [{ type: 'text', text: remainingContinuationPrompt(draft, requestId) }],
+    }, AbortSignal.timeout(15_000))
+    return { draft, started: true }
+  } catch (error) {
+    return failContinuation(root, draftId, requestId, error instanceof Error ? error.message : String(error))
+  }
+}
+
+/** Owner retry: continue whichever phase (first lesson or remaining lessons) is unfinished. */
+export async function continueDraftGeneration(
+  root: string,
+  draftId: string,
+  revision: number,
+  sessionController: AuthorSessionController | undefined,
+): Promise<ContinuationResult> {
+  const { draft } = await readDraft(root, draftId)
+  if (revision !== draft.revision) throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${revision}`, { status: 409 })
+  if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
+  if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
+  const ordered = orderedLessons(draft)
+  if (ordered.length === 0) return requestFirstLessonContinuation(root, draftId, revision, sessionController, { retry: true })
+  if (ordered.length < draft.outline.lessons.length) return requestRemainingContinuation(root, draftId, revision, sessionController, { retry: true })
+  return { draft, started: false }
+}
+
+/** Owner recovery for either phase: create a fresh course-author session from the ledger. */
+export async function rebindDraftSession(
+  root: string,
+  draftId: string,
+  revision: number,
+  sessionController: AuthorSessionController | undefined,
+): Promise<RebindResult> {
+  const { draft } = await readDraft(root, draftId)
+  if (revision !== draft.revision) throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${revision}`, { status: 409 })
+  if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
+  if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
+  const ordered = orderedLessons(draft)
+  if (ordered.length >= draft.outline.lessons.length) {
+    return { draft, started: false, previousSessionId: draft.sessionId, sessionId: draft.sessionId }
+  }
+  if (sessionController?.create === undefined) {
+    throw new AuthorError('session-create-unavailable', 'This DSH Host does not expose session creation for the course-author recovery path.', { status: 503 })
+  }
+  let created: { sessionId: string; agentPreset?: string }
+  try {
+    created = await sessionController.create({ agentPreset: COURSE_AUTHOR_PRESET_ID })
+  } catch (error) {
+    throw new AuthorError('session-create-failed', 'Could not create a new course-author session: ' + (error instanceof Error ? error.message : String(error)), { status: 503 })
+  }
+  if (!isText(created.sessionId)) {
+    throw new AuthorError('session-create-failed', 'The DSH session controller returned no sessionId.', { status: 503 })
+  }
+  const previousSessionId = draft.sessionId
+  draft.sessionId = created.sessionId
+  draft.generation = null
+  draft.continuation = null
+  draft.lastError = null
+  await writeDraft(root, draft)
+  const continuation = ordered.length === 0
+    ? await requestFirstLessonContinuation(root, draftId, revision, sessionController, { retry: true })
+    : await requestRemainingContinuation(root, draftId, revision, sessionController, { retry: true })
+  return { ...continuation, previousSessionId, sessionId: continuation.draft.sessionId }
+}
+
+/** Read the handoff files relevant to the next lesson: direct dependencies plus the previous lesson. */
+async function readRelevantHandoffs(root: string, draft: StoredDraft, lesson: CourseOutlineLesson, ordered: StoredLesson[]): Promise<LessonHandoff[]> {
+  const ids = new Set<string>(lesson.dependsOn)
+  const previous = ordered[ordered.length - 1]
+  if (previous !== undefined) ids.add(previous.lessonId)
+  const directory = draftDirectory(root, draft.draftId)
+  const handoffs: LessonHandoff[] = []
+  for (const id of ids) {
+    try {
+      const raw: unknown = JSON.parse(await readFile(join(directory, 'lessons', id, 'handoff.json'), 'utf8'))
+      if (isRecord(raw) && typeof raw.lessonId === 'string' && Array.isArray(raw.taught)) handoffs.push(raw as unknown as LessonHandoff)
+    } catch {
+      // A missing optional handoff is omitted rather than blocking generation.
+    }
+  }
+  return handoffs
+}
+
+/** Claim the next remaining lesson for the active confirmed request. Idempotent for the same request. */
+export async function claimNextLesson(
+  root: string,
+  input: { draftId: string; expectedRevision: number; requestId: string },
+): Promise<{ draft: StoredDraft; attemptId: string; lesson: CourseOutlineLesson; index: number; handoffs: LessonHandoff[] }> {
+  const { draft } = await readDraft(root, input.draftId)
+  if (input.expectedRevision !== draft.revision) {
+    throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${input.expectedRevision}`, { status: 409 })
+  }
+  if (draft.confirmedRevision !== draft.revision) {
+    throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
+  }
+  if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
+  const ordered = orderedLessons(draft)
+  if (ordered.length >= draft.outline.lessons.length) {
+    throw new AuthorError('course-complete', 'all outline lessons have already been generated for this revision', { status: 409 })
+  }
+  if (ordered.length === 0) {
+    throw new AuthorError('first-lesson-required', 'the first lesson must be generated with course_claim_first_lesson before remaining lessons', { status: 409 })
+  }
+  if (!isText(input.requestId) || input.requestId.length > 200) throw new AuthorError('request-id-required', 'requestId must be a non-empty string')
+  if (draft.continuation === null || draft.continuation.state !== 'requested' || draft.continuation.requestId !== input.requestId || draft.continuation.kind !== 'remaining_lessons') {
+    throw new AuthorError('request-stale', 'this requestId is not the active remaining-lessons request; read the draft again or continue from the plugin', { status: 409 })
+  }
+  if (draft.generation !== null && draft.generation.requestId !== input.requestId) {
+    throw new AuthorError('generation-busy', 'another remaining-lessons generation is active for this draft', { status: 409 })
+  }
+  if (draft.generation === null) {
+    draft.generation = { attemptId: `attempt-${randomUUID()}`, requestId: input.requestId, claimedAt: nowIso() }
+  }
+  draft.status = 'generating_remaining'
+  draft.lastError = null
+  await writeDraft(root, draft)
+  const index = ordered.length
+  const lesson = draft.outline.lessons[index]
+  if (lesson === undefined) throw new AuthorError('outline-missing', 'the draft has no next lesson')
+  return { draft, attemptId: draft.generation.attemptId, lesson, index, handoffs: await readRelevantHandoffs(root, draft, lesson, ordered) }
+}
+
+function invalidLesson(draft: StoredDraft, kind: 'first' | 'next', issues: string[]): StoredDraft {
+  if (kind === 'first') {
+    draft.metrics.firstLessonAttempts += 1
+    draft.metrics.retryCount = Math.max(0, draft.metrics.firstLessonAttempts - 1)
+  } else {
+    draft.metrics.remainingAttempts += 1
+    draft.metrics.retryCount += 1
+  }
+  draft.status = 'needs_retry'
+  draft.lastError = issues.join('; ')
+  return draft
+}
+
+/** Validate, then atomically persist the next remaining lesson. Invalid input never touches files. */
+export async function writeNextLesson(root: string, input: WriteFirstLessonInput): Promise<StoredDraft> {
+  const { draft, directory } = await readDraft(root, input.draftId)
+  if (input.expectedRevision !== draft.revision) {
+    throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${input.expectedRevision}`, { status: 409 })
+  }
+  if (draft.confirmedRevision !== draft.revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
+  if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
+  if (draft.generation === null || draft.generation.attemptId !== input.attemptId) {
+    throw new AuthorError('attempt-stale', 'this remaining-lessons generation attempt is not active (another request took over or it already finished)', { status: 409 })
+  }
+  if (draft.continuation === null || draft.continuation.state !== 'requested' || draft.continuation.requestId !== draft.generation.requestId || draft.continuation.kind !== 'remaining_lessons') {
+    throw new AuthorError('request-stale', 'the remaining-lessons request is no longer active; continue from the plugin', { status: 409 })
+  }
+  if (!isText(input.content) || typeof input.content !== 'string') throw new AuthorError('content-required', 'content is required')
+  const ordered = orderedLessons(draft)
+  const index = ordered.length
+  const lesson = draft.outline.lessons[index]
+  if (lesson === undefined) throw new AuthorError('course-complete', 'all outline lessons have already been generated for this revision', { status: 409 })
+  const checked = validateLessonAt(draft, index, input)
+  if (!checked.validation.structural || checked.handoff === null) {
+    invalidLesson(draft, 'next', checked.validation.issues)
+    await writeDraft(root, draft)
+    throw new AuthorError('lesson-invalid', `lesson ${index + 1} validation failed: ` + checked.validation.issues.join('; '), { issues: checked.validation.issues })
+  }
+  const now = nowIso()
+  const requestedAt = draft.continuation.requestedAt
+  const nextSources = input.sources === undefined ? [] : normalizeSources(input.sources)
+  draft.metrics.remainingAttempts += 1
+  try {
+    await writeLessonDirectory(directory, lesson, input, checked.handoff, checked.examples)
+    draft.sources = mergeSources(draft.sources, nextSources)
+    const record: StoredLesson = {
+      lessonId: lesson.id,
+      title: lesson.title,
+      revision: draft.revision,
+      readmePath: `lessons/${lesson.id}/README.md`,
+      examples: checked.examples.map(example => example.path),
+      handoffPath: `lessons/${lesson.id}/handoff.json`,
+      savedAt: now,
+      validation: { structural: true, content: true, issues: [] },
+    }
+    draft.lessons = ordered.concat(record)
+    if (draft.lessons.length >= draft.outline.lessons.length) {
+      draft.status = 'course_review'
+      draft.lastError = null
+      draft.continuation = null
+      draft.generation = null
+      draft.timings.fullCourseGenerateMs = Math.max(0, Date.parse(now) - Date.parse(requestedAt))
+    } else {
+      draft.status = 'generating_remaining'
+      draft.lastError = null
+    }
+    await writeDraft(root, draft)
+    await writeJsonAtomic(join(directory, 'sources.json'), draft.sources)
+    return draft
+  } catch (error) {
+    draft.lastError = error instanceof Error ? error.message : String(error)
+    draft.status = 'needs_retry'
+    await writeDraft(root, draft)
+    throw new AuthorError('lesson-write-failed', 'could not save the lesson: ' + draft.lastError, { status: 500 })
+  }
+}
+
+async function allocateCourseId(root: string, title: string): Promise<string> {
+  const slug = title.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48).replace(/-+$/g, '')
+  const base = /^[a-z0-9][a-z0-9-]*$/.test(slug) ? slug : 'course'
+  for (let attempt = 1; attempt < 1000; attempt++) {
+    const candidate = attempt === 1 ? base : `${base}-${attempt}`.slice(0, 64).replace(/-+$/g, '')
+    if (!(await pathExists(join(root, 'courses', candidate)))) return candidate
+  }
+  throw new AuthorError('course-id-unavailable', 'could not allocate a unique course id')
+}
+
+/**
+ * Owner-only final save. Re-validates every draft file on disk, builds the
+ * Course Pack manifest and atomically moves a complete copy into courses/.
+ * Any failure leaves courses/ untouched and the draft in course_review.
+ */
+export async function publishDraft(root: string, draftId: string, revision: number): Promise<StoredDraft> {
+  const { draft, directory } = await readDraft(root, draftId)
+  if (revision !== draft.revision) throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${revision}`, { status: 409 })
+  if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
+  if (draft.status === 'published' && draft.publication !== null && draft.publication.revision === revision) return draft
+  if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
+  if (draft.status !== 'course_review') {
+    throw new AuthorError('invalid-state', `cannot save draft while it is ${draft.status}; finish generating every lesson first`, { status: 409 })
+  }
+  const issues: string[] = []
+  const verified: Array<{ lesson: CourseOutlineLesson; record: StoredLesson; content: string; examples: LessonExampleFile[] }> = []
+  const ordered = orderedLessons(draft)
+  if (ordered.length !== draft.outline.lessons.length) {
+    issues.push(`only ${ordered.length}/${draft.outline.lessons.length} lessons have been generated for this revision`)
+  }
+  for (let index = 0; index < draft.outline.lessons.length; index++) {
+    const lesson = draft.outline.lessons[index]!
+    const record = ordered[index]
+    if (record === undefined || record.lessonId !== lesson.id) {
+      issues.push(`lessons/${lesson.id}: lesson has not been generated`)
+      continue
+    }
+    const lessonDirectory = join(directory, 'lessons', lesson.id)
+    let content: string
+    try {
+      content = await readFile(join(lessonDirectory, 'README.md'), 'utf8')
+    } catch {
+      issues.push(`lessons/${lesson.id}: README.md is missing`)
+      continue
+    }
+    const examples: LessonExampleFile[] = []
+    let examplesOk = true
+    for (const example of record.examples) {
+      if (!isSafeRelativePath(example) || !example.startsWith('examples/')) {
+        issues.push(`lessons/${lesson.id}: unsafe example path ${example}`)
+        examplesOk = false
+        continue
+      }
+      try {
+        examples.push({ path: example, content: await readFile(join(lessonDirectory, example), 'utf8') })
+      } catch {
+        issues.push(`lessons/${lesson.id}: example file is missing: ${example}`)
+        examplesOk = false
+      }
+    }
+    if (!examplesOk || examples.length !== record.examples.length) continue
+    let handoff: unknown
+    try {
+      handoff = JSON.parse(await readFile(join(lessonDirectory, 'handoff.json'), 'utf8')) as unknown
+    } catch {
+      issues.push(`lessons/${lesson.id}: handoff.json is missing or unreadable`)
+      continue
+    }
+    const checked = validateLessonAt(draft, index, { lessonId: lesson.id, content, examples, handoff })
+    for (const issue of checked.validation.issues) issues.push(`lessons/${lesson.id}: ${issue}`)
+    verified.push({ lesson, record, content, examples })
+  }
+  if (issues.length > 0) {
+    throw new AuthorError('publish-validation-failed', 'final validation failed: ' + issues.join('; '), { status: 422, issues })
+  }
+  const courseId = await allocateCourseId(root, draft.outline.title)
+  const manifest: CoursePackManifest = {
+    schemaVersion: 1,
+    id: courseId,
+    title: draft.outline.title,
+    goal: draft.outline.goal,
+    summary: draft.outline.finalOutcome ?? draft.outline.goal,
+    technicalContext: { conventions: [`教学策略：${draft.outline.teachingStrategy}`, `技术环境：${draft.outline.technicalEnvironment}`] },
+    lessons: verified.map(item => ({
+      id: item.lesson.id,
+      title: item.lesson.title,
+      content: 'README.md',
+      examples: item.examples.map(example => example.path),
+      dependsOn: item.lesson.dependsOn,
+      deliverables: [item.lesson.practice],
+    })),
+    provenance: { origin: 'generated', createdAt: draft.createdAt, promptVersion: COURSE_AUTHOR_PROMPT_VERSION, source: 'course-author:' + draft.draftId },
+  }
+  const pack = validateCoursePack(manifest)
+  if (pack.manifest === null) {
+    throw new AuthorError('publish-validation-failed', 'course package validation failed: ' + pack.issues.map(issue => issue.path + ': ' + issue.message).join('; '), { status: 422, issues: pack.issues.map(issue => issue.path + ': ' + issue.message) })
+  }
+  const coursesDirectory = join(root, 'courses')
+  const staging = join(directory, 'publish-' + randomUUID())
+  const target = join(coursesDirectory, courseId)
+  await mkdir(coursesDirectory, { recursive: true })
+  try {
+    await mkdir(staging, { recursive: true })
+    await writeFile(join(staging, 'course.json'), JSON.stringify(pack.manifest, null, 2) + '\n', 'utf8')
+    for (const item of verified) {
+      const lessonRoot = join(staging, 'lessons', item.lesson.id)
+      await mkdir(lessonRoot, { recursive: true })
+      await writeFile(join(lessonRoot, 'README.md'), item.content, 'utf8')
+      for (const example of item.examples) {
+        const destination = join(lessonRoot, example.path)
+        await mkdir(dirname(destination), { recursive: true })
+        await writeFile(destination, example.content, 'utf8')
+      }
+    }
+    const strict = await loadLibraryCourse(staging, courseId, { strict: true })
+    if (strict.course === null) {
+      throw new AuthorError('publish-validation-failed', 'staged course did not load strictly: ' + strict.issues.map(issue => issue.path + ': ' + issue.message).join('; '), { status: 422 })
+    }
+    await rename(staging, target)
+    try {
+      draft.status = 'published'
+      draft.publication = { courseId, publishedAt: nowIso(), revision: draft.revision, lessonCount: verified.length }
+      draft.continuation = null
+      draft.generation = null
+      draft.lastError = null
+      await writeDraft(root, draft)
+    } catch (error) {
+      // Keep the ledger and courses/ consistent: an unrecorded copy is rolled back.
+      await rm(target, { recursive: true, force: true }).catch(() => undefined)
+      throw error
+    }
+    return draft
+  } catch (error) {
+    if (error instanceof AuthorError) throw error
+    throw new AuthorError('publish-failed', 'could not save the course into the library: ' + (error instanceof Error ? error.message : String(error)), { status: 500 })
+  } finally {
+    await rm(staging, { recursive: true, force: true }).catch(() => undefined)
   }
 }
 
@@ -938,8 +1387,27 @@ function previewLessonKey(draftId: string, lessonId: string): string {
   return previewCourseId(draftId) + '/' + lessonId
 }
 
+function orderedLessons(draft: StoredDraft): StoredLesson[] {
+  if (draft.outline === null) return []
+  const byId = new Map(draft.lessons.filter(record => record.revision === draft.revision).map(record => [record.lessonId, record]))
+  return draft.outline.lessons.map(lesson => byId.get(lesson.id)).filter((record): record is StoredLesson => record !== undefined)
+}
+
+function phaseOf(draft: StoredDraft, ordered: StoredLesson[]): CourseDraftPhase | null {
+  if (draft.outline === null) return null
+  if (ordered.length === 0) {
+    return draft.status === 'outline_confirmed' || draft.status === 'generating_first_lesson' || draft.status === 'needs_retry' ? 'first_lesson' : null
+  }
+  if (ordered.length < draft.outline.lessons.length) return 'remaining_lessons'
+  return null
+}
+
 export function draftView(draft: StoredDraft): CourseDraftView {
+  const ordered = orderedLessons(draft)
+  const total = draft.outline?.lessons.length ?? 0
+  const complete = total > 0 && ordered.length === total
   const currentFirst = draft.firstLesson !== null && draft.firstLesson.revision === draft.revision ? draft.firstLesson : null
+  const published = draft.status === 'published'
   return {
     draftId: draft.draftId,
     title: draft.outline?.title ?? '未命名课程草稿',
@@ -951,8 +1419,16 @@ export function draftView(draft: StoredDraft): CourseDraftView {
     updatedAt: draft.updatedAt,
     outline: draft.outline,
     firstLesson: currentFirst === null ? null : { lessonId: currentFirst.lessonId, title: currentFirst.title },
-    previewLessonKey: currentFirst === null ? null : previewLessonKey(draft.draftId, currentFirst.lessonId),
-    canContinue: draft.outline !== null && draft.confirmedRevision === draft.revision && draft.status !== 'first_lesson_review',
+    generatedLessons: ordered.map(record => ({ lessonId: record.lessonId, title: record.title })),
+    totalLessons: total,
+    previewLessonKey: !published && ordered.length > 0 ? previewLessonKey(draft.draftId, ordered[0]!.lessonId) : null,
+    canContinue: draft.outline !== null && draft.confirmedRevision === draft.revision
+      && ['outline_confirmed', 'generating_first_lesson', 'generating_remaining', 'needs_retry'].includes(draft.status),
+    canGenerateRemaining: draft.confirmedRevision === draft.revision && draft.status === 'first_lesson_review' && ordered.length > 0 && ordered.length < total,
+    canPublish: draft.confirmedRevision === draft.revision && draft.status === 'course_review' && complete,
+    phase: phaseOf(draft, ordered),
+    publishedCourseId: draft.publication?.courseId ?? null,
+    publishedAt: draft.publication?.publishedAt ?? null,
     continuation: draft.continuation === null ? null : { state: draft.continuation.state, ...(draft.continuation.error === undefined ? {} : { message: draft.continuation.error }) },
     lastError: draft.lastError,
     sources: draft.sources,
@@ -962,51 +1438,56 @@ export function draftView(draft: StoredDraft): CourseDraftView {
 }
 
 async function readDraftPreviewCourse(root: string, draft: StoredDraft): Promise<LibraryCourse | null> {
-  if (draft.outline === null || draft.firstLesson === null || draft.firstLesson.revision !== draft.revision) return null
-  if (draft.status !== 'first_lesson_review') return null
-  const lesson = draft.outline.lessons[0]
-  if (lesson === undefined) return null
+  if (draft.outline === null || draft.status === 'published') return null
+  const records = orderedLessons(draft)
+  if (records.length === 0) return null
   const directory = draftDirectory(root, draft.draftId)
-  try {
-    const readme = await readFile(join(directory, 'lessons', lesson.id, 'README.md'), 'utf8')
-    const code: LessonCodeFile[] = []
-    for (const example of draft.firstLesson.examples) {
-      if (!isSafeRelativePath(example)) continue
-      try {
-        code.push({ name: example, content: await readFile(join(directory, 'lessons', lesson.id, example), 'utf8') })
-      } catch {
-        // A missing optional example must not make the whole draft invisible.
+  const courseId = previewCourseId(draft.draftId)
+  const lessons: LibraryLesson[] = []
+  for (const record of records) {
+    const outlineLesson = draft.outline.lessons.find(candidate => candidate.id === record.lessonId)
+    if (outlineLesson === undefined) continue
+    try {
+      const readme = await readFile(join(directory, 'lessons', record.lessonId, 'README.md'), 'utf8')
+      const code: LessonCodeFile[] = []
+      for (const example of record.examples) {
+        if (!isSafeRelativePath(example)) continue
+        try {
+          code.push({ name: example, content: await readFile(join(directory, 'lessons', record.lessonId, example), 'utf8') })
+        } catch {
+          // A missing optional example must not make the whole draft invisible.
+        }
       }
+      lessons.push({
+        id: outlineLesson.id,
+        key: previewLessonKey(draft.draftId, outlineLesson.id),
+        courseId,
+        number: String(lessons.length + 1).padStart(2, '0'),
+        title: outlineLesson.title,
+        summary: summaryOf(readme),
+        readme,
+        code,
+        dependsOn: outlineLesson.dependsOn,
+        deliverables: [outlineLesson.practice],
+      })
+    } catch {
+      // Skip an unreadable generated lesson; the rest of the draft stays previewable.
     }
-    const courseId = previewCourseId(draft.draftId)
-    const libraryLesson: LibraryLesson = {
-      id: lesson.id,
-      key: courseId + '/' + lesson.id,
-      courseId,
-      number: '01',
-      title: lesson.title,
-      summary: summaryOf(readme),
-      readme,
-      code,
-      dependsOn: lesson.dependsOn,
-      deliverables: [lesson.practice],
-    }
-    return {
-      id: courseId,
-      title: draft.outline.title,
-      goal: draft.outline.goal,
-      summary: 'AI 生成草稿 · 第一课预览',
-      locale: '',
-      technicalContext: null,
-      provenance: {
-        origin: 'generated',
-        promptVersion: COURSE_AUTHOR_PROMPT_VERSION,
-        createdAt: draft.createdAt,
-      },
-      lessons: [libraryLesson],
-    }
-  } catch {
-    return null
+  }
+  if (lessons.length === 0) return null
+  return {
+    id: courseId,
+    title: draft.outline.title,
+    goal: draft.outline.goal,
+    summary: `AI 生成草稿 · 已生成 ${lessons.length}/${draft.outline.lessons.length} 课`,
+    locale: '',
+    technicalContext: null,
+    provenance: {
+      origin: 'generated',
+      promptVersion: COURSE_AUTHOR_PROMPT_VERSION,
+      createdAt: draft.createdAt,
+    },
+    lessons,
   }
 }
 
@@ -1023,7 +1504,7 @@ export async function readDraftViews(root: string): Promise<{ drafts: CourseDraf
       const preview = await readDraftPreviewCourse(root, draft)
       if (preview !== null) {
         previews.push(preview)
-      } else if (draft.status === 'first_lesson_review') {
+      } else {
         view.previewLessonKey = null
       }
       drafts.push(view)
@@ -1053,6 +1534,12 @@ export async function readDraftStatusSnapshot(root: string): Promise<CourseDraft
         updatedAt: view.updatedAt,
         canContinue: view.canContinue,
         previewLessonKey: view.previewLessonKey,
+        generatedLessonCount: view.generatedLessons.length,
+        totalLessons: view.totalLessons,
+        canGenerateRemaining: view.canGenerateRemaining,
+        canPublish: view.canPublish,
+        phase: view.phase,
+        publishedCourseId: view.publishedCourseId,
         continuationState: view.continuation?.state ?? null,
         lastError: view.lastError,
       })

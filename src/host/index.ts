@@ -11,6 +11,8 @@ import {
   AUTHOR_CONFIRM_ROUTE,
   AUTHOR_CONTINUE_ROUTE,
   AUTHOR_DRAFTS_ROUTE,
+  AUTHOR_GENERATE_ROUTE,
+  AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
@@ -23,12 +25,15 @@ import { importLegacyCourse, LegacyPreviewStaleError, previewLegacyImport } from
 import {
   AuthorError,
   confirmOutline,
+  continueDraftGeneration,
   draftView,
+  publishDraft,
   readLibraryWithDrafts,
   readDraftSnapshot,
   readDraftStatusSnapshot,
-  rebindFirstLessonSession,
+  rebindDraftSession,
   requestFirstLessonContinuation,
+  requestRemainingContinuation,
   type AuthorSessionController,
 } from './author.js'
 import { registerCourseAuthor, type CourseAuthorRegistrationContext } from './course-author.js'
@@ -298,8 +303,8 @@ export function apply(ctx: HostContext): void {
             return
           }
           try {
-            const continuation = await requestFirstLessonContinuation(
-              libraryRoot(), body.draftId, body.revision, ctx.sessionController, { retry: true },
+            const continuation = await continueDraftGeneration(
+              libraryRoot(), body.draftId, body.revision, ctx.sessionController,
             )
             sendJson(res, 200, {
               draft: draftView(continuation.draft),
@@ -368,7 +373,7 @@ export function apply(ctx: HostContext): void {
             return
           }
           try {
-            const rebind = await rebindFirstLessonSession(
+            const rebind = await rebindDraftSession(
               libraryRoot(), body.draftId, body.revision, ctx.sessionController,
             )
             sendJson(res, 200, {
@@ -382,6 +387,95 @@ export function apply(ctx: HostContext): void {
             const status = error instanceof AuthorError ? error.status : 500
             const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'course-author-rebind-failed')
             sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_GENERATE_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may request the remaining lessons.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null || typeof body.draftId !== 'string' || typeof body.revision !== 'number' || !Number.isInteger(body.revision)) {
+            sendJson(res, 400, { error: 'invalid-request', message: 'draftId and an integer revision are required.' })
+            return
+          }
+          try {
+            const continuation = await requestRemainingContinuation(
+              libraryRoot(), body.draftId, body.revision, ctx.sessionController,
+            )
+            sendJson(res, 200, {
+              draft: draftView(continuation.draft),
+              library: await readLibraryWithDrafts(libraryRoot()),
+              started: continuation.started,
+              ...(continuation.error === undefined ? {} : { continuationError: continuation.error }),
+            })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'remaining-generation-failed')
+            sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_PUBLISH_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may save a course draft into the library.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null || typeof body.draftId !== 'string' || typeof body.revision !== 'number' || !Number.isInteger(body.revision)) {
+            sendJson(res, 400, { error: 'invalid-request', message: 'draftId and an integer revision are required.' })
+            return
+          }
+          if (body.confirm !== true) {
+            sendJson(res, 400, { error: 'confirmation-required', message: 'Set confirm: true after reviewing the complete draft and choosing to save it to the library.' })
+            return
+          }
+          try {
+            const draft = await publishDraft(libraryRoot(), body.draftId, body.revision)
+            sendJson(res, 200, {
+              draft: draftView(draft),
+              library: await readLibraryWithDrafts(libraryRoot()),
+            })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'course-publish-failed')
+            sendJson(res, status, {
+              error: code,
+              code,
+              message: diagnosticOf(error),
+              ...(error instanceof AuthorError && error.issues.length > 0 ? { issues: error.issues } : {}),
+            })
           }
         },
       }),
