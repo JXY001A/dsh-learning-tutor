@@ -30,7 +30,7 @@
     "note": "These are DSH-reported fields (input/output/cacheRead/cacheWrite/total), not estimates. Separate session-title LLM requests are not included."
   },
   "scenarioA": {
-    "sessionId": "session-208c6b77-3f1f-40b1-a15a-3d26df27145b",
+    "sessionId": "session-redacted-run-a",
     "agentPreset": "standard",
     "prompt": "帮我设计一门 3 节课的 Python 入门课程，我有 JavaScript 基础，希望通过实际案例学习。",
     "draftId": "draft-74ea96b761a9",
@@ -88,7 +88,7 @@
     }
   },
   "scenarioB": {
-    "sessionId": "session-5a7ff9de-1ad7-47ec-9036-08c149e383a2",
+    "sessionId": "session-redacted-run-b",
     "agentPreset": "standard",
     "prompt": "Python 中的字典是什么？",
     "toolCalls": [],
@@ -102,7 +102,7 @@
     "draftCreated": false
   },
   "scenarioC": {
-    "sessionId": "session-a5ccd235-eb17-4d2c-b085-a949e528589d",
+    "sessionId": "session-redacted-run-c",
     "agentPreset": "standard",
     "prompt": "我想学习 Rust。",
     "toolCalls": [
@@ -122,10 +122,10 @@
   "recovery": {
     "draftId": "draft-3ae4bd9d296c",
     "previousSessionId": "session-missing-recovery-test",
-    "newSessionId": "session-bb65d761-d423-4223-8414-b797659567ff",
+    "newSessionId": "session-redacted-recovery-1",
     "newSessionPreset": "course-author",
     "newSessionHasPersona": true,
-    "newSessionCwd": "/Users/jinxianyu/.dsh/profiles/desktop",
+    "newSessionCwd": "~/.dsh/profiles/desktop",
     "toolCalls": [
       "skill",
       "course_claim_first_lesson",
