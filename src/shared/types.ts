@@ -212,6 +212,12 @@ export interface LessonHandoff {
   exercises: string[]
   reusableForNext: string[]
   nextPrerequisites: string[]
+  /** Scope and cautions of the examples; helps the next lesson avoid over-reuse. */
+  exampleLimitations?: string[]
+  /** How this lesson connects to the next one, including deliberate changes. */
+  continuityNotes?: string[]
+  /** Key knowledge not covered yet, so the next lesson does not assume it. */
+  notYetTaught?: string[]
   generatedAt: string
 }
 
@@ -248,4 +254,29 @@ export interface CourseDraftView {
   sources: CourseSource[]
   timings: CourseDraftTimings
   metrics: CourseDraftMetrics
+}
+
+/** Small status payload polled while generation is active; never includes lesson text. */
+export interface CourseDraftStatusView {
+  draftId: string
+  status: CourseDraftStatus
+  revision: number
+  confirmedRevision: number | null
+  updatedAt: string
+  canContinue: boolean
+  previewLessonKey: string | null
+  continuationState: 'requested' | 'failed' | 'idle' | null
+  lastError: string | null
+}
+
+export interface CourseDraftStatusSnapshot {
+  version: string
+  drafts: CourseDraftStatusView[]
+}
+
+/** Draft-only data needed after a status change; formal library courses are untouched. */
+export interface CourseDraftSnapshot {
+  version: string
+  drafts: CourseDraftView[]
+  draftCourses: LibraryCourse[]
 }

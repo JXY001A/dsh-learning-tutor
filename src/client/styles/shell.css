@@ -249,3 +249,5 @@
   .lr-draftFacts > div { grid-template-columns: 1fr; gap: 0; }
   .lr-draftCardHead { flex-direction: column; gap: 6px; }
 }
+
+.lr-draftRebindHint { margin: 8px 0 0; color: var(--lr-muted); font-size: 11px; line-height: 18px; }

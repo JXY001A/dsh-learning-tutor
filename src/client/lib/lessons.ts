@@ -1,12 +1,17 @@
 import {
   AUTHOR_CONFIRM_ROUTE,
   AUTHOR_CONTINUE_ROUTE,
+  AUTHOR_DRAFTS_ROUTE,
+  AUTHOR_REBIND_ROUTE,
+  AUTHOR_STATUS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
 } from '@/shared/constants'
 import type {
   CourseDraftView,
+  CourseDraftSnapshot,
+  CourseDraftStatusSnapshot,
   LegacyImportResult,
   LegacyPreviewResult,
   LibrarySnapshot,
@@ -193,11 +198,11 @@ export interface AuthorActionResponse {
   continuationError?: string
 }
 
-async function authorAction(route: string, draftId: string, revision: number): Promise<AuthorActionResponse> {
+async function authorAction(route: string, draftId: string, revision: number, extra: Record<string, unknown> = {}): Promise<AuthorActionResponse> {
   const data = await fetchJson<unknown>(routeUrl(route), {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ draftId, revision }),
+    body: JSON.stringify({ draftId, revision, ...extra }),
   })
   if (data === null || typeof data !== 'object'
     || !isLibrarySnapshot((data as { library?: unknown }).library)
@@ -216,4 +221,31 @@ export function confirmDraftOutline(draftId: string, revision: number): Promise<
 /** Owner-only UI action: retry/continue first-lesson generation for the confirmed revision. */
 export function continueFirstLesson(draftId: string, revision: number): Promise<AuthorActionResponse> {
   return authorAction(AUTHOR_CONTINUE_ROUTE, draftId, revision)
+}
+
+/** Owner-only action: create a new Course Author preset session and continue this draft. */
+export function rebindFirstLessonSession(draftId: string, revision: number): Promise<AuthorActionResponse> {
+  return authorAction(AUTHOR_REBIND_ROUTE, draftId, revision, { confirm: true })
+}
+
+/** Minimal polling payload: only draft status fields, never full courses or lesson text. */
+export async function loadDraftStatuses(signal?: AbortSignal): Promise<CourseDraftStatusSnapshot> {
+  const data = await fetchJson<unknown>(routeUrl(AUTHOR_STATUS_ROUTE), { signal })
+  if (data === null || typeof data !== 'object'
+    || typeof (data as { version?: unknown }).version !== 'string'
+    || !Array.isArray((data as { drafts?: unknown }).drafts)) {
+    throw new Error('Unexpected draft status payload')
+  }
+  return data as CourseDraftStatusSnapshot
+}
+
+/** Draft-only data; lets an active generation update without reloading formal courses. */
+export async function loadDraftSnapshot(signal?: AbortSignal): Promise<CourseDraftSnapshot> {
+  const data = await fetchJson<unknown>(routeUrl(AUTHOR_DRAFTS_ROUTE), { signal })
+  if (data === null || typeof data !== 'object'
+    || !Array.isArray((data as { drafts?: unknown }).drafts)
+    || !Array.isArray((data as { draftCourses?: unknown }).draftCourses)) {
+    throw new Error('Unexpected draft snapshot payload')
+  }
+  return data as CourseDraftSnapshot
 }

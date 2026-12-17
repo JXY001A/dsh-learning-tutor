@@ -7,9 +7,13 @@ import {
   claimFirstLesson,
   confirmOutline,
   createDraft,
+  readDraft,
+  readDraftStatusSnapshot,
   readLibraryWithDrafts,
+  rebindFirstLessonSession,
   requestFirstLessonContinuation,
   saveOutline,
+  writeDraft,
   writeFirstLesson,
   type AuthorSessionController,
 } from '../../src/host/author.js'
@@ -136,6 +140,9 @@ const validHandoff = {
   exercises: ['把四个词放到二维坐标中并解释相邻关系'],
   reusableForNext: ['语义相近可以用向量距离或方向来近似'],
   nextPrerequisites: ['能说出 Embedding 的基本作用'],
+  exampleLimitations: ['示例坐标是手工玩具数据，不能证明真实语义相似度。'],
+  continuityNotes: ['下一课要明确：若比较语义，应更换演示矩阵或在练习中解释这一点。'],
+  notYetTaught: ['词表和矩阵的索引关系本课只做直觉介绍。'],
 }
 
 function controllerSpy(): AuthorSessionController & { calls: unknown[] } {
@@ -191,7 +198,7 @@ describe('course author draft service', () => {
     const again = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: prompt.requestId })
     expect(again.attemptId).toBe(claimed.attemptId)
     await expect(claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: 'other-task' }))
-      .rejects.toMatchObject({ code: 'generation-busy' })
+      .rejects.toMatchObject({ code: 'request-stale' })
 
     const saved = await writeFirstLesson(root, {
       draftId: draft.draftId,
@@ -213,7 +220,13 @@ describe('course author draft service', () => {
     expect(saved.firstLesson?.examples).toEqual(['examples/points.py'])
     expect(await readFile(join(root, '.drafts', draft.draftId, 'lessons', 'what-is-an-embedding', 'README.md'), 'utf8')).toBe(validContent)
     expect(await readFile(join(root, '.drafts', draft.draftId, 'lessons', 'what-is-an-embedding', 'examples', 'points.py'), 'utf8')).toContain('points')
-    expect(await readFile(join(root, '.drafts', draft.draftId, 'lessons', 'what-is-an-embedding', 'handoff.json'), 'utf8')).toContain('Embedding')
+    const handoffText = await readFile(join(root, '.drafts', draft.draftId, 'lessons', 'what-is-an-embedding', 'handoff.json'), 'utf8')
+    expect(handoffText).toContain('Embedding')
+    expect(JSON.parse(handoffText) as object).toMatchObject({
+      exampleLimitations: validHandoff.exampleLimitations,
+      continuityNotes: validHandoff.continuityNotes,
+      notYetTaught: validHandoff.notYetTaught,
+    })
 
     const snapshot = await readLibraryWithDrafts(root)
     expect(snapshot.courses).toEqual([])
@@ -336,4 +349,120 @@ describe('course author draft service', () => {
     await expect(saveOutline(root, { draftId: draft.draftId, expectedRevision: 0, outline: outline() }))
       .rejects.toBeInstanceOf(AuthorError)
   })
+
+  it('rejects a stale request and old attempt after a new continuation takes over', async () => {
+    const root = await makeRoot()
+    const draft = await draftWithOutline(root)
+    await confirmOutline(root, draft.draftId, 1)
+    const firstController = controllerSpy()
+    const first = await requestFirstLessonContinuation(root, draft.draftId, 1, firstController)
+    expect(first.started).toBe(true)
+    const firstRequest = (firstController.calls[0] as { requestId: string }).requestId
+    const firstClaim = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: firstRequest })
+
+    const repeatedClick = await requestFirstLessonContinuation(root, draft.draftId, 1, controllerSpy(), { retry: true })
+    expect(repeatedClick.started).toBe(false)
+    expect(firstController.calls).toHaveLength(1)
+    expect(repeatedClick.draft.generation?.attemptId).toBe(firstClaim.attemptId)
+
+    const stored = (await readDraft(root, draft.draftId)).draft
+    if (stored.continuation === null) throw new Error('continuation missing')
+    stored.continuation.requestedAt = new Date(Date.now() - 60_000).toISOString()
+    await writeDraft(root, stored)
+
+    const secondController = controllerSpy()
+    const second = await requestFirstLessonContinuation(root, draft.draftId, 1, secondController, { retry: true })
+    expect(second.started).toBe(true)
+    const secondRequest = (secondController.calls[0] as { requestId: string }).requestId
+    expect(secondRequest).not.toBe(firstRequest)
+    expect(second.draft.generation).toBeNull()
+
+    await expect(claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: firstRequest }))
+      .rejects.toMatchObject({ code: 'request-stale' })
+    await expect(writeFirstLesson(root, {
+      draftId: draft.draftId, expectedRevision: 1, attemptId: firstClaim.attemptId,
+      lessonId: 'what-is-an-embedding', content: validContent, handoff: validHandoff,
+    })).rejects.toMatchObject({ code: 'attempt-stale' })
+    const newClaim = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: secondRequest })
+    expect(newClaim.attemptId).not.toBe(firstClaim.attemptId)
+  })
+
+  it('rebinds to a fresh Course Author session and invalidates the old request and attempt', async () => {
+    const root = await makeRoot()
+    const draft = await draftWithOutline(root)
+    await confirmOutline(root, draft.draftId, 1)
+    const oldController = controllerSpy()
+    const old = await requestFirstLessonContinuation(root, draft.draftId, 1, oldController)
+    expect(old.started).toBe(true)
+    const oldRequest = (oldController.calls[0] as { requestId: string }).requestId
+    const oldClaim = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: oldRequest })
+
+    let creates = 0
+    const newCalls: unknown[] = []
+    const nextController: AuthorSessionController = {
+      async prompt(request) { newCalls.push(request); return { accepted: true } },
+      async create(request) {
+        creates += 1
+        expect(request.agentPreset).toBe('course-author')
+        return { sessionId: 'session-rebound', agentPreset: 'course-author' }
+      },
+    }
+    const rebound = await rebindFirstLessonSession(root, draft.draftId, 1, nextController)
+    expect(rebound.started).toBe(true)
+    expect(rebound.previousSessionId).toBe('session-1')
+    expect(rebound.sessionId).toBe('session-rebound')
+    expect(creates).toBe(1)
+    expect(newCalls).toHaveLength(1)
+    const newRequest = (newCalls[0] as { requestId: string }).requestId
+    expect(newRequest).not.toBe(oldRequest)
+    const after = (await readDraft(root, draft.draftId)).draft
+    expect(after.sessionId).toBe('session-rebound')
+    expect(after.revision).toBe(1)
+    expect(after.confirmedRevision).toBe(1)
+    expect(after.continuation?.requestId).toBe(newRequest)
+
+    await expect(claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: oldRequest }))
+      .rejects.toMatchObject({ code: 'request-stale' })
+    await expect(writeFirstLesson(root, {
+      draftId: draft.draftId, expectedRevision: 1, attemptId: oldClaim.attemptId,
+      lessonId: 'what-is-an-embedding', content: validContent, handoff: validHandoff,
+    })).rejects.toMatchObject({ code: 'attempt-stale' })
+    const newClaim = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: newRequest })
+    await writeFirstLesson(root, {
+      draftId: draft.draftId, expectedRevision: 1, attemptId: newClaim.attemptId,
+      lessonId: 'what-is-an-embedding', content: validContent, handoff: validHandoff,
+    })
+    const again = await rebindFirstLessonSession(root, draft.draftId, 1, nextController)
+    expect(again.started).toBe(false)
+    expect(creates).toBe(1)
+  })
+
+  it('keeps the confirmed draft intact when session creation is unavailable', async () => {
+    const root = await makeRoot()
+    const draft = await draftWithOutline(root)
+    await confirmOutline(root, draft.draftId, 1)
+    await requestFirstLessonContinuation(root, draft.draftId, 1, controllerSpy())
+    await expect(rebindFirstLessonSession(root, draft.draftId, 1, { prompt: async () => ({ accepted: true }) }))
+      .rejects.toMatchObject({ code: 'session-create-unavailable' })
+    const after = (await readDraft(root, draft.draftId)).draft
+    expect(after.sessionId).toBe('session-1')
+    expect(after.confirmedRevision).toBe(1)
+    expect(after.status).toBe('generating_first_lesson')
+  })
+
+  it('describes live draft state with a version but without outline text', async () => {
+    const root = await makeRoot()
+    const empty = await readDraftStatusSnapshot(root)
+    expect(empty.drafts).toEqual([])
+    const draft = await draftWithOutline(root)
+    const pending = await readDraftStatusSnapshot(root)
+    expect(pending.version).not.toBe(empty.version)
+    expect(pending.drafts[0]).toMatchObject({ draftId: draft.draftId, status: 'outline_draft', revision: 1 })
+    expect(pending.drafts[0]).not.toHaveProperty('outline')
+    await confirmOutline(root, draft.draftId, 1)
+    const confirmed = await readDraftStatusSnapshot(root)
+    expect(confirmed.version).not.toBe(pending.version)
+    expect(confirmed.drafts[0]?.status).toBe('outline_confirmed')
+  })
+
 })

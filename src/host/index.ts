@@ -10,6 +10,9 @@ import { homedir } from 'node:os'
 import {
   AUTHOR_CONFIRM_ROUTE,
   AUTHOR_CONTINUE_ROUTE,
+  AUTHOR_DRAFTS_ROUTE,
+  AUTHOR_REBIND_ROUTE,
+  AUTHOR_STATUS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -22,6 +25,9 @@ import {
   confirmOutline,
   draftView,
   readLibraryWithDrafts,
+  readDraftSnapshot,
+  readDraftStatusSnapshot,
+  rebindFirstLessonSession,
   requestFirstLessonContinuation,
   type AuthorSessionController,
 } from './author.js'
@@ -304,6 +310,77 @@ export function apply(ctx: HostContext): void {
           } catch (error) {
             const status = error instanceof AuthorError ? error.status : 500
             const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'first-lesson-continue-failed')
+            sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_STATUS_ROUTE,
+        auth: 'required',
+        async resource() {
+          try {
+            return jsonResponse(200, await readDraftStatusSnapshot(libraryRoot()))
+          } catch (error) {
+            return jsonResponse(500, failure(error, 'author-status-failed'))
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_DRAFTS_ROUTE,
+        auth: 'required',
+        async resource() {
+          try {
+            return jsonResponse(200, await readDraftSnapshot(libraryRoot()))
+          } catch (error) {
+            return jsonResponse(500, failure(error, 'author-drafts-failed'))
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_REBIND_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may bind a new course-author session.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null || typeof body.draftId !== 'string' || typeof body.revision !== 'number' || !Number.isInteger(body.revision)) {
+            sendJson(res, 400, { error: 'invalid-request', message: 'draftId and an integer revision are required.' })
+            return
+          }
+          if (body.confirm !== true) {
+            sendJson(res, 400, { error: 'confirmation-required', message: 'Set confirm: true after explicitly choosing to create a new course-author session.' })
+            return
+          }
+          try {
+            const rebind = await rebindFirstLessonSession(
+              libraryRoot(), body.draftId, body.revision, ctx.sessionController,
+            )
+            sendJson(res, 200, {
+              draft: draftView(rebind.draft),
+              library: await readLibraryWithDrafts(libraryRoot()),
+              started: rebind.started,
+              sessionId: rebind.sessionId,
+              ...(rebind.error === undefined ? {} : { continuationError: rebind.error }),
+            })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'course-author-rebind-failed')
             sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
           }
         },

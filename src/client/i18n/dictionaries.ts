@@ -150,7 +150,12 @@ export const ZH = {
   "draft.dependsOn": "依赖",
   "draft.minutes": "{count} 分钟",
   "draft.savedAt": "更新于 {time}",
-  "draft.firstLessonReady": "第一课草稿已生成，可预览阅读、查看参考代码、划选提问；尚未进入正式学习库。"
+  "draft.firstLessonReady": "第一课草稿已生成，可预览阅读、查看参考代码、划选提问；尚未进入正式学习库。",
+  "draft.rebindSession": "新建会话继续",
+  "draft.rebinding": "正在创建新会话…",
+  "draft.rebindHint": "原会话不可用或长时间没有进展时，可新建一个课程作者会话，从已保存的大纲和确认状态继续。",
+  "draft.rebindFailed": "新建会话失败：{message}",
+  "draft.rebindDone": "已创建新的课程作者会话，正在继续生成第一课。"
 }
 
 export const EN = {
@@ -304,7 +309,12 @@ export const EN = {
   "draft.dependsOn": "Depends on",
   "draft.minutes": "{count} min",
   "draft.savedAt": "Updated {time}",
-  "draft.firstLessonReady": "The first-lesson draft is ready to read, inspect its code and ask from a selection. It is not in the formal library yet."
+  "draft.firstLessonReady": "The first-lesson draft is ready to read, inspect its code and ask from a selection. It is not in the formal library yet.",
+  "draft.rebindSession": "Continue in new session",
+  "draft.rebinding": "Creating new session…",
+  "draft.rebindHint": "If the original session is unavailable or stalled, create a new Course Author session from the saved outline and confirmation.",
+  "draft.rebindFailed": "Could not create a new session: {message}",
+  "draft.rebindDone": "A new Course Author session is created; continuing first-lesson generation."
 }
 
 export type TranslationKey = keyof typeof ZH

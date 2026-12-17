@@ -8,6 +8,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   AUTHOR_CONFIRM_ROUTE,
   AUTHOR_CONTINUE_ROUTE,
+  AUTHOR_DRAFTS_ROUTE,
+  AUTHOR_REBIND_ROUTE,
+  AUTHOR_STATUS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -15,7 +18,7 @@ import {
 } from '../../src/shared/constants.js'
 import { apply } from '../../src/host/index.js'
 import { readLibrary } from '../../src/host/library.js'
-import { createDraft, saveOutline, type AuthorSessionController } from '../../src/host/author.js'
+import { confirmOutline, createDraft, saveOutline, type AuthorSessionController } from '../../src/host/author.js'
 
 const fixtureLibrary = fileURLToPath(new URL('../fixtures/library', import.meta.url))
 const fixtureLegacy = fileURLToPath(new URL('../fixtures/sample-course', import.meta.url))
@@ -121,6 +124,9 @@ describe('Host routes', () => {
         IMPORT_ROUTE,
         AUTHOR_CONFIRM_ROUTE,
         AUTHOR_CONTINUE_ROUTE,
+        AUTHOR_DRAFTS_ROUTE,
+        AUTHOR_REBIND_ROUTE,
+        AUTHOR_STATUS_ROUTE,
       ].sort(),
     )
     for (const candidate of routes) {
@@ -133,6 +139,9 @@ describe('Host routes', () => {
     expect(route(IMPORT_ROUTE).resource).toBeUndefined()
     expect(route(AUTHOR_CONFIRM_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_CONTINUE_ROUTE).handler).toBeTypeOf('function')
+    expect(route(AUTHOR_REBIND_ROUTE).handler).toBeTypeOf('function')
+    expect(route(AUTHOR_STATUS_ROUTE).resource).toBeTypeOf('function')
+    expect(route(AUTHOR_DRAFTS_ROUTE).resource).toBeTypeOf('function')
   })
 
   it('returns the unified library snapshot with no-store JSON headers', async () => {
@@ -290,4 +299,69 @@ describe('M1.1 author routes', () => {
     expect(conflict.status).toBe(409)
     expect(conflict.json).toMatchObject({ code: 'revision-conflict' })
   })
+
+  it('serves a small draft-status payload and a draft-only snapshot without formal courses', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    install()
+    const before = await (await route(AUTHOR_STATUS_ROUTE).resource!(new Request('http://127.0.0.1' + AUTHOR_STATUS_ROUTE))).json() as { version: string; drafts: unknown[] }
+    expect(before.drafts).toEqual([])
+    const draft = await createDraft(root, { goal: '状态轮询测试', profileName: 'test-profile' })
+    const saved = await saveOutline(root, { draftId: draft.draftId, expectedRevision: 0, outline: {
+      title: '轮询测试', goal: '测试草稿状态', audience: '测试者', learnerBackground: '基础', assumptions: [],
+      prerequisites: ['Python'], outcomes: ['完成状态测试'], teachingStrategy: '示例驱动', technicalEnvironment: 'Python 3',
+      lessons: [{ id: 'only-lesson', title: '唯一一课', objective: '验证状态', keyConcepts: ['状态'], practice: '确认按钮', checkpoint: '看到更新', dependsOn: [], estimatedMinutes: 10 }],
+    } })
+    const statusResponse = await route(AUTHOR_STATUS_ROUTE).resource!(new Request('http://127.0.0.1' + AUTHOR_STATUS_ROUTE))
+    expect(statusResponse.status).toBe(200)
+    const status = await statusResponse.json() as { version: string; drafts: Array<Record<string, unknown>> }
+    expect(status.version).not.toBe(before.version)
+    expect(status.drafts[0]).toMatchObject({ draftId: draft.draftId, status: 'outline_draft', revision: saved.revision })
+    expect(status.drafts[0]).not.toHaveProperty('outline')
+    const snapshotResponse = await route(AUTHOR_DRAFTS_ROUTE).resource!(new Request('http://127.0.0.1' + AUTHOR_DRAFTS_ROUTE))
+    expect(snapshotResponse.status).toBe(200)
+    const snapshot = await snapshotResponse.json() as { drafts: unknown[]; draftCourses: unknown[] }
+    expect(snapshot.drafts).toHaveLength(1)
+    expect(snapshot.draftCourses).toEqual([])
+  })
+
+  it('requires an explicit owner rebind and uses sessionController.create only for that route', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    let creates = 0
+    let prompts = 0
+    const sessionController: AuthorSessionController = {
+      async prompt() { prompts += 1; return { accepted: true } },
+      async create(request) {
+        creates += 1
+        expect(request.agentPreset).toBe('course-author')
+        return { sessionId: 'replacement-session', agentPreset: 'course-author' }
+      },
+    }
+    install({ sessionController })
+    const draft = await createDraft(root, { goal: '恢复测试', profileName: 'test-profile', sessionId: 'lost-session' })
+    const saved = await saveOutline(root, { draftId: draft.draftId, expectedRevision: 0, outline: {
+      title: '恢复测试', goal: '恢复草稿', audience: '测试者', learnerBackground: '基础', assumptions: [],
+      prerequisites: [], outcomes: ['看到恢复入口'], teachingStrategy: '示例驱动', technicalEnvironment: 'Python 3',
+      lessons: [{ id: 'only-lesson', title: '唯一一课', objective: '验证恢复', keyConcepts: ['恢复'], practice: '创建新会话', checkpoint: '继续生成', dependsOn: [], estimatedMinutes: 10 }],
+    } })
+    await confirmOutline(root, draft.draftId, saved.revision)
+    const handler = route(AUTHOR_REBIND_ROUTE).handler!
+
+    const notOwner = await callHandler(handler, JSON.stringify({ draftId: draft.draftId, revision: saved.revision, confirm: true }), { principal: { kind: 'other' } })
+    expect(notOwner.status).toBe(403)
+    const noConfirm = await callHandler(handler, JSON.stringify({ draftId: draft.draftId, revision: saved.revision }), { principal: { kind: 'owner' } })
+    expect(noConfirm.status).toBe(400)
+    expect(noConfirm.json).toMatchObject({ error: 'confirmation-required' })
+    expect(creates).toBe(0)
+
+    const response = await callHandler(handler, JSON.stringify({ draftId: draft.draftId, revision: saved.revision, confirm: true }), { principal: { kind: 'owner' } })
+    expect(response.status).toBe(200)
+    expect(response.json).toMatchObject({ started: true, sessionId: 'replacement-session', draft: { status: 'generating_first_lesson' } })
+    expect(creates).toBe(1)
+    expect(prompts).toBe(1)
+    const { readDraft } = await import('../../src/host/author.js')
+    expect((await readDraft(root, draft.draftId)).draft.sessionId).toBe('replacement-session')
+  })
+
 })

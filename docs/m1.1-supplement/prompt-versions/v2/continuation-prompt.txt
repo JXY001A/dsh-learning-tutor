@@ -1,0 +1,7 @@
+【学习教程 · 课程草稿】用户已经在插件中确认了课程大纲。
+draftId: <draftId>
+revision: 1
+requestId: <requestId>
+请使用 Course Author Skill：直接用上面的 draftId、revision、requestId 调用 course_claim_first_lesson 认领本次生成；它会返回当前 outline 和 attemptId。然后只生成第一课，并调用 course_write_first_lesson 提交第一课与 handoff。
+不要先调用 course_get_draft（除非工具返回冲突需要核对）；不要再次请求大纲确认；不要生成后续课；不要直接把文件写到学习库。
+如果当前状态不是已确认，或身份/版本不匹配，请说明原因并停止。

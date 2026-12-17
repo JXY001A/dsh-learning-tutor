@@ -19,11 +19,17 @@ export const IMPORT_ROUTE = '/dsh-learning-tutor/import'
 /** Authenticated POST endpoints for owner-only M1 course draft decisions. */
 export const AUTHOR_CONFIRM_ROUTE = '/dsh-learning-tutor/author/confirm'
 export const AUTHOR_CONTINUE_ROUTE = '/dsh-learning-tutor/author/continue'
+/** Lightweight status read used only while first-lesson generation is active. */
+export const AUTHOR_STATUS_ROUTE = '/dsh-learning-tutor/author/status'
+/** Draft-only snapshot fetched after a lightweight status change. */
+export const AUTHOR_DRAFTS_ROUTE = '/dsh-learning-tutor/author/drafts'
+/** Owner-only action: create a new course-author session from the persisted draft. */
+export const AUTHOR_REBIND_ROUTE = '/dsh-learning-tutor/author/rebind'
 
 /** DSH-native authoring identities; the preset id is the session-visible value. */
 export const COURSE_AUTHOR_SKILL_NAME = 'course-author'
 export const COURSE_AUTHOR_PRESET_ID = 'course-author'
-export const COURSE_AUTHOR_PROMPT_VERSION = 'course-author-m1.1-v1'
+export const COURSE_AUTHOR_PROMPT_VERSION = 'course-author-m1.1-v2'
 
 /** Legacy alias kept for callers that still name the snapshot route. */
 export const LESSONS_ROUTE = LIBRARY_ROUTE

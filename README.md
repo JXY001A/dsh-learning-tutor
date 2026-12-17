@@ -101,7 +101,7 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
     handoff.json           # 第一课已教内容、术语、函数、变量、练习与下一课前提
 ```
 
-用户在学习库草稿卡点击「确认大纲」后，owner-only 的 `POST /dsh-learning-tutor/author/confirm` 会记录 `confirmedRevision`，再通过 DSH 的 `sessionController.prompt` 给绑定会话排队一条带 `draftId`、`revision`、`requestId` 的续作消息。收到消息的 Agent 依次调用 `course_get_draft` → `course_claim_first_lesson` → `course_write_first_lesson`。生成失败可点「继续生成」再请求；旧 revision 或旧 attempt 的迟到提交会被 Host 拒绝。
+用户在学习库草稿卡点击「确认大纲」后，owner-only 的 `POST /dsh-learning-tutor/author/confirm` 会记录 `confirmedRevision`，再通过 DSH 的 `sessionController.prompt` 给绑定会话排队一条带 `draftId`、`revision`、`requestId` 的续作消息。收到消息的 Agent 直接调用 `course_claim_first_lesson`（返回当前 outline）→ `course_write_first_lesson`。生成活跃时，学习库只轮询轻量 `GET /dsh-learning-tutor/author/status`；版本变化时才拉取只含草稿的 `GET /dsh-learning-tutor/author/drafts`，不重新读取正式课程。生成失败可点「继续生成」；若原会话失效或长时间无响应，可点「新建会话继续」让 Host 创建新的 Course Author 会话，从同一草稿和确认继续。旧 requestId、attemptId 的迟到提交会被 Host 拒绝。
 
 第一课只通过 M0 校验与 M1.1 最低内容检查后，才以 `preview-<draftId>` 的只读预览课程出现在学习库首页；它不会进入正式 `courses/`。代码仅做静态/结构校验，**不会自动运行**；Token 使用数据不能从工具上下文取得（字段为 null），本轮验收的会话日志数字见 [M1.1 实施报告](docs/M1.1_IMPLEMENTATION_REPORT.md)。
 
@@ -174,6 +174,7 @@ docs/
   design/                 产品交互动线讨论稿
   images/                 README 截图
   m1.1-acceptance/        真实验收生成的课程、截图和运行元数据
+  m1.1-supplement/        补充验收元数据、提示词版本、恢复证据与权限边界记录
   PRODUCT_PLAN_FOR_REVIEW.md
 package.json               exports、dsh manifest、脚本与依赖
 vite.config.ts             Vite 6 / DSH module loader 包装
@@ -197,13 +198,13 @@ icon.svg                   插件图标
 
 - 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。
 - 旧版目录（默认 `~/Desktop/learn-embedding`）只在用户点「导入旧版课程」时读取并预览；导入是复制，不修改原目录。
-- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），以及 M1.1 的 owner-only POST `/dsh-learning-tutor/author/confirm` 与 `/dsh-learning-tutor/author/continue`。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
+- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1.1 的 owner-only POST `/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`，以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
 - AI 面板不建立独立会话，也不调用额外模型；它读取当前会话已有消息，并通过现有输入动作让助教在当前会话回答。
 - 插件发出的提问带可见标记 `【学习教程助教】`；AI 抽屉只展示带该标记的提问及其后连续的助手正文。在主聊天里直接发送的消息不会进入该抽屉。
 
 ## 行为说明与限制
 
-- M1.1 只做首课预览：只有已确认大纲的第一课，没有后续课生成、最终保存到学习库、Mermaid 渲染、自动执行代码、进度统计、已发布课程编辑或外部 ZIP 导入。离开页面后草稿会保留；重新加载可读取。确认后的自动续作依赖绑定的原会话还能接受 prompt；若失败可点「继续生成」重试。
+- M1.1 只做首课预览：只有已确认大纲的第一课，没有后续课生成、最终保存到学习库、Mermaid 渲染、自动执行代码、进度统计、已发布课程编辑或外部 ZIP 导入。离开页面后草稿会保留；重新加载可读取。确认后的自动续作优先走绑定的原会话；失败时可用「继续生成」用原会话重试，或用「新建会话继续」让 Host 在用户主动点击后创建新的 Course Author 会话。若原会话长期不响应，界面不会无限等待无操作：轮询只读草稿状态，用户可随时点新建会话继续。
 - 学习库只读取已校验的 Course Pack v1；单门课程损坏会被隔离为警告，其余课程仍可阅读。
 - 发问前检查 DSH 输入状态：必须处于可输入状态、无草稿、无附件；否则提示，不覆盖用户草稿。引用通过 DSH 原有输入动作发送，有提交锁避免重复发送。
 - 若宿主未提供 `useChat` / `useInput` 标准能力，AI 面板会退化为空 / 不可发送状态。

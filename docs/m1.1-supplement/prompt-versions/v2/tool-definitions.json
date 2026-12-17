@@ -1,0 +1,472 @@
+{
+  "version": "course-author-m1.1-v2",
+  "skill": {
+    "name": "course-author",
+    "description": "Design a practical, personalized programming course from a learner goal. Use when the user asks for a course, curriculum or structured learning path that needs an outline and lessons; not for a one-off technical question. Load it before creating a course draft.",
+    "whenToUse": "用户明确想系统学习一个主题、设计一门课程/教程/学习路线，或需要按学习目标安排多课内容时。普通知识问答、单段代码或排错不使用。",
+    "source": "runtime",
+    "invocation": {
+      "modelInvocable": true,
+      "userInvocable": true
+    },
+    "contentFile": "SKILL.md"
+  },
+  "tools": [
+    {
+      "name": "course_create_draft",
+      "description": "Create a course draft from the learner goal. Returns draftId and revision; call course_save_outline next. Pass known background/constraints; do not interrogate.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "goal": {
+            "type": "string",
+            "description": "The learning goal in the learner's own context."
+          },
+          "learnerBackground": {
+            "type": "string",
+            "description": "Known relevant foundation, level or experience."
+          },
+          "constraints": {
+            "type": "string",
+            "description": "Time, depth, technical stack, environment or scope constraints."
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Assumptions to use when the learner did not answer."
+          }
+        },
+        "required": [
+          "goal"
+        ]
+      }
+    },
+    {
+      "name": "course_get_draft",
+      "description": "Read current draft state and outline. Use before editing an outline or inspecting status; not needed in the normal confirmation → claim path. No lesson Markdown is returned.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "draftId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "draftId"
+        ]
+      }
+    },
+    {
+      "name": "course_save_outline",
+      "description": "Save a full outline for an existing draft. Increments revision and invalidates earlier confirmation. No lesson prose. More than 10 lessons needs lessonCountConfirmed: true.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "draftId": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "number",
+            "description": "The revision returned by course_create_draft or course_get_draft."
+          },
+          "outline": {
+            "type": "object",
+            "additionalProperties": true,
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "goal": {
+                "type": "string"
+              },
+              "audience": {
+                "type": "string"
+              },
+              "learnerBackground": {
+                "type": "string"
+              },
+              "assumptions": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "prerequisites": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "outcomes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "teachingStrategy": {
+                "type": "string"
+              },
+              "technicalEnvironment": {
+                "type": "string"
+              },
+              "finalOutcome": {
+                "type": "string"
+              },
+              "totalEstimatedMinutes": {
+                "type": "number"
+              },
+              "lessons": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "objective": {
+                      "type": "string"
+                    },
+                    "keyConcepts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "practice": {
+                      "type": "string"
+                    },
+                    "checkpoint": {
+                      "type": "string"
+                    },
+                    "dependsOn": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "estimatedMinutes": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "objective",
+                    "keyConcepts",
+                    "practice",
+                    "checkpoint",
+                    "dependsOn",
+                    "estimatedMinutes"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "title",
+              "goal",
+              "audience",
+              "learnerBackground",
+              "assumptions",
+              "prerequisites",
+              "outcomes",
+              "teachingStrategy",
+              "technicalEnvironment",
+              "lessons"
+            ],
+            "description": "Full course outline. Include realistic practice and a checkpoint for every lesson; dependsOn only points to earlier lessons."
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "checkedAt": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            },
+            "description": "Only real sources actually consulted, with URL, version when relevant and checkedAt."
+          },
+          "lessonCountConfirmed": {
+            "type": "boolean",
+            "description": "Set true only after the user explicitly agreed to more than 10 lessons."
+          }
+        },
+        "required": [
+          "draftId",
+          "expectedRevision",
+          "outline"
+        ]
+      }
+    },
+    {
+      "name": "course_claim_first_lesson",
+      "description": "Activate the single first-lesson attempt using the follow-up requestId. Returns the current outline and lesson target. Only the latest requestId is accepted; stale IDs are rejected. Idempotent for the same request.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "draftId": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "number"
+          },
+          "requestId": {
+            "type": "string",
+            "description": "The requestId from the follow-up message; if you are resuming manually, a new unique non-empty string."
+          }
+        },
+        "required": [
+          "draftId",
+          "expectedRevision",
+          "requestId"
+        ]
+      }
+    },
+    {
+      "name": "course_write_first_lesson",
+      "description": "Validate and save the first lesson for the active attempt. Supplies Markdown, optional examples and handoff. Invalid content writes nothing and returns issues. Never claim code was run.",
+      "parameters": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "draftId": {
+            "type": "string"
+          },
+          "expectedRevision": {
+            "type": "number"
+          },
+          "attemptId": {
+            "type": "string"
+          },
+          "lessonId": {
+            "type": "string",
+            "description": "Must equal the first lesson id from the confirmed outline."
+          },
+          "content": {
+            "type": "string",
+            "description": "Complete README.md for the first lesson. No placeholders. Include a heading, sections, an example, practice, answer in details and a checkpoint."
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "content"
+              ]
+            },
+            "description": "Optional reference code files. path is relative to the lesson directory and must be under examples/."
+          },
+          "handoff": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "lessonId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "taught": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "terms": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "term": {
+                      "type": "string"
+                    },
+                    "meaning": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "term",
+                    "meaning"
+                  ]
+                }
+              },
+              "functions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "signature": {
+                      "type": "string"
+                    },
+                    "purpose": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "signature",
+                    "purpose"
+                  ]
+                }
+              },
+              "variables": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "meaning": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "meaning"
+                  ]
+                }
+              },
+              "exampleFiles": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "exercises": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "reusableForNext": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "nextPrerequisites": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "exampleLimitations": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Limits/scope of the examples; omit when not useful."
+              },
+              "continuityNotes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What the next lesson should keep or deliberately change."
+              },
+              "notYetTaught": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Key knowledge not covered yet."
+              }
+            },
+            "required": [
+              "lessonId",
+              "title",
+              "taught",
+              "terms",
+              "functions",
+              "variables",
+              "exampleFiles",
+              "exercises",
+              "reusableForNext",
+              "nextPrerequisites"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": true,
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "checkedAt": {
+                  "type": "string"
+                },
+                "note": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "url"
+              ]
+            }
+          }
+        },
+        "required": [
+          "draftId",
+          "expectedRevision",
+          "attemptId",
+          "lessonId",
+          "content",
+          "handoff"
+        ]
+      }
+    }
+  ],
+  "continuationPrompt": "【学习教程 · 课程草稿】用户已经在插件中确认了课程大纲。\ndraftId: <draftId>\nrevision: 1\nrequestId: <requestId>\n请使用 Course Author Skill：直接用上面的 draftId、revision、requestId 调用 course_claim_first_lesson 认领本次生成；它会返回当前 outline 和 attemptId。然后只生成第一课，并调用 course_write_first_lesson 提交第一课与 handoff。\n不要先调用 course_get_draft（除非工具返回冲突需要核对）；不要再次请求大纲确认；不要生成后续课；不要直接把文件写到学习库。\n如果当前状态不是已确认，或身份/版本不匹配，请说明原因并停止。"
+}

@@ -6,12 +6,15 @@
  * lesson content; only an owner UI action can confirm an outline and continue
  * generation. Drafts never enter courses/ in M1.1.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type {
   CourseDraftMetrics,
+  CourseDraftSnapshot,
   CourseDraftStatus,
+  CourseDraftStatusSnapshot,
+  CourseDraftStatusView,
   CourseDraftTimings,
   CourseDraftView,
   CourseOutline,
@@ -24,7 +27,7 @@ import type {
   LibraryLesson,
   LibrarySnapshot,
 } from '../shared/types.js'
-import { COURSE_AUTHOR_PROMPT_VERSION } from '../shared/constants.js'
+import { COURSE_AUTHOR_PRESET_ID, COURSE_AUTHOR_PROMPT_VERSION } from '../shared/constants.js'
 import {
   COURSE_FILE_COUNT_MAX,
   COURSE_FILE_MAX_BYTES,
@@ -144,6 +147,8 @@ export interface AuthorSessionController {
     mode: 'queue'
     content: Array<{ type: 'text'; text: string }>
   }, signal: AbortSignal) => Promise<unknown>
+  /** Create a fresh ordinary session; used only for an explicit owner rebind. */
+  create?: (request: { agentPreset?: string }) => Promise<{ sessionId: string; agentPreset?: string }>
 }
 
 const TOKEN_NOTE = 'Not exposed by DSH 0.3.0-rc.3 tool context; not estimated.'
@@ -495,8 +500,8 @@ export function continuationPrompt(draft: StoredDraft, requestId: string): strin
     `draftId: ${draft.draftId}`,
     `revision: ${draft.revision}`,
     `requestId: ${requestId}`,
-    '请使用 Course Author Skill：先调用 course_get_draft 检查确认状态，再用 course_claim_first_lesson 认领本次生成，然后只生成第一课，并调用 course_write_first_lesson 提交第一课与 handoff。',
-    '不要再次请求大纲确认；不要生成后续课；不要直接把文件写到学习库。',
+    '请使用 Course Author Skill：直接用上面的 draftId、revision、requestId 调用 course_claim_first_lesson 认领本次生成；它会返回当前 outline 和 attemptId。然后只生成第一课，并调用 course_write_first_lesson 提交第一课与 handoff。',
+    '不要先调用 course_get_draft（除非工具返回冲突需要核对）；不要再次请求大纲确认；不要生成后续课；不要直接把文件写到学习库。',
     '如果当前状态不是已确认，或身份/版本不匹配，请说明原因并停止。',
   ].join('\n')
 }
@@ -570,6 +575,50 @@ async function failContinuation(root: string, draftId: string, requestId: string
   return { draft, started: false, error: message }
 }
 
+export interface RebindResult extends ContinuationResult {
+  previousSessionId: string | null
+  sessionId: string | null
+}
+
+/**
+ * Explicit owner recovery: create a fresh Course Author preset session and
+ * continue from the persisted outline. It never changes revision/confirmation,
+ * never creates a new draft, and never reuses a session from another profile.
+ */
+export async function rebindFirstLessonSession(
+  root: string,
+  draftId: string,
+  revision: number,
+  sessionController: AuthorSessionController | undefined,
+): Promise<RebindResult> {
+  const { draft } = await readDraft(root, draftId)
+  if (revision !== draft.revision) throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${revision}`, { status: 409 })
+  if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
+  if (draft.status === 'first_lesson_review' || (draft.firstLesson !== null && draft.firstLesson.revision === revision)) {
+    return { draft, started: false, previousSessionId: draft.sessionId, sessionId: draft.sessionId }
+  }
+  if (sessionController?.create === undefined) {
+    throw new AuthorError('session-create-unavailable', 'This DSH Host does not expose session creation for the course-author recovery path.', { status: 503 })
+  }
+  let created: { sessionId: string; agentPreset?: string }
+  try {
+    created = await sessionController.create({ agentPreset: COURSE_AUTHOR_PRESET_ID })
+  } catch (error) {
+    throw new AuthorError('session-create-failed', 'Could not create a new course-author session: ' + (error instanceof Error ? error.message : String(error)), { status: 503 })
+  }
+  if (!isText(created.sessionId)) {
+    throw new AuthorError('session-create-failed', 'The DSH session controller returned no sessionId.', { status: 503 })
+  }
+  const previousSessionId = draft.sessionId
+  draft.sessionId = created.sessionId
+  draft.generation = null
+  draft.continuation = null
+  draft.lastError = null
+  await writeDraft(root, draft)
+  const continuation = await requestFirstLessonContinuation(root, draftId, revision, sessionController, { retry: true })
+  return { ...continuation, previousSessionId, sessionId: continuation.draft.sessionId }
+}
+
 /** Claim the first lesson generation for one confirmed revision. Idempotent for the same request. */
 export async function claimFirstLesson(
   root: string,
@@ -585,6 +634,9 @@ export async function claimFirstLesson(
   if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
   if (draft.status === 'first_lesson_review') throw new AuthorError('already-generated', 'the first lesson already exists for this revision', { status: 409 })
   if (!isText(input.requestId) || input.requestId.length > 200) throw new AuthorError('request-id-required', 'requestId must be a non-empty string')
+  if (draft.continuation === null || draft.continuation.state !== 'requested' || draft.continuation.requestId !== input.requestId) {
+    throw new AuthorError('request-stale', 'this requestId is not the active first-lesson request; read the draft again or continue from the plugin', { status: 409 })
+  }
   if (draft.generation !== null && draft.generation.requestId !== input.requestId) {
     throw new AuthorError('generation-busy', 'another first-lesson generation is active for this draft', { status: 409 })
   }
@@ -592,9 +644,6 @@ export async function claimFirstLesson(
     draft.generation = { attemptId: `attempt-${randomUUID()}`, requestId: input.requestId, claimedAt: nowIso() }
   }
   draft.status = 'generating_first_lesson'
-  draft.continuation = draft.continuation === null
-    ? { requestId: input.requestId, state: 'requested', requestedAt: nowIso() }
-    : draft.continuation
   draft.lastError = null
   await writeDraft(root, draft)
   return { draft, attemptId: draft.generation.attemptId }
@@ -619,6 +668,19 @@ function validateHandoff(raw: unknown, expected: { lessonId: string; title: stri
   const exercises = strings('exercises')
   const reusableForNext = strings('reusableForNext', false)
   const nextPrerequisites = strings('nextPrerequisites')
+  const optionalStrings = (key: string): string[] | undefined => {
+    const value = raw[key]
+    if (value === undefined) return undefined
+    const parsed = uniqueStrings(value)
+    if (parsed === null) {
+      issues.push(`handoff.${key} must be an array of non-empty strings when present`)
+      return undefined
+    }
+    return parsed.length === 0 ? undefined : parsed
+  }
+  const exampleLimitations = optionalStrings('exampleLimitations')
+  const continuityNotes = optionalStrings('continuityNotes')
+  const notYetTaught = optionalStrings('notYetTaught')
   for (const file of exampleFiles) {
     if (!expected.examples.includes(file)) issues.push(`handoff.exampleFiles references an example not submitted: ${file}`)
   }
@@ -658,6 +720,9 @@ function validateHandoff(raw: unknown, expected: { lessonId: string; title: stri
       exercises,
       reusableForNext,
       nextPrerequisites,
+      ...(exampleLimitations === undefined ? {} : { exampleLimitations }),
+      ...(continuityNotes === undefined ? {} : { continuityNotes }),
+      ...(notYetTaught === undefined ? {} : { notYetTaught }),
       generatedAt: now,
     },
     issues: [],
@@ -968,6 +1033,47 @@ export async function readDraftViews(root: string): Promise<{ drafts: CourseDraf
   }
   drafts.sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
   return { drafts, draftCourses: previews }
+}
+
+/**
+ * Tiny polling payload: no courses, outlines, Markdown, or examples. The
+ * version changes only when the visible draft state changes.
+ */
+export async function readDraftStatusSnapshot(root: string): Promise<CourseDraftStatusSnapshot> {
+  const statuses: CourseDraftStatusView[] = []
+  for (const id of await listDraftIds(root)) {
+    try {
+      const { draft } = await readDraft(root, id)
+      const view = draftView(draft)
+      statuses.push({
+        draftId: view.draftId,
+        status: view.status,
+        revision: view.revision,
+        confirmedRevision: view.confirmedRevision,
+        updatedAt: view.updatedAt,
+        canContinue: view.canContinue,
+        previewLessonKey: view.previewLessonKey,
+        continuationState: view.continuation?.state ?? null,
+        lastError: view.lastError,
+      })
+    } catch {
+      // A malformed/removed draft must not break status polling for the others.
+    }
+  }
+  statuses.sort((left, right) => left.draftId.localeCompare(right.draftId, 'en'))
+  const version = createHash('sha1')
+    .update('dsh-learning-tutor-draft-status-v1\0')
+    .update(JSON.stringify(statuses))
+    .digest('hex')
+    .slice(0, 16)
+  return { version, drafts: statuses }
+}
+
+/** Draft-only full data fetched after the status version changes (no formal courses). */
+export async function readDraftSnapshot(root: string): Promise<CourseDraftSnapshot> {
+  const { drafts, draftCourses } = await readDraftViews(root)
+  const status = await readDraftStatusSnapshot(root)
+  return { version: status.version, drafts, draftCourses }
 }
 
 /** Library snapshot plus read-only draft views for the existing library home. */

@@ -5,6 +5,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type {
+  CourseDraftView,
   CourseOutline,
   CourseSource,
   LessonExampleFile,
@@ -168,12 +169,32 @@ const handoffSchema = {
     exercises: stringArraySchema,
     reusableForNext: stringArraySchema,
     nextPrerequisites: stringArraySchema,
+    exampleLimitations: { ...stringArraySchema, description: 'Limits/scope of the examples; omit when not useful.' },
+    continuityNotes: { ...stringArraySchema, description: 'What the next lesson should keep or deliberately change.' },
+    notYetTaught: { ...stringArraySchema, description: 'Key knowledge not covered yet.' },
   },
   required: ['lessonId', 'title', 'taught', 'terms', 'functions', 'variables', 'exampleFiles', 'exercises', 'reusableForNext', 'nextPrerequisites'],
 }
 
 function textRender(_args: unknown, value: unknown): Array<{ type: 'text'; text: string }> {
   return [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }]
+}
+
+/** Compact draft view for tools: no timing metrics or source bookkeeping. */
+function courseDraftToolView(view: CourseDraftView): Record<string, unknown> {
+  return {
+    draftId: view.draftId,
+    status: view.status,
+    revision: view.revision,
+    confirmedRevision: view.confirmedRevision,
+    title: view.title,
+    goal: view.goal,
+    outline: view.outline,
+    firstLesson: view.firstLesson,
+    previewLessonKey: view.previewLessonKey,
+    canContinue: view.canContinue,
+    lastError: view.lastError,
+  }
 }
 
 function tool(name: string, description: string, parameters: Record<string, unknown>, execute: CourseAuthorToolDefinition['execute']): CourseAuthorToolDefinition {
@@ -209,7 +230,7 @@ export function registerCourseAuthor(ctx: CourseAuthorRegistrationContext, optio
 
     disposers.push(ctx.tools.register(tool(
       'course_create_draft',
-      'Create a M1.1 programming-course draft from the learner goal. Returns draftId and revision. It does not generate an outline; call course_save_outline next. Pass the learner background/constraints you already know; do not turn this into a long questionnaire.',
+      'Create a course draft from the learner goal. Returns draftId and revision; call course_save_outline next. Pass known background/constraints; do not interrogate.',
       {
         properties: {
           goal: { type: 'string', description: 'The learning goal in the learner\'s own context.' },
@@ -234,25 +255,24 @@ export function registerCourseAuthor(ctx: CourseAuthorRegistrationContext, optio
           draftId: draft.draftId,
           revision: draft.revision,
           status: draft.status,
-          message: 'Draft created. Design the personalized outline, then call course_save_outline with expectedRevision.',
         }
       },
     )))
 
     disposers.push(ctx.tools.register(tool(
       'course_get_draft',
-      'Read the current course draft state, revision, confirmation status, outline and first-lesson status. Use this after an outline-confirmed follow-up message or before changing an outline. Does not return the full first-lesson Markdown.',
+      'Read current draft state and outline. Use before editing an outline or inspecting status; not needed in the normal confirmation → claim path. No lesson Markdown is returned.',
       { properties: { draftId: { type: 'string' } }, required: ['draftId'] },
       async (rawArgs) => {
         const args = asRecord(rawArgs)
         const { draft } = await readDraft(options.libraryRoot(), requireString(args, 'draftId'))
-        return draftView(draft)
+        return courseDraftToolView(draftView(draft))
       },
     )))
 
     disposers.push(ctx.tools.register(tool(
       'course_save_outline',
-      'Save a structured, personalized course outline for an existing draft. This increments revision and invalidates any earlier confirmation. Do not write lesson prose in this call. More than 10 lessons needs explicit user confirmation via lessonCountConfirmed: true.',
+      'Save a full outline for an existing draft. Increments revision and invalidates earlier confirmation. No lesson prose. More than 10 lessons needs lessonCountConfirmed: true.',
       {
         properties: {
           draftId: { type: 'string' },
@@ -279,15 +299,13 @@ export function registerCourseAuthor(ctx: CourseAuthorRegistrationContext, optio
           status: view.status,
           title: view.title,
           lessonCount: view.outline?.lessons.length ?? 0,
-          outline: view.outline,
-          message: 'Outline saved. End this turn and tell the user to open the 学习教程 → 学习库 draft card and click 确认大纲. Do not generate the first lesson before that confirmation.',
         }
       },
     )))
 
     disposers.push(ctx.tools.register(tool(
       'course_claim_first_lesson',
-      'Claim the one active first-lesson generation for the confirmed outline revision. Call only after the user has confirmed in the plugin UI and you have a follow-up requestId. Idempotent for the same requestId; another requestId while generation is active is rejected.',
+      'Activate the single first-lesson attempt using the follow-up requestId. Returns the current outline and lesson target. Only the latest requestId is accepted; stale IDs are rejected. Idempotent for the same request.',
       {
         properties: {
           draftId: { type: 'string' },
@@ -314,14 +332,13 @@ export function registerCourseAuthor(ctx: CourseAuthorRegistrationContext, optio
           lessonId: first.id,
           lessonTitle: first.title,
           outline: view.outline,
-          instruction: 'Write only the first outline lesson (Markdown + optional examples + handoff), then call course_write_first_lesson.',
         }
       },
     )))
 
     disposers.push(ctx.tools.register(tool(
       'course_write_first_lesson',
-      'Validate and save the first lesson for this confirmed outline revision and active attempt. Supplies Markdown, optional examples and the handoff. On validation failure the tool returns the issues; files are not written. Never claim code was executed: this project does not auto-run generated code.',
+      'Validate and save the first lesson for the active attempt. Supplies Markdown, optional examples and handoff. Invalid content writes nothing and returns issues. Never claim code was run.',
       {
         properties: {
           draftId: { type: 'string' },
@@ -358,8 +375,6 @@ export function registerCourseAuthor(ctx: CourseAuthorRegistrationContext, optio
           status: view.status,
           previewLessonKey: view.previewLessonKey,
           validation: { structural: true, staticContent: true, runtime: 'not-run' },
-          metrics: view.metrics,
-          message: 'First lesson saved to the draft. It is a preview only and is not in the formal learning library. Ask the user to open the first-lesson preview from the draft card.',
         }
       },
     )))

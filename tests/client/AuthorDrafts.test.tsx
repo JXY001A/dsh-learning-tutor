@@ -8,9 +8,29 @@ import { LessonReader } from '@/client/components/LessonReader'
 import { ZH } from '@/client/i18n/dictionaries'
 import type { Translate } from '@/client/types'
 import {
-  AUTHOR_CONFIRM_ROUTE, AUTHOR_CONTINUE_ROUTE, IMPORT_PREVIEW_ROUTE, IMPORT_ROUTE, LIBRARY_ROUTE,
+  AUTHOR_CONFIRM_ROUTE,
+  AUTHOR_CONTINUE_ROUTE,
+  AUTHOR_DRAFTS_ROUTE,
+  AUTHOR_REBIND_ROUTE,
+  AUTHOR_STATUS_ROUTE,
+  IMPORT_PREVIEW_ROUTE,
+  IMPORT_ROUTE,
+  LIBRARY_ROUTE,
 } from '@/shared/constants'
-import { claimFirstLesson, confirmOutline, createDraft, readDraft, readLibraryWithDrafts, requestFirstLessonContinuation, saveOutline, writeFirstLesson, type AuthorSessionController } from '../../src/host/author.js'
+import {
+  claimFirstLesson,
+  confirmOutline,
+  createDraft,
+  readDraft,
+  readDraftSnapshot,
+  readDraftStatusSnapshot,
+  readLibraryWithDrafts,
+  rebindFirstLessonSession,
+  requestFirstLessonContinuation,
+  saveOutline,
+  writeFirstLesson,
+  type AuthorSessionController,
+} from '../../src/host/author.js'
 
 const t: Translate = (key, params) => (ZH[key as keyof typeof ZH] ?? key).replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name] ?? `{${name}}`))
 const roots: string[] = []
@@ -96,6 +116,9 @@ describe('course draft UI', () => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const method = init?.method ?? 'GET'
       if (url.endsWith(LIBRARY_ROUTE) && method === 'GET') return ok(snapshot)
+      if (url.endsWith(AUTHOR_STATUS_ROUTE) && method === 'GET') return ok(await readDraftStatusSnapshot(root))
+      if (url.endsWith(AUTHOR_DRAFTS_ROUTE) && method === 'GET') return ok(await readDraftSnapshot(root))
+      if (method === 'POST' && url.endsWith(AUTHOR_REBIND_ROUTE)) throw new Error('unexpected rebind in this test')
       if (method === 'POST' && (url.endsWith(AUTHOR_CONFIRM_ROUTE) || url.endsWith(AUTHOR_CONTINUE_ROUTE))) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { draftId: string; revision: number }
         if (url.endsWith(AUTHOR_CONFIRM_ROUTE)) await confirmOutline(root, body.draftId, body.revision)
@@ -133,4 +156,102 @@ describe('course draft UI', () => {
     fireEvent.mouseDown(codeTab, { button: 0, ctrlKey: false })
     expect(await screen.findByText(/points\s*=/)).toBeTruthy()
   })
+
+  it('offers an explicit new-session recovery when the original session failed, without changing the draft revision', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-lt-author-ui-rebind-'))
+    roots.push(root)
+    const draft = await createDraft(root, { goal: '理解 Embedding', profileName: 'test', sessionId: 'missing-session' })
+    await saveOutline(root, { draftId: draft.draftId, expectedRevision: 0, outline: outline() })
+    await confirmOutline(root, draft.draftId, 1)
+    await requestFirstLessonContinuation(root, draft.draftId, 1, { prompt: async () => { throw new Error('session not found') } })
+    let snapshot = await readLibraryWithDrafts(root)
+    let creates = 0
+    let prompts = 0
+    const controller: AuthorSessionController = {
+      async prompt() { prompts += 1; return { accepted: true } },
+      async create() { creates += 1; return { sessionId: 'replacement-session', agentPreset: 'course-author' } },
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = init?.method ?? 'GET'
+      if (url.endsWith(LIBRARY_ROUTE) && method === 'GET') return ok(snapshot)
+      if (url.endsWith(AUTHOR_STATUS_ROUTE) && method === 'GET') return ok(await readDraftStatusSnapshot(root))
+      if (url.endsWith(AUTHOR_DRAFTS_ROUTE) && method === 'GET') return ok(await readDraftSnapshot(root))
+      if (method === 'POST' && url.endsWith(AUTHOR_REBIND_ROUTE)) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { draftId: string; revision: number }
+        expect(body).toMatchObject({ confirm: true })
+        const result = await rebindFirstLessonSession(root, body.draftId, body.revision, controller)
+        snapshot = await readLibraryWithDrafts(root)
+        return ok({ draft: snapshot.drafts?.[0], library: snapshot, started: result.started, ...(result.error === undefined ? {} : { continuationError: result.error }) })
+      }
+      if (url.endsWith(IMPORT_PREVIEW_ROUTE)) return ok({ available: false })
+      throw new Error('unexpected fetch: ' + url)
+    }))
+
+    render(<LessonReader t={t} />)
+    const rebindButton = await screen.findByRole('button', { name: t('draft.rebindSession') })
+    expect(screen.getByText(t('draft.status.needs_retry'))).toBeTruthy()
+    expect(screen.getByText(t('draft.rebindHint'))).toBeTruthy()
+    fireEvent.click(rebindButton)
+    await waitFor(() => expect(creates).toBe(1))
+    expect(prompts).toBe(1)
+    expect(await screen.findByText(t('draft.status.generating_first_lesson'))).toBeTruthy()
+    const after = await readDraft(root, draft.draftId)
+    expect(after.draft.sessionId).toBe('replacement-session')
+    expect(after.draft.revision).toBe(1)
+    expect(after.draft.confirmedRevision).toBe(1)
+  })
+
+  it('polls the lightweight status endpoint and refreshes only draft data when generation completes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-lt-author-ui-poll-'))
+    roots.push(root)
+    const draft = await createDraft(root, { goal: '理解 Embedding', profileName: 'test', sessionId: 'poll-session' })
+    await saveOutline(root, { draftId: draft.draftId, expectedRevision: 0, outline: outline() })
+    await confirmOutline(root, draft.draftId, 1)
+    let generatedRequestId = ''
+    const controller: AuthorSessionController = {
+      async prompt(request) { generatedRequestId = request.requestId; return { accepted: true } },
+    }
+    await requestFirstLessonContinuation(root, draft.draftId, 1, controller)
+    let libraryCalls = 0
+    let statusCalls = 0
+    let draftsCalls = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = init?.method ?? 'GET'
+      if (url.endsWith(LIBRARY_ROUTE) && method === 'GET') {
+        libraryCalls += 1
+        return ok(await readLibraryWithDrafts(root))
+      }
+      if (url.endsWith(AUTHOR_STATUS_ROUTE) && method === 'GET') {
+        statusCalls += 1
+        return ok(await readDraftStatusSnapshot(root))
+      }
+      if (url.endsWith(AUTHOR_DRAFTS_ROUTE) && method === 'GET') {
+        draftsCalls += 1
+        return ok(await readDraftSnapshot(root))
+      }
+      if (url.endsWith(IMPORT_PREVIEW_ROUTE)) return ok({ available: false })
+      throw new Error('unexpected fetch: ' + url)
+    }))
+
+    render(<LessonReader t={t} />)
+    await screen.findByText(t('draft.status.generating_first_lesson'))
+    await waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(1), { timeout: 3500 })
+    expect(libraryCalls).toBe(1)
+    expect(draftsCalls).toBe(0)
+
+    const claimed = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: 1, requestId: generatedRequestId })
+    await writeFirstLesson(root, {
+      draftId: draft.draftId, expectedRevision: 1, attemptId: claimed.attemptId, lessonId: 'first', content, handoff,
+      examples: [{ path: 'examples/points.py', content: 'points = {"猫": [0.9, 0.8]}\n' }],
+    })
+    const previewButton = await screen.findByRole('button', { name: t('draft.readFirstLesson') }, { timeout: 4500 })
+    expect(previewButton).toBeTruthy()
+    expect(statusCalls).toBeGreaterThanOrEqual(2)
+    expect(draftsCalls).toBe(1)
+    expect(libraryCalls).toBe(1)
+  })
+
 })
