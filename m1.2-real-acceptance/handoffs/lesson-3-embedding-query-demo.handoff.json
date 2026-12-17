@@ -1,0 +1,112 @@
+{
+  "lessonId": "lesson-3-embedding-query-demo",
+  "title": "把积木拼起来：Embedding 查表与 Top-K 相似度查询",
+  "taught": [
+    "把查查询向量、遍历其他候选、排除自身、余弦算分、按全精度排序和截取前 k 项组成可运行检索流水线",
+    "返回 list[tuple[str, float]]；先完整精度排序，再只在显示阶段格式化",
+    "排序键 (-score, candidate_id)：相似度降序，同分时按词表 ID 升序，结果可重复",
+    "k 必须是正整数并排除 Python 的 bool；k 大于其他候选数时返回全部候选而不报错",
+    "在入口验证二维矩阵、words/映射/矩阵行数一致且 words[i] 映射到 i；未知查询词、零查询向量和坏表抛出明确 ValueError",
+    "完整交付 embedding_demo.py，并说明它是人工固定向量的检索器，不是训练模型、真实语义证明、上下文 Embedding 或向量数据库"
+  ],
+  "terms": [
+    {
+      "term": "Top-K",
+      "meaning": "按相似度从高到低排序后只保留前 k 项；本课只考虑查询词之外的候选。"
+    },
+    {
+      "term": "候选集",
+      "meaning": "表中除查询词自身外的其他词；k 只控制最终截取数量。"
+    },
+    {
+      "term": "稳定 / 可重复排序",
+      "meaning": "本课用排序键 (-score, candidate_id)，分数相同仍由词表 ID 决定顺序，不依赖遍历巧合。"
+    },
+    {
+      "term": "全精度排序",
+      "meaning": "使用 cosine_similarity 返回的原始 float 排序；六位小数只用于显示。"
+    },
+    {
+      "term": "表结构校验",
+      "meaning": "除二维和数量一致外，还要求每个 words[i] 在 word_to_id 中对应 i，防止行号错位或 ID 置换。"
+    },
+    {
+      "term": "查询向量",
+      "meaning": "由 lookup_vector 按查询词取出的主表行；缺失转成 ValueError，零向量在候选循环前被拒绝。"
+    },
+    {
+      "term": "人工向量表",
+      "meaning": "三课一直使用的 12×4 作者指定数据；主表上的高余弦与邻居顺序只反映人为设置，不代表真实语义能力。"
+    }
+  ],
+  "functions": [
+    {
+      "name": "lookup_vector",
+      "signature": "lookup_vector(word: str, word_to_id: dict[str, int], matrix: np.ndarray) -> np.ndarray | None",
+      "purpose": "前两课接口，原样保留：已知词返回 D 维行副本，未知词返回 None，二维/行数/越界错误抛出 ValueError。"
+    },
+    {
+      "name": "cosine_similarity",
+      "signature": "cosine_similarity(a: np.ndarray, b: np.ndarray) -> float",
+      "purpose": "前两课接口，原样保留：校验一维同形状与非零，返回 [-1,1] 的余弦相似度系数。"
+    },
+    {
+      "name": "search_similar",
+      "signature": "search_similar(query: str, k: int, words: list[str], word_to_id: dict[str, int], matrix: np.ndarray) -> list[tuple[str, float]]",
+      "purpose": "校验 k、表和查询；遍历其他词用 cosine_similarity 算分，按 (-score, ID) 排序并返回至多 k 个 (词, 未舍入分数)。非法输入统一抛出带原因的 ValueError。"
+    }
+  ],
+  "variables": [
+    {
+      "name": "WORDS, WORD_TO_ID, EMBEDDINGS",
+      "meaning": "三课共用的同一份 12 个词、0 起始映射和 12×4 float64 人工主题向量表，行序和数值未改。"
+    },
+    {
+      "name": "query, k",
+      "meaning": "search_similar 的输入：查询词必须是表中键，k 必须是 Python 正整数（不含 bool）。"
+    },
+    {
+      "name": "scored",
+      "meaning": "函数内部的 (candidate_id, candidate_word, score) 列表；先以 (-score, candidate_id) 排序，再剥掉 ID 返回。"
+    },
+    {
+      "name": "changed, zero_query_table",
+      "meaning": "练习中用于修改“自行车”一行或把“猫”一行置零的矩阵副本，不修改原始 EMBEDDINGS。"
+    }
+  ],
+  "exampleFiles": [
+    "examples/embedding_demo.py"
+  ],
+  "exercises": [
+    "基础：运行并核对三组 Top-3；“猫”是老虎 0.999905、狗 0.999209、自行车 0.089030，“Python”是算法 0.999846、数据库 0.999771、火车 0.062141，“面包”是香蕉 0.999828、苹果 0.999639、自行车 0.083591；确认不含自身、每组 3 项、降序。",
+    "变化：k=12 返回其他全部 11 词，k=0 报错；复制主表并把“自行车”行改成 [0.95,0.05,0.02,0.01] 后，以“猫”查询它升到第一（1.000000）；未知词、非法 k、零查询向量、矩阵少一行分别显示明确 ValueError。",
+    "可选挑战：独立同分三维表中三个并列候选均为 1.0，按 ID 升序输出；q=[1,0] 对 p=[100,1] 与 r=[100,2] 的余弦全精度可区分但保留两位均为 1.00，验证不能先舍入再排序。"
+  ],
+  "reusableForNext": [
+    "可继续以同一个 search_similar 接口换成自己有权使用的真实 Embedding 表；替换时必须同时提供对应的 words、word_to_id 与同形状 float 矩阵，并在真实任务上评估语义质量。",
+    "继续扩展时可保留 lookup_vector、cosine_similarity、search_similar 的名称、参数顺序及异常约定，不把人工主表的高分当成模型效果。"
+  ],
+  "nextPrerequisites": [
+    "完成本课后，可进一步学习真实 Embedding 是如何训练的、分词与上下文向量、相似度评估，以及大规模向量索引/近似最近邻检索。",
+    "尝试真实向量时需另行处理模型产生的维度、归一化、非有限数值、词表/分词和性能；本示例并未提供这些生产能力。"
+  ],
+  "exampleLimitations": [
+    "三课主表是作者人工构造的 12×4 教学向量；猫、Python、面包的邻居与高分只验证代码按人为方向工作，不证明真实语义理解。",
+    "每个词只有一个固定向量，不支持上下文、多义词、查询文本编码、语料训练或外部模型。",
+    "主表分量均为非负，余弦全为正；没有真实负例、语义标注或评估指标。",
+    "校验覆盖二维、数量、逐项 ID 对齐、k、未知词和零查询向量；不检查 dtype、NaN/Inf、维度过大或矩阵数值语义正确性。NaN 可能破坏排序，不应视作生产就绪。",
+    "逐候选调用 lookup_vector 并做验证适合小表教学；大规模检索需要更高效的数据布局、向量化或 ANN 索引；示例没有性能基准。"
+  ],
+  "continuityNotes": [
+    "本课为最终课，三课的函数名、参数顺序、返回约定及主表数值均保持连续。",
+    "若后续扩展，建议另存新函数或新文件以真实 Embedding 驱动同一检索流程；不要改动教学主表后声称模型能力改变。"
+  ],
+  "notYetTaught": [
+    "Embedding 模型的训练目标、损失函数、优化过程与语料准备",
+    "真实分词器、上下文相关向量、多义词与文本查询编码",
+    "语义相关性的标注、评估与偏差分析",
+    "ANN、HNSW、IVF、向量数据库与规模化性能优化",
+    "NaN/Inf、dtype、异常输入与并发/资源限制的完整生产级校验"
+  ],
+  "generatedAt": "2026-12-17T11:23:13.545Z"
+}

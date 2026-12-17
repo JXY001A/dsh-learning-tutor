@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased — M1.2 real DSH Desktop acceptance
+
+- Real `course-author` preset session generated a complete three-lesson Embedding course with `deepseek-flash`; owner UI confirmed outline, stored natural-language style feedback, stopped/resumed remaining generation, previewed, saved into `courses/embedding-numpy`, and read all lessons/code/split/tutor Q&A in light and dark themes.
+- Skill v3 retry wording unified (first submission plus at most two automatic fixes; stop on limit/stop/conflicts); Client keeps polling during transient `needs_retry` automatic fixes. Commit `8853cea`.
+- Real session usage captured from DSH logs: normal generation 14 model requests / 853,260 cumulative tokens; stop experiment added 301,355 tokens because the in-flight model call was not cancellable; per-request input context grew across lessons. See `m1.2-real-acceptance/context-analysis.md`.
+- Host G0–G4 passed on the real draft; reference code externally ran successfully (30/30 additional assertions). Manual review found one local wording error about cosine distance direction and one editorial clarity issue in the generated course; artifacts retained unedited for review.
+
 ## Unreleased — M1.2 course author full draft and library save
 
 - Added `course_claim_next_lesson` / `course_write_next_lesson`: after the first-lesson preview, the owner can request the remaining outline lessons; the Agent claims and writes exactly one next lesson at a time, receiving the outline target and handoffs of direct dependencies plus the previous lesson.

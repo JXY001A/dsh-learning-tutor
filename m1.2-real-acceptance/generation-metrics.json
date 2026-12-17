@@ -1,0 +1,812 @@
+{
+  "schemaVersion": 1,
+  "acceptance": "M1.2 real DSH Desktop course generation",
+  "realModelRun": true,
+  "generatedAt": "2026-12-17T11:30:02.912Z",
+  "environment": {
+    "dshVersion": "0.3.0-rc.3",
+    "host": "DSH Desktop (running formal desktop profile; plugin row reloaded to latest build)",
+    "profile": "desktop",
+    "agentPreset": "course-author",
+    "promptVersion": "course-author-m1.2-v3",
+    "provider": "deepseek-official",
+    "model": "deepseek-flash",
+    "uiDisplayedModel": "DeepSeek-V4.1-Flash (Low)",
+    "reasoningEffort": "low",
+    "contextWindowTokens": 1048576,
+    "maxOutputTokensConfig": 256000,
+    "loggedRequestToolCount": 21
+  },
+  "contextStrategy": {
+    "implemented": "same bound course-author session; Host returns compact outline + current lesson target + styleNotes + direct-dependency/previous handoffs",
+    "controlledByPlugin": "payload returned by course_claim_next_lesson and continuation prompts; outline/style/handoffs only, no prior full Markdown",
+    "notControlledByPlugin": "DSH conversation transcript, fixed host system/tool context and prior tool-call arguments/results retained in the session",
+    "observed": "single-request input context grew across accepted lessons; cacheReadTokens dominate; see context-analysis.md"
+  },
+  "usageFieldNotes": [
+    "Values are read verbatim from DSH session log assistant/message usage events for the real run.",
+    "totalTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens.",
+    "inputTokens appears to exclude cached prompt tokens; requestInputContextTokens is derived as inputTokens + cacheReadTokens + cacheWriteTokens and is not a raw host field.",
+    "Original session identifier and raw transcript are not exported.",
+    "No values are estimated."
+  ],
+  "totals": {
+    "modelCalls": 19,
+    "inputTokens": 50696,
+    "outputTokens": 96108,
+    "cacheReadTokens": 1140352,
+    "cacheWriteTokens": 0,
+    "totalTokens": 1287156,
+    "maxRequestInputContextTokens": 131469,
+    "maxRequestTotalTokens": 132541,
+    "webSearchCalls": 0,
+    "modelCallsByPhase": "19 logged assistant model requests across 5 turns; 3 additional session/title-llm-request events are auxiliary title generation and carry no usage in this log."
+  },
+  "contentGenerationRequests": [
+    {
+      "turn": 2,
+      "step": 2,
+      "lessonId": "lesson-1-vectors-and-lookup",
+      "tool": "course_write_first_lesson",
+      "accepted": false,
+      "inputTokens": 2433,
+      "outputTokens": 17049,
+      "cacheReadTokens": 29440,
+      "cacheWriteTokens": 0,
+      "totalTokens": 48922,
+      "requestInputContextTokens": 31873
+    },
+    {
+      "turn": 2,
+      "step": 3,
+      "lessonId": "lesson-1-vectors-and-lookup",
+      "tool": "course_write_first_lesson",
+      "accepted": true,
+      "inputTokens": 180,
+      "outputTokens": 7604,
+      "cacheReadTokens": 48768,
+      "cacheWriteTokens": 0,
+      "totalTokens": 56552,
+      "requestInputContextTokens": 48948
+    },
+    {
+      "turn": 3,
+      "step": 2,
+      "lessonId": "lesson-2-cosine-similarity",
+      "tool": "course_write_next_lesson",
+      "accepted": false,
+      "inputTokens": 4145,
+      "outputTokens": 18608,
+      "cacheReadTokens": 57216,
+      "cacheWriteTokens": 0,
+      "totalTokens": 79969,
+      "requestInputContextTokens": 61361
+    },
+    {
+      "turn": 4,
+      "step": 2,
+      "lessonId": "lesson-2-cosine-similarity",
+      "tool": "course_write_next_lesson",
+      "accepted": true,
+      "inputTokens": 4199,
+      "outputTokens": 9576,
+      "cacheReadTokens": 84352,
+      "cacheWriteTokens": 0,
+      "totalTokens": 98127,
+      "requestInputContextTokens": 88551
+    },
+    {
+      "turn": 4,
+      "step": 4,
+      "lessonId": "lesson-3-embedding-query-demo",
+      "tool": "course_write_next_lesson",
+      "accepted": true,
+      "inputTokens": 5816,
+      "outputTokens": 26998,
+      "cacheReadTokens": 98176,
+      "cacheWriteTokens": 0,
+      "totalTokens": 130990,
+      "requestInputContextTokens": 103992
+    }
+  ],
+  "phases": [
+    {
+      "id": "outline",
+      "kind": "outline_generation",
+      "turn": 1,
+      "steps": [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "startedAt": "2026-12-17T11:12:01.902Z",
+      "endedAt": "2026-12-17T11:13:33.305Z",
+      "wallDurationMs": 91403,
+      "toolCallCounts": {
+        "skill": 1,
+        "course_create_draft": 1,
+        "course_save_outline": 2
+      },
+      "webSearchCalls": 0,
+      "modelCalls": 5,
+      "inputTokens": 16822,
+      "outputTokens": 12944,
+      "cacheReadTokens": 88320,
+      "cacheWriteTokens": 0,
+      "totalTokens": 118086,
+      "maxRequestInputContextTokens": 28974,
+      "maxRequestTotalTokens": 29217,
+      "automaticRetries": 1,
+      "note": "Includes skill load, draft creation, one rejected outline (non-kebab ids), valid outline save and final reply.",
+      "requests": [
+        {
+          "step": 1,
+          "model": "deepseek-flash",
+          "inputTokens": 12055,
+          "outputTokens": 61,
+          "cacheReadTokens": 0,
+          "cacheWriteTokens": 0,
+          "totalTokens": 12116,
+          "requestInputContextTokens": 12055,
+          "tools": [
+            {
+              "name": "skill",
+              "lessonId": null,
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 2,
+          "model": "deepseek-flash",
+          "inputTokens": 4141,
+          "outputTokens": 5295,
+          "cacheReadTokens": 12032,
+          "cacheWriteTokens": 0,
+          "totalTokens": 21468,
+          "requestInputContextTokens": 16173,
+          "tools": [
+            {
+              "name": "course_create_draft",
+              "lessonId": null,
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 3,
+          "model": "deepseek-flash",
+          "inputTokens": 258,
+          "outputTokens": 4866,
+          "cacheReadTokens": 21248,
+          "cacheWriteTokens": 0,
+          "totalTokens": 26372,
+          "requestInputContextTokens": 21506,
+          "tools": [
+            {
+              "name": "course_save_outline",
+              "lessonId": null,
+              "isError": true
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 4,
+          "model": "deepseek-flash",
+          "inputTokens": 194,
+          "outputTokens": 2479,
+          "cacheReadTokens": 26240,
+          "cacheWriteTokens": 0,
+          "totalTokens": 28913,
+          "requestInputContextTokens": 26434,
+          "tools": [
+            {
+              "name": "course_save_outline",
+              "lessonId": null,
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 5,
+          "model": "deepseek-flash",
+          "inputTokens": 174,
+          "outputTokens": 243,
+          "cacheReadTokens": 28800,
+          "cacheWriteTokens": 0,
+          "totalTokens": 29217,
+          "requestInputContextTokens": 28974,
+          "tools": [],
+          "responsePreview": "课程大纲已准备好：**《从零理解 Embedding：用 NumPy 搭一个相似度检索器》**，共 **3 节，约 165 分钟**。 课程专为有 JavaScript 和 Ty"
+        }
+      ]
+    },
+    {
+      "id": "lesson_1",
+      "kind": "first_lesson_generation",
+      "turn": 2,
+      "steps": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "startedAt": "2026-12-17T11:15:05.310Z",
+      "endedAt": "2026-12-17T11:17:09.485Z",
+      "wallDurationMs": 124175,
+      "toolCallCounts": {
+        "course_claim_first_lesson": 1,
+        "course_write_first_lesson": 2
+      },
+      "webSearchCalls": 0,
+      "modelCalls": 4,
+      "inputTokens": 3011,
+      "outputTokens": 24970,
+      "cacheReadTokens": 163840,
+      "cacheWriteTokens": 0,
+      "totalTokens": 191821,
+      "maxRequestInputContextTokens": 56632,
+      "maxRequestTotalTokens": 56807,
+      "lessonId": "lesson-1-vectors-and-lookup",
+      "title": "Embedding 向量与查表：从词到矩阵的一行",
+      "automaticRetries": 1,
+      "note": "Initial write rejected for missing learner-facing objective; same attempt auto-fixed once and accepted.",
+      "requests": [
+        {
+          "step": 1,
+          "model": "deepseek-flash",
+          "inputTokens": 214,
+          "outputTokens": 142,
+          "cacheReadTokens": 29184,
+          "cacheWriteTokens": 0,
+          "totalTokens": 29540,
+          "requestInputContextTokens": 29398,
+          "tools": [
+            {
+              "name": "course_claim_first_lesson",
+              "lessonId": null,
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 2,
+          "model": "deepseek-flash",
+          "inputTokens": 2433,
+          "outputTokens": 17049,
+          "cacheReadTokens": 29440,
+          "cacheWriteTokens": 0,
+          "totalTokens": 48922,
+          "requestInputContextTokens": 31873,
+          "tools": [
+            {
+              "name": "course_write_first_lesson",
+              "lessonId": "lesson-1-vectors-and-lookup",
+              "isError": true
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 3,
+          "model": "deepseek-flash",
+          "inputTokens": 180,
+          "outputTokens": 7604,
+          "cacheReadTokens": 48768,
+          "cacheWriteTokens": 0,
+          "totalTokens": 56552,
+          "requestInputContextTokens": 48948,
+          "tools": [
+            {
+              "name": "course_write_first_lesson",
+              "lessonId": "lesson-1-vectors-and-lookup",
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 4,
+          "model": "deepseek-flash",
+          "inputTokens": 184,
+          "outputTokens": 175,
+          "cacheReadTokens": 56448,
+          "cacheWriteTokens": 0,
+          "totalTokens": 56807,
+          "requestInputContextTokens": 56632,
+          "tools": [],
+          "responsePreview": "第一课已生成，我也已提交它的预览内容，主题是 **Embedding 向量与查表**。这一课包含可运行的 NumPy 示例、练习答案和检查点；课程内容已通过结构校验与静态内容检查，"
+        }
+      ]
+    },
+    {
+      "id": "lesson_2_accepted",
+      "kind": "remaining_lesson_generation_accepted_path",
+      "turn": 4,
+      "steps": [
+        1,
+        2
+      ],
+      "startedAt": "2026-12-17T11:21:02.088Z",
+      "endedAt": "2026-12-17T11:23:17.412Z",
+      "wallDurationMs": 135324,
+      "toolCallCounts": {
+        "course_claim_next_lesson": 1,
+        "course_write_next_lesson": 1
+      },
+      "webSearchCalls": 0,
+      "modelCalls": 2,
+      "inputTokens": 4604,
+      "outputTokens": 9798,
+      "cacheReadTokens": 168192,
+      "cacheWriteTokens": 0,
+      "totalTokens": 182594,
+      "maxRequestInputContextTokens": 88551,
+      "maxRequestTotalTokens": 98127,
+      "lessonId": "lesson-2-cosine-similarity",
+      "title": "相似度与余弦：比较方向，而不是长度",
+      "automaticRetries": 0,
+      "requests": [
+        {
+          "step": 1,
+          "model": "deepseek-flash",
+          "inputTokens": 405,
+          "outputTokens": 222,
+          "cacheReadTokens": 83840,
+          "cacheWriteTokens": 0,
+          "totalTokens": 84467,
+          "requestInputContextTokens": 84245,
+          "tools": [
+            {
+              "name": "course_claim_next_lesson",
+              "lessonId": null,
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 2,
+          "model": "deepseek-flash",
+          "inputTokens": 4199,
+          "outputTokens": 9576,
+          "cacheReadTokens": 84352,
+          "cacheWriteTokens": 0,
+          "totalTokens": 98127,
+          "requestInputContextTokens": 88551,
+          "tools": [
+            {
+              "name": "course_write_next_lesson",
+              "lessonId": "lesson-2-cosine-similarity",
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        }
+      ]
+    },
+    {
+      "id": "lesson_3_accepted",
+      "kind": "remaining_lesson_generation_accepted_path",
+      "turn": 4,
+      "steps": [
+        3,
+        4
+      ],
+      "startedAt": "2026-12-17T11:21:02.088Z",
+      "endedAt": "2026-12-17T11:23:17.412Z",
+      "wallDurationMs": 135324,
+      "toolCallCounts": {
+        "course_claim_next_lesson": 1,
+        "course_write_next_lesson": 1
+      },
+      "webSearchCalls": 0,
+      "modelCalls": 2,
+      "inputTokens": 6022,
+      "outputTokens": 27121,
+      "cacheReadTokens": 196224,
+      "cacheWriteTokens": 0,
+      "totalTokens": 229367,
+      "maxRequestInputContextTokens": 103992,
+      "maxRequestTotalTokens": 130990,
+      "lessonId": "lesson-3-embedding-query-demo",
+      "title": "把积木拼起来：Embedding 查表与 Top-K 相似度查询",
+      "automaticRetries": 0,
+      "requests": [
+        {
+          "step": 3,
+          "model": "deepseek-flash",
+          "inputTokens": 206,
+          "outputTokens": 123,
+          "cacheReadTokens": 98048,
+          "cacheWriteTokens": 0,
+          "totalTokens": 98377,
+          "requestInputContextTokens": 98254,
+          "tools": [
+            {
+              "name": "course_claim_next_lesson",
+              "lessonId": null,
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 4,
+          "model": "deepseek-flash",
+          "inputTokens": 5816,
+          "outputTokens": 26998,
+          "cacheReadTokens": 98176,
+          "cacheWriteTokens": 0,
+          "totalTokens": 130990,
+          "requestInputContextTokens": 103992,
+          "tools": [
+            {
+              "name": "course_write_next_lesson",
+              "lessonId": "lesson-3-embedding-query-demo",
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        }
+      ]
+    },
+    {
+      "id": "course_summary",
+      "kind": "course_wrap_up_reply",
+      "turn": 4,
+      "steps": [
+        5
+      ],
+      "startedAt": "2026-12-17T11:21:02.088Z",
+      "endedAt": "2026-12-17T11:23:17.412Z",
+      "wallDurationMs": 135324,
+      "toolCallCounts": {},
+      "webSearchCalls": 0,
+      "modelCalls": 1,
+      "inputTokens": 12514,
+      "outputTokens": 222,
+      "cacheReadTokens": 118656,
+      "cacheWriteTokens": 0,
+      "totalTokens": 131392,
+      "maxRequestInputContextTokens": 131170,
+      "maxRequestTotalTokens": 131392,
+      "note": "Final assistant prose after allLessonsGenerated=true.",
+      "requests": [
+        {
+          "step": 5,
+          "model": "deepseek-flash",
+          "inputTokens": 12514,
+          "outputTokens": 222,
+          "cacheReadTokens": 118656,
+          "cacheWriteTokens": 0,
+          "totalTokens": 131392,
+          "requestInputContextTokens": 131170,
+          "tools": [],
+          "responsePreview": "三节课的草稿现已全部生成，并已通过结构校验与静态内容检查；**代码尚未实际运行**。三节课依次覆盖 Embedding 查表、余弦相似度、可运行的 Top-K 查询示例。 请到 "
+        }
+      ]
+    },
+    {
+      "id": "stop_resume_experiment_overhead",
+      "kind": "owner_stop_stale_attempt_overhead",
+      "turn": 3,
+      "steps": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "startedAt": "2026-12-17T11:19:39.404Z",
+      "endedAt": "2026-12-17T11:21:02.085Z",
+      "wallDurationMs": 82681,
+      "toolCallCounts": {
+        "course_claim_next_lesson": 1,
+        "course_write_next_lesson": 1,
+        "course_get_draft": 1
+      },
+      "webSearchCalls": 0,
+      "modelCalls": 4,
+      "inputTokens": 7582,
+      "outputTokens": 19981,
+      "cacheReadTokens": 273792,
+      "cacheWriteTokens": 0,
+      "totalTokens": 301355,
+      "maxRequestInputContextTokens": 82856,
+      "maxRequestTotalTokens": 83898,
+      "note": "User clicked Stop while the model was generating lesson 2. Host rejected the late write (attempt-stale); the generated lesson-2 content and recovery calls were paid model work but wrote nothing to draft.",
+      "requests": [
+        {
+          "step": 1,
+          "model": "deepseek-flash",
+          "inputTokens": 452,
+          "outputTokens": 117,
+          "cacheReadTokens": 56704,
+          "cacheWriteTokens": 0,
+          "totalTokens": 57273,
+          "requestInputContextTokens": 57156,
+          "tools": [
+            {
+              "name": "course_claim_next_lesson",
+              "lessonId": null,
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 2,
+          "model": "deepseek-flash",
+          "inputTokens": 4145,
+          "outputTokens": 18608,
+          "cacheReadTokens": 57216,
+          "cacheWriteTokens": 0,
+          "totalTokens": 79969,
+          "requestInputContextTokens": 61361,
+          "tools": [
+            {
+              "name": "course_write_next_lesson",
+              "lessonId": "lesson-2-cosine-similarity",
+              "isError": true
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 3,
+          "model": "deepseek-flash",
+          "inputTokens": 257,
+          "outputTokens": 214,
+          "cacheReadTokens": 79744,
+          "cacheWriteTokens": 0,
+          "totalTokens": 80215,
+          "requestInputContextTokens": 80001,
+          "tools": [
+            {
+              "name": "course_get_draft",
+              "lessonId": null,
+              "isError": false
+            }
+          ],
+          "responsePreview": ""
+        },
+        {
+          "step": 4,
+          "model": "deepseek-flash",
+          "inputTokens": 2728,
+          "outputTokens": 1042,
+          "cacheReadTokens": 80128,
+          "cacheWriteTokens": 0,
+          "totalTokens": 83898,
+          "requestInputContextTokens": 82856,
+          "tools": [],
+          "responsePreview": "本轮生成已停止：提交第二课时，Host 返回错误 **“本次剩余课程生成 attempt 已不再有效”**，因此第二课没有写入草稿；第一课以及已确认的大纲不受影响。 草稿状态显示"
+        }
+      ]
+    },
+    {
+      "id": "tutor_followup",
+      "kind": "reader_selection_tutor_question",
+      "turn": 5,
+      "steps": [
+        1
+      ],
+      "startedAt": "2026-12-17T11:26:07.062Z",
+      "endedAt": "2026-12-17T11:26:16.423Z",
+      "wallDurationMs": 9361,
+      "toolCallCounts": {},
+      "webSearchCalls": 0,
+      "modelCalls": 1,
+      "inputTokens": 141,
+      "outputTokens": 1072,
+      "cacheReadTokens": 131328,
+      "cacheWriteTokens": 0,
+      "totalTokens": 132541,
+      "maxRequestInputContextTokens": 131469,
+      "maxRequestTotalTokens": 132541,
+      "note": "Real quoted question sent from Reader selection toolbar to the same bound course-author session; separate from course generation.",
+      "requests": [
+        {
+          "step": 1,
+          "model": "deepseek-flash",
+          "inputTokens": 141,
+          "outputTokens": 1072,
+          "cacheReadTokens": 131328,
+          "cacheWriteTokens": 0,
+          "totalTokens": 132541,
+          "requestInputContextTokens": 131469,
+          "tools": [],
+          "responsePreview": "这段是第 1 课 Embedding 表的**列标题**，它说明每个向量的四个分量分别表示什么。引用片段的前后被截断了，完整对应关系是： | 分量位置 | 表中标签 | 含义 |"
+        }
+      ]
+    }
+  ],
+  "perLesson": [
+    {
+      "lessonId": "lesson-1-vectors-and-lookup",
+      "title": "Embedding 向量与查表：从词到矩阵的一行",
+      "generationRun": [
+        "lesson_1"
+      ],
+      "model": "deepseek-flash",
+      "modelCalls": 4,
+      "inputTokens": 3011,
+      "outputTokens": 24970,
+      "cacheReadTokens": 163840,
+      "cacheWriteTokens": 0,
+      "totalTokens": 191821,
+      "maxRequestInputContextTokens": 56632,
+      "maxRequestTotalTokens": 56807,
+      "tools": [
+        "course_claim_first_lesson",
+        "course_write_first_lesson",
+        "course_write_first_lesson"
+      ],
+      "webSearchCalls": 0,
+      "automaticRetries": 1,
+      "hostClaimToSaveDurationMs": 115712,
+      "markdownBytes": 16952,
+      "handoffBytes": 5251,
+      "exampleFiles": [
+        "examples/embedding_lookup.py"
+      ],
+      "exampleBytes": 1789
+    },
+    {
+      "lessonId": "lesson-2-cosine-similarity",
+      "title": "相似度与余弦：比较方向，而不是长度",
+      "generationRun": [
+        "lesson_2_accepted"
+      ],
+      "model": "deepseek-flash",
+      "modelCalls": 2,
+      "inputTokens": 4604,
+      "outputTokens": 9798,
+      "cacheReadTokens": 168192,
+      "cacheWriteTokens": 0,
+      "totalTokens": 182594,
+      "maxRequestInputContextTokens": 88551,
+      "maxRequestTotalTokens": 98127,
+      "tools": [
+        "course_claim_next_lesson",
+        "course_write_next_lesson"
+      ],
+      "webSearchCalls": 0,
+      "automaticRetries": 0,
+      "hostClaimToSaveDurationMs": 22989,
+      "markdownBytes": 19404,
+      "handoffBytes": 6003,
+      "exampleFiles": [
+        "examples/cosine_similarity.py"
+      ],
+      "exampleBytes": 5184
+    },
+    {
+      "lessonId": "lesson-3-embedding-query-demo",
+      "title": "把积木拼起来：Embedding 查表与 Top-K 相似度查询",
+      "generationRun": [
+        "lesson_3_accepted"
+      ],
+      "model": "deepseek-flash",
+      "modelCalls": 2,
+      "inputTokens": 6022,
+      "outputTokens": 27121,
+      "cacheReadTokens": 196224,
+      "cacheWriteTokens": 0,
+      "totalTokens": 229367,
+      "maxRequestInputContextTokens": 103992,
+      "maxRequestTotalTokens": 130990,
+      "tools": [
+        "course_claim_next_lesson",
+        "course_write_next_lesson"
+      ],
+      "webSearchCalls": 0,
+      "automaticRetries": 0,
+      "hostClaimToSaveDurationMs": 104362,
+      "markdownBytes": 20633,
+      "handoffBytes": 7135,
+      "exampleFiles": [
+        "examples/embedding_demo.py"
+      ],
+      "exampleBytes": 7557
+    }
+  ],
+  "hostRecordedPhases": {
+    "outlineGenerateMs": 47734,
+    "firstLessonGenerateMs": 120422,
+    "firstReadableMs": 263097,
+    "fullCourseGenerateMs": 189152,
+    "publishedAt": "2026-12-17T11:24:39.521Z",
+    "lessonMetrics": [
+      {
+        "lessonId": "lesson-1-vectors-and-lookup",
+        "title": "Embedding 向量与查表：从词到矩阵的一行",
+        "status": "validated",
+        "contextStrategy": "outline+style+relevant-handoffs",
+        "model": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "modelCalls": null,
+        "toolCalls": null,
+        "webFetches": null,
+        "markdownBytes": 16952,
+        "handoffBytes": 5251,
+        "exampleFiles": [
+          "examples/embedding_lookup.py"
+        ],
+        "exampleBytes": 1789,
+        "startedAt": "2026-12-17T11:15:10.017Z",
+        "completedAt": "2026-12-17T11:17:05.729Z",
+        "durationMs": 115712,
+        "automaticRetries": 1,
+        "note": "Host-observable values only. Model name and token/call counts are not exposed by DSH 0.3.0-rc.3 tool context and stay null."
+      },
+      {
+        "lessonId": "lesson-2-cosine-similarity",
+        "title": "相似度与余弦：比较方向，而不是长度",
+        "status": "validated",
+        "contextStrategy": "outline+style+relevant-handoffs",
+        "model": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "modelCalls": null,
+        "toolCalls": null,
+        "webFetches": null,
+        "markdownBytes": 19404,
+        "handoffBytes": 6003,
+        "exampleFiles": [
+          "examples/cosine_similarity.py"
+        ],
+        "exampleBytes": 5184,
+        "startedAt": "2026-12-17T11:21:03.967Z",
+        "completedAt": "2026-12-17T11:21:26.956Z",
+        "durationMs": 22989,
+        "automaticRetries": 0,
+        "note": "Host-observable values only. Model name and token/call counts are not exposed by DSH 0.3.0-rc.3 tool context and stay null."
+      },
+      {
+        "lessonId": "lesson-3-embedding-query-demo",
+        "title": "把积木拼起来：Embedding 查表与 Top-K 相似度查询",
+        "status": "validated",
+        "contextStrategy": "outline+style+relevant-handoffs",
+        "model": null,
+        "inputTokens": null,
+        "outputTokens": null,
+        "cacheReadTokens": null,
+        "cacheWriteTokens": null,
+        "modelCalls": null,
+        "toolCalls": null,
+        "webFetches": null,
+        "markdownBytes": 20633,
+        "handoffBytes": 7135,
+        "exampleFiles": [
+          "examples/embedding_demo.py"
+        ],
+        "exampleBytes": 7557,
+        "startedAt": "2026-12-17T11:21:29.184Z",
+        "completedAt": "2026-12-17T11:23:13.546Z",
+        "durationMs": 104362,
+        "automaticRetries": 0,
+        "note": "Host-observable values only. Model name and token/call counts are not exposed by DSH 0.3.0-rc.3 tool context and stay null."
+      }
+    ]
+  },
+  "finalCourse": {
+    "courseId": "embedding-numpy",
+    "title": "从零理解 Embedding：用 NumPy 搭一个相似度检索器",
+    "promptVersion": "course-author-m1.2-v3",
+    "lessonCount": 3,
+    "provenanceOrigin": "generated"
+  }
+}

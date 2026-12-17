@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "id": "embedding-numpy",
+  "title": "从零理解 Embedding：用 NumPy 搭一个相似度检索器",
+  "goal": "用 Python 和 NumPy 从零理解 Embedding：掌握 Embedding 向量与查表、向量相似度与余弦相似度，并亲手实现一个可用的 Embedding 查表与相似度 Top-K 查询示例。",
+  "summary": "完成一个可直接运行的单文件 Python 示例 embedding_demo.py：它对 12 个词、4 维的人工向量表执行查表，为给定查询词计算与其他词的余弦相似度，按稳定规则返回前 k 个邻居，并对未知词、非法 k、零向量与表结构错误给出明确反馈。示例是一个“已给定向量的相似度查询器”，不训练 Embedding，也不冒充真实语义模型。",
+  "technicalContext": {
+    "conventions": [
+      "教学策略：以最终可运行的检索示例倒推三课：每课只增加一种能力，并在课末写出可观察的结果。使用 JS/TS 的数组、对象和函数作类比，Python 与 NumPy 语法随用随讲；数学先给数值例子和几何直觉，再给公式。三课共用同一张 12 词 × 4 维的人工向量表，避免无故更换数据；第二课额外使用小型探针向量检验余弦性质，但不替换主表。每课采用“先预测、再运行、后解释”，练习从复现到改变条件，并始终说明教学数据的适用范围。",
+      "技术环境：Python 3.10 或更新版本、NumPy；一个能运行 .py 文件的本地终端。只使用 Python 标准库与 NumPy，不安装深度学习框架，不下载模型，不访问网络。建议每个示例保存在独立目录；所有代码以静态示例提供，不假定已经实际运行。"
+    ]
+  },
+  "provenance": {
+    "origin": "generated",
+    "source": "course-author:draft-25bd74891155",
+    "createdAt": "2026-12-17T11:12:42.632Z",
+    "promptVersion": "course-author-m1.2-v3"
+  },
+  "lessons": [
+    {
+      "id": "lesson-1-vectors-and-lookup",
+      "title": "Embedding 向量与查表：从词到矩阵的一行",
+      "content": "README.md",
+      "examples": [
+        "examples/embedding_lookup.py"
+      ],
+      "dependsOn": [],
+      "deliverables": [
+        "基础：从共享的 12 词 × 4 维表核对 shape，分别查询“猫”“Python”和一个表外词，先手写预期行号与返回值，再运行验证；解释为什么 ID 为 0 时不能用 truthy 判断。变化：把“飞机”作为第 13 个词追加到词表并补一行 4 维向量，确认新词可查且旧词结果不变；再故意只删词表里的一个 ID 而不删矩阵行，观察 lookup_vector 的校验如何报错。可选挑战：只交换矩阵中的两行而不改词表，说明为什么查询结果会“张冠李戴”，并写出正确的同步修改方式。"
+      ]
+    },
+    {
+      "id": "lesson-2-cosine-similarity",
+      "title": "相似度与余弦：比较方向，而不是长度",
+      "content": "README.md",
+      "examples": [
+        "examples/cosine_similarity.py"
+      ],
+      "dependsOn": [
+        "lesson-1-vectors-and-lookup"
+      ],
+      "deliverables": [
+        "基础：先手算 a=[1,2]、b=[2,4]、c=[-2,1]、o=[-1,-2] 两两中的指定配对，预测余弦值 1、0、-1，再写 cosine_similarity 并用容差验证；同时用共享主表中的两行计算一次相似度。变化：把 b 每个分量乘以 10，验证余弦不变而原始点积变大；再给一个零向量和一对维度不同的向量，确认抛出 ValueError 并读懂原因。可选挑战：对查询 [1,0]，比较 p=[10,10] 与 q=[2,0]，解释为什么“点积更大”不一定意味着“方向更接近”，并据此讨论排序时该选哪种分数。"
+      ]
+    },
+    {
+      "id": "lesson-3-embedding-query-demo",
+      "title": "把积木拼起来：Embedding 查表与 Top-K 相似度查询",
+      "content": "README.md",
+      "examples": [
+        "examples/embedding_demo.py"
+      ],
+      "dependsOn": [
+        "lesson-1-vectors-and-lookup",
+        "lesson-2-cosine-similarity"
+      ],
+      "deliverables": [
+        "基础：在单文件 embedding_demo.py 中运行“猫”“Python”“面包”三个查询，各取 Top-3，确认自身被排除、每组返回 3 项且分数降序，手动核对其中一个余弦分数。变化：把 k 改成 12（确认只返回其余 11 个候选），再故意改写某一行的数值观察名次变化并解释是数据变了；最后分别尝试未知词、k=0、全零查询向量、矩阵少一行，记录是函数报错还是静默返回，并核对错误信息。可选挑战：为人为制造同分的一组 3 维向量设计测试，验证同分时按词表 ID 排序，并说明为什么不应在算分时先把分数 round 到两位小数。"
+      ]
+    }
+  ]
+}
