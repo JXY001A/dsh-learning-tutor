@@ -1,0 +1,59 @@
+/* AI tutor drawer. */
+/* ── AI tutor drawer ───────────────────────────────────────────────────── */
+.lr-tutor { flex: none; width: 388px; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--lr-surface2); border-left: 1px solid var(--lr-border); }
+.lr-tutorHead { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--lr-border); }
+.lr-tutorTitle { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; line-height: 20px; font-weight: 500; }
+.lr-tutorTitle svg { color: var(--lr-primary); }
+.lr-tutorClose { width: 28px; height: 28px; }
+.lr-tutorBody { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 16px; background: var(--lr-surface2); }
+.lr-tutorEmpty { margin: auto; padding: 24px 12px; text-align: center; color: var(--lr-muted); }
+.lr-tutorEmptyMark { display: flex; justify-content: center; margin-bottom: 10px; color: var(--lr-primary); }
+.lr-tutorEmptyTitle { margin-bottom: 6px; color: var(--lr-text); font-size: 14px; font-weight: 600; }
+.lr-tutorEmptyText { margin: 0; font-size: 13px; line-height: 22px; }
+.lr-tutorMsg { display: flex; flex-direction: column; gap: 8px; }
+.lr-tutorMsg-user { gap: 4px; }
+.lr-tutorContext { display: inline-flex; align-items: center; gap: 4px; color: var(--lr-onSelection); font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; }
+.lr-tutorContextArrow { font-family: var(--lr-font-body); font-size: 13px; line-height: 18px; }
+.lr-tutorQuestion { padding: 8px 12px; border: 1px solid var(--lr-border); border-radius: 8px; background: var(--lr-surface); color: var(--lr-text); font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lr-tutorText { color: var(--lr-text); font-size: 14px; line-height: 24px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lr-tutorMarkdown { white-space: normal; font-size: 14px; line-height: 24px; }
+.lr-tutorMarkdown > .lr-mdP { margin: 0 0 10px; }
+.lr-tutorMarkdown > .lr-mdP:last-child { margin-bottom: 0; }
+.lr-tutorMarkdown .lr-mdH1 { font-size: 19px; line-height: 28px; margin: 0 0 10px; }
+.lr-tutorMarkdown .lr-mdH2 { font-size: 17px; line-height: 26px; margin: 16px 0 8px; }
+.lr-tutorMarkdown .lr-mdH3 { font-size: 15px; line-height: 24px; margin: 12px 0 6px; }
+.lr-tutorMarkdown .lr-mdH4 { font-size: 14px; line-height: 22px; margin: 10px 0 4px; }
+.lr-tutorMarkdown .lr-headingAnchor { display: none; }
+.lr-tutorMarkdown .lr-mdList { margin: 6px 0 12px; padding-left: 20px; }
+.lr-tutorMarkdown .lr-mdQuote { margin: 10px 0; padding: 10px 12px; }
+.lr-tutorMarkdown .lr-inlineCode { background: var(--lr-surface); border: 1px solid var(--lr-border); }
+.lr-tutorMarkdown .lr-codeBlock { margin: 10px 0 12px; }
+.lr-tutorMarkdown .lr-codePre { font-size: 12px; line-height: 20px; padding: 12px; }
+.lr-tutorMarkdown .lr-codeHead { padding: 6px 8px; }
+.lr-tutorMarkdown .katex-display { margin: 10px 0 12px; padding: 10px 12px; border-radius: 6px; background: var(--lr-surface); font-size: 12px; }
+.lr-tutorMarkdown .katex { font-size: 1em; }
+.lr-tutor:focus { outline: none; }
+.lr-tutorMarkdown .lr-mdTable { font-size: 12px; }
+.lr-tutorMarkdown .lr-tableWrap { margin: 10px 0 12px; }
+.lr-tutorActions { display: flex; align-items: center; gap: 12px; padding-top: 4px; }
+.lr-tutorAction { appearance: none; display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; color: var(--lr-primary); font-size: 12px; line-height: 18px; font-family: var(--lr-font-body); }
+.lr-tutorAction:hover { text-decoration: underline; }
+.lr-tutorActionMuted { color: var(--lr-muted); }
+.lr-tutorActionMuted:hover { color: var(--lr-text); text-decoration: none; }
+.lr-typingCaret { display: inline-block; width: 6px; height: 15px; margin-left: 2px; vertical-align: text-bottom; border-radius: 1px; background: var(--lr-primary); animation: lr-pulse 0.9s ease-in-out infinite; }
+.lr-tutorDock { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-top: 1px solid var(--lr-border); background: var(--lr-surface); }
+.lr-citation { padding: 4px 8px; overflow: hidden; border: 1px solid var(--lr-calloutBorder); border-radius: 6px; background: var(--lr-callout); }
+.lr-citationHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.lr-citationTitle { appearance: none; display: block; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--lr-onSelection); font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.lr-citationClose { appearance: none; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--lr-muted); }
+.lr-citationClose:hover { color: var(--lr-text); }
+.lr-citationText { margin-top: 4px; color: var(--lr-muted); font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lr-tutorComposer { padding: 8px; border: 1px solid var(--lr-border); border-radius: 8px; background: var(--lr-surface2); }
+.lr-tutorTextarea { display: block; width: 100%; min-height: 36px; border: 0; outline: none; resize: none; background: transparent; padding: 0; color: var(--lr-text); font-family: var(--lr-font-body); font-size: 13px; line-height: 18px; }
+.lr-tutorTextarea::placeholder { color: var(--lr-subtle); }
+.lr-tutorComposerFoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.lr-tutorHint { color: var(--lr-subtle); font-size: 12px; line-height: 18px; }
+.lr-sendBtn { appearance: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 12px; border: 0; border-radius: 6px; background: var(--lr-primary); color: var(--lr-onPrimary); font-size: 12px; line-height: 18px; font-weight: 500; }
+.lr-sendBtn:hover:not(:disabled) { opacity: 0.9; }
+.lr-sendBtn:disabled { opacity: 0.4; cursor: not-allowed; }
+.lr-tabTitle { font-size: 14px; font-weight: 500; }

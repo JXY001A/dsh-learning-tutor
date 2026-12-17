@@ -2,42 +2,71 @@
 
 Thanks for taking a look at `dsh-learning-tutor`.
 
-This is an early prototype for a DeepSeek Harness plugin. The current release is a fixed-path reader; product shape for course generation and the unified library is still being discussed in issues/PRs.
+This is an early DeepSeek Harness plugin. The shipped product is still a fixed-path course reader; the unified library and course authoring flow are being discussed in issues and product notes. The project uses TypeScript, React, Vite 6, Radix UI primitives, Zustand and `react-markdown` / KaTeX.
+
+## Requirements
+
+- Node.js 22.19+ (DSH itself may require a newer Node release).
+- pnpm 11.
 
 ## Development
 
-- No build step and no npm dependencies for the runtime.
-- Node.js 22.19+ is required for the checks.
-- `client.js` is a single file loaded directly by the DSH Web module loader (React via the loader, `React.createElement`, no JSX, no Tailwind, no remote assets).
-- `index.js` is a Cordis Host plugin registering one authenticated same-origin GET route.
-- Locale display metadata lives in `locale/zh.json` and `locale/en.json`.
-
 ```bash
-node --check index.js
-node --check client.js
-node scripts/check.mjs
+pnpm install
+pnpm dev              # watch-build Host and Client while DSH is running
+pnpm build
+pnpm typecheck
+pnpm lint
+pnpm test
+pnpm check:package
+pnpm check            # all of the above plus the built-artifact checks
 ```
 
-`scripts/check.mjs` uses `tests/fixtures/sample-course` and never reads or writes a personal Desktop. It covers manifest/patch shape, locale metadata, icon, Host route, and the fixture snapshot.
+`pnpm dev` emits `dist/host` with `tsc --watch` and `dist/client.js` with `vite build --watch`. It does not start a second web server. Open the existing DSH app; client rebuilds are picked up through DSH's HMR where available. If a manifest or bundle contract changes, reload the page or restart the plugin row.
 
-## Installing a local checkout in DSH
+`tests/fixtures/sample-course` is the only course used by tests. No test writes to the lessons directory. `tests/client/LessonReader.test.tsx` renders the full reader in jsdom and exercises catalog navigation, Radix tabs, the tutor dialog and the selection-to-question flow with a fake DSH input.
 
-Use the DSH **Plugins** page → **Add plugin** → local absolute path of this repository. Changes are picked up by the DSH hot-reload path where available; reload the page when client modules change.
+## Project map
 
-## Guidelines
+| Path | Responsibility |
+| --- | --- |
+| `src/host/index.ts` | Cordis Host entry; registers the authenticated, same-origin `/dsh-learning-tutor/lessons.json` GET route. |
+| `src/host/lessons.ts` | Reads numbered lesson folders, README Markdown and top-level `.py` files into a `LessonSnapshot`. |
+| `src/shared/` | Package ids, slot ids, constants and types shared by both faces. |
+| `src/client/main.ts`, `src/client/apply.tsx` | DSH module exports, locale/style registration, left sidebar, main page and right sidebar slots. |
+| `src/client/components/` | React components. `LessonReader` owns the DSH bridge; the other components consume context and props. |
+| `src/client/store/` | Per-instance Zustand workspace store and its React context. |
+| `src/client/lib/` | Markdown/heading extraction, tutor prompt parsing, lesson fetch and clipboard helpers. |
+| `src/client/styles/` | Scoped design tokens and custom `.lr-*` styles; no Tailwind. |
+| `vite.config.ts` | Vite 6 library build and the DSH lazy-factory wrapper. |
+| `scripts/check-package.mjs` | Offline manifest, patch, locale, icon and built-bundle contract checks. |
 
-- Keep runtime files inside the package self-contained; the plugin should not read or modify unrelated files.
-- Do not add a generated build output or a second copy of the client bundle. `client.js`, `index.js`, `cordis.patch.yml`, `locale/`, and `icon.svg` are the source of truth.
-- If you add user-facing copy, update both `zh` and `en` dictionaries and the locale metadata.
-- If you change the Host route or package identifiers, update `client.js`, `index.js`, `scripts/check.mjs`, and `README.md` together.
-- For UI changes, verify in the running DSH app at both a narrow (right sidebar) and full-page width, in light and dark themes. Keep the existing design tokens and scoped `.lr-*` styles.
-- New features should keep the reader usable without a selected session and must not silently send messages: sending a quoted question is always an explicit user action.
+## Conventions
+
+- **Clean boundaries.** DSH services (`slots`, `locale`, `sessions`, `uiSession`, `sidebarRight*`) are touched only in `apply.tsx`, `LessonReader.tsx` and their typed facades in `dsh.ts`. Components receive state through providers and props.
+- **One state owner.** Put workspace state transitions in `createWorkspaceStore`; do not add component-local copies of `lessonId`, `view`, `aiOpen`, etc. Session chat/input snapshots stay in the host hooks and are passed into the store through actions.
+- **Radix first for interaction.** Use Radix primitives for accessible menus, tabs, dialogs and tooltips; keep the visual layer in our scoped CSS. Icon spans come from `Icon` (Material Symbols Outlined); do not paste ad-hoc SVG paths in components.
+- **One Markdown path.** Notes and tutor answers use `LessonMarkdown`. To add syntax, add/change a remark/rehype plugin or the component mapping there; do not reintroduce the old custom Markdown parser.
+- **Two locales.** User-facing copy lives in `src/client/i18n/dictionaries.ts`; plugin inventory metadata lives in `locale/{zh,en}.json`. Update both languages together.
+- **Self-contained build.** React, React DOM and the JSX runtime are the only external requests allowed in `dist/client.js`. All other dependencies, CSS, KaTeX fonts and Material Symbols SVGs are bundled or inlined. Do not add a CDN, remote font or runtime fetch to another origin.
+- **Safe course HTML.** Raw Markdown HTML must remain behind the `rehype-raw` → `rehype-sanitize` pipeline. Keep the details/task-list allowlist narrow.
+- **Host data stays read-only.** Course collection reads README and top-level `.py` files only. Do not write into the lessons directory or add credentials to the repository.
+- **Build output is generated.** `dist/` is ignored by git. `pnpm build` (and `prepare`, which runs it) recreates it from `src/`. Do not hand-edit `dist/`.
+
+## DSH bundle contract
+
+- `package.json` `exports["."]` points to `dist/host/index.js`; `exports["./client"]` points to `dist/client.js`.
+- The client build emits one lazy CJS factory: `window.__ModuleLoader__.load({ id: 'dsh-learning-tutor', factory(require) { ... } })`. React and React DOM come from the DSH browser module table; everything else is bundled.
+- `cordis.patch.yml` inserts the Host row `dsh-learning-tutor:lesson-reader`. The Client registers `sidebar.panellist`, `main`, `sidebar.right.pane.tab` and `sidebar.right.pane.tab.title`; it also declares the right-sidebar tab type.
+- `locale/{zh,en}.json`, `icon.svg` and the `files` list are part of the install contract. Keep new runtime files under `dist/`.
+- A package manifest change is only read when the DSH plugin row restarts. After changing exports or the bundle layout, disable/re-enable the row or restart DSH; a page refresh alone is not enough.
 
 ## Before opening a PR
 
-- [ ] `node scripts/check.mjs` passes.
-- [ ] Screenshots or a short note cover any UI change (light + dark if relevant).
-- [ ] README / ROADMAP are updated when behavior or scope changes.
-- [ ] No personal paths, session transcripts, or unrelated data are added.
+- [ ] `pnpm check` passes.
+- [ ] New behavior has a test (Host fixture test, store test or jsdom interaction test).
+- [ ] README / CHANGELOG are updated for behavior or developer-facing changes.
+- [ ] Light and dark themes, and both full-page and right-sidebar widths, were considered for UI changes.
+- [ ] No personal course content, session transcript, credential or absolute personal path is added to the repository.
 
 By contributing you agree that your contributions are licensed under the MIT License.

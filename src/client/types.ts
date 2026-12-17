@@ -1,0 +1,83 @@
+/** Values shared by client components and lightweight DSH service facades. */
+
+export type Translate = (key: string, params?: Record<string, string | number>) => string
+
+export type ReadingView = 'readme' | 'code' | 'split'
+export type ViewMode = 'catalog' | ReadingView
+
+export type SelectionSource = 'readme' | 'code'
+
+/** A selection in the article or code pane, with the geometry of its toolbar. */
+export interface TextSelection {
+  text: string
+  heading: string
+  headingId: string
+  lineStart: number | null
+  lineEnd: number | null
+  fileIndex: number | null
+  source: SelectionSource
+  left: number
+  top: number
+}
+
+/** Captured source context reused by the tutor composer and citation card. */
+export type QuoteSelection = Omit<TextSelection, 'left' | 'top'> & {
+  lessonTitle: string
+  lessonNumber: string
+}
+
+export type NoticeTone = 'info' | 'success' | 'error'
+
+export interface Notice {
+  message: string
+  tone: NoticeTone
+}
+
+export type LoadState =
+  | { status: 'loading' }
+  | { status: 'ready'; data: import('@/shared/types').LessonSnapshot; refreshing: boolean }
+  | { status: 'error'; message: string }
+
+export interface ChatNode {
+  kind?: string
+  seq?: number
+  content?: unknown
+  blocks?: unknown
+}
+
+export interface ChatSnapshot {
+  legacy?: {
+    nodes?: ChatNode[] | null
+    partial?: { blocks?: unknown } | null
+  } | null
+}
+
+export interface InputSnapshot {
+  phase?: string
+  draft?: string
+  attachmentIds?: string[] | null
+}
+
+export interface QuoteSummary {
+  label: string
+  title: string
+  body: string
+  detail?: string
+}
+
+export interface InputActions {
+  insertQuote: (text: string, summary: QuoteSummary) => boolean
+  submit: () => void
+}
+
+export type ChatStore = {
+  subscribe: (listener: () => void) => () => void
+  getSnapshot: () => ChatSnapshot
+}
+
+export type InputStore = {
+  subscribe: (listener: () => void) => () => void
+  getSnapshot: () => InputSnapshot
+}
+
+export type SnapshotHook<T> = <Selected>(selector: (snapshot: T) => Selected) => Selected

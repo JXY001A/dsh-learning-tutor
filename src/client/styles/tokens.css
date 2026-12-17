@@ -1,0 +1,107 @@
+/* Scoped design tokens from the original Stitch learning workspace. */
+.lr-root, .lr-portal {
+  --lr-bg: #F6F7F9;
+  --lr-surface: #FFFFFF;
+  --lr-surface2: #F8F9FB;
+  --lr-code: #F4F5F8;
+  --lr-hover: #EEF1F6;
+  --lr-text: #20242D;
+  --lr-muted: #667085;
+  --lr-subtle: #626C80;
+  --lr-border: #E5E7EB;
+  --lr-borderSubtle: #EEF0F4;
+  --lr-primary: #4956C8;
+  --lr-onPrimary: #FFFFFF;
+  --lr-accent: #5865D8;
+  --lr-selection: #EEF0FF;
+  --lr-onSelection: #3B47B6;
+  --lr-callout: #F4F6FC;
+  --lr-calloutBorder: #D5DCF6;
+  --lr-synKw: #7C3AED;
+  --lr-synFn: #2563EB;
+  --lr-synStr: #0D7A5F;
+  --lr-synNum: #9A4205;
+  --lr-synCom: #5E6673;
+  --lr-success: #0D7A5F;
+  --lr-warning: #B45309;
+  --lr-error: #DC2626;
+  --lr-font-body: "Inter", "Noto Sans SC", var(--dsh-font-family-text, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
+  --lr-font-code: "JetBrains Mono", var(--dsh-font-family-code, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+}
+.lr-root {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--lr-bg);
+  color: var(--lr-text);
+  font-family: var(--lr-font-body);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  container-type: inline-size;
+  container-name: lr;
+}
+.lr-portal {
+  color: var(--lr-text);
+  font-family: var(--lr-font-body);
+  font-size: 13px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+body[data-ds-dark-theme] .lr-root, body[data-ds-dark-theme] .lr-portal {
+  --lr-bg: #13151B;
+  --lr-surface: #191C24;
+  --lr-surface2: #1E222C;
+  --lr-code: #151820;
+  --lr-hover: #252A36;
+  --lr-text: #E6E8EF;
+  --lr-muted: #9299A8;
+  --lr-subtle: #8A92A3;
+  --lr-border: #2C313D;
+  --lr-borderSubtle: #232732;
+  --lr-primary: #8A96FF;
+  --lr-onPrimary: #13151B;
+  --lr-accent: #8A96FF;
+  --lr-selection: #292E49;
+  --lr-onSelection: #C7CEFF;
+  --lr-callout: #1D2130;
+  --lr-calloutBorder: #2F3652;
+  --lr-synKw: #C084FC;
+  --lr-synFn: #60A5FA;
+  --lr-synStr: #34D399;
+  --lr-synNum: #FBBF24;
+  --lr-synCom: #828B9E;
+  --lr-success: #34D399;
+  --lr-warning: #FBBF24;
+  --lr-error: #F87171;
+}
+.lr-root *, .lr-root *::before, .lr-root *::after,
+.lr-portal *, .lr-portal *::before, .lr-portal *::after { box-sizing: border-box; }
+.lr-root button, .lr-root select, .lr-root textarea { font: inherit; color: inherit; }
+.lr-root button { cursor: pointer; }
+.lr-root button:focus-visible, .lr-root select:focus-visible, .lr-root textarea:focus-visible, .lr-root a:focus-visible, .lr-root [tabindex="0"]:focus-visible,
+.lr-portal [role="option"]:focus-visible {
+  outline: 2px solid var(--lr-primary);
+  outline-offset: 2px;
+}
+.lr-root ::selection { background: var(--lr-selection); color: var(--lr-onSelection); }
+.lr-root svg, .lr-portal svg { display: block; flex: none; }
+.lr-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.lr-icon > svg { width: 100%; height: 100%; fill: currentColor; }
+.lr-spacer { flex: 1 1 auto; }
+.lr-vrule { width: 1px; height: 16px; flex: none; background: var(--lr-border); }
+
+/* Full-page (left-sidebar) entry. The host reserves the top strip for window chrome. */
+.lr-root--main { padding-top: var(--dsh-frame-top-clearance, 0px); }
+.lr-mainFallback { align-items: center; justify-content: center; }
+.lr-mainNotice { flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px; text-align: center; color: var(--lr-muted); }
+.lr-mainNoticeMark { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 12px; background: var(--lr-selection); color: var(--lr-primary); margin-bottom: 4px; }
+.lr-mainNoticeTitle { color: var(--lr-text); font-size: 17px; line-height: 26px; font-weight: 600; }
+.lr-mainNoticeText { max-width: 34em; font-size: 13px; line-height: 22px; }
+.lr-mainNoticeDetail { max-width: 36em; color: var(--lr-subtle); font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lr-srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }

@@ -1,0 +1,250 @@
+# dsh-learning-tutor 架构与接入条件
+
+> 面向想了解「一个 DSH 插件是怎么接进 DSH 的」的读者。以本仓库 0.2.0 的实现为准；DSH 升级后应以当前安装版本的 Slot / Service 契约为准。
+
+![DSH 插件架构总览](architecture.svg)
+
+## 1. 一句话模型
+
+一个 DSH bundle 是**一个 npm 包、一条 Host 插件行、一个浏览器端 Client bundle**：
+
+- **Host（Node / Cordis）** 做数据和权限，例如提供只读 HTTP 资源；
+- **Client（浏览器 / React）** 通过 DSH 的 `window.__ModuleLoader__` 加载，注册界面槽位，使用宿主提供的 Slot、Locale 和会话服务；
+- **Cordis Loader 的 bundle patch** 决定这个包何时被启用、以什么 id/name 成为一条插件行。
+
+## 2. 总览图
+
+```text
+┌──────────────────────────── DeepSeek Harness ────────────────────────────┐
+│                                                                         │
+│  Host 进程（Node）                         Renderer（React / dsh-app）    │
+│  ┌─────────────────────────────┐          ┌─────────────────────────────┐ │
+│  │ Cordis Loader               │          │ DSH Shell                   │ │
+│  │  ├─ 读取 cordis.patch.yml    │          │  ├─ 左侧导航                │ │
+│  │  ├─ 启用插件行               │          │  ├─ main 主面板             │ │
+│  │  └─ 启动 Host plugin        │          │  └─ 右侧栏                  │ │
+│  │        │                    │          │        │                    │ │
+│  │        ▼                    │          │        ▼                    │ │
+│  │  ┌───────────────────────┐  │          │  ┌───────────────────────┐  │ │
+│  │  │ dsh-learning-tutor    │  │          │  │ Client module loader  │  │ │
+│  │  │ Host                  │  │          │  │  __ModuleLoader__.load │  │ │
+│  │  │ apply(ctx)            │  │  HTTP    │  │  → factory(require)   │  │ │
+│  │  │ inject: webServer     │  │◄─────────┼──┤  → apply(ctx)         │  │ │
+│  │  ├─ 只读路由             │  │ same-    │  ├─ slots + locale       │  │ │
+│  │  │ /dsh-learning-tutor/  │  │ origin   │  │ 注册侧栏 / 主面板 / 右栏 │  │ │
+│  │  │ lessons.json          │  │ auth     │  │ 渲染 React 组件          │  │ │
+│  │  └──────────┬────────────┘  │          │  └───────────┬───────────┘  │ │
+│  │             │ fs.readFile   │          │              │              │ │
+│  │             ▼               │          │              ▼              │ │
+│  │  ~/Desktop/learn-embedding  │          │  Slot: 主页面 / 右侧栏 / 目录 │ │
+│  └─────────────────────────────┘          └─────────────────────────────┘ │
+│                                                                         │
+│                    React / ReactDOM / JSX runtime = 共享基线              │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+本插件同时使用 Host 和 Client 两个半边。纯前端插件也可以只有一个空 `apply() {}` 的 Host 行，但通常仍要有这条 Host 行，Client bundle 才会随启用行被 browser loader 识别和加载。
+
+## 3. 两个入口，一套阅读器
+
+Client 一共注册了四个界面座位（slot）：
+
+| 用户看到的位置 | 注册的 slot / 服务 | key / id | 实现 |
+| --- | --- | --- | --- |
+| 左侧导航「学习教程」 | `sidebar.panellist` | `lesson-reader` | 入口按钮 + Material Symbols 图标 |
+| 左侧导航打开的全宽页面 | `main` | `lesson-reader` | `LearningMainPage` → 会话桥 → `LessonReader` |
+| 右侧栏 tab 类型 | `sidebarRightTabs.register(...)` | `dsh-learning-tutor:lesson-reader` | 定义 tab 的 `id` / `kind` / 标题 / guide 入口 |
+| 右侧栏 tab 内容与标题 | `sidebar.right.pane.tab`、`sidebar.right.pane.tab.title` | 同一个 `TAB_KIND` | `LessonReader` / `LessonTitle` |
+
+左侧入口的 `id` 和 `main` 的 `key` 必须相同（都是 `lesson-reader`），DSH 才会在点击导航后派发到对应的主面板。右侧栏的 tab 类型、内容 slot、标题 slot 必须使用同一个 `kind`。
+
+两个入口最终都渲染 `LessonReader`，但**会话来源不同**：
+
+- 右侧栏 tab 是 session-scoped，DSH 会传入 session 的 `useChat` / `useInput` / `inputActions`。
+- `main` 是 root-scoped，不自动带 session。`LearningMainPage` 从当前选中的会话 id（`dsh.sessions.current`，没有时从 `sessions` 的 `mainView` 保留项找）开始，`sessions.retain(...)` 保留会话，再通过 `uiSession.bindingSource(reference)` 取得 `chat` / `input` / `inputActions`，桥接给同一个 `LessonReader`。
+
+```text
+左侧「学习教程」 → sidebar.panellist(id=lesson-reader)
+           └────→ main(key=lesson-reader)
+                     └─ LearningMainPage（绑定当前会话）
+                                  └─ LessonReader ─┐
+右侧栏 tab → sidebar.right.pane.tab(kind=...)        ├─ 同一套阅读器
+                     └─ LessonReader ────────────────┘
+```
+
+## 4. 数据与交互流
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant C as Client (React + Zustand)
+    participant H as Host 路由
+    participant F as 本地课程目录
+    participant S as 当前 DSH 会话
+
+    U->>C: 打开课程
+    C->>H: GET /dsh-learning-tutor/lessons.json
+    Note over C,H: credentials: same-origin；auth: required
+    H->>F: 读取 README.md 与顶层 .py
+    F-->>H: 文件内容
+    H-->>C: LessonSnapshot JSON（cache-control: no-store）
+    C->>C: Zustand 保存 load / lessonId / view
+    C->>C: react-markdown + remark-gfm + remark-math + rehype-katex
+    U->>C: 在讲义 / 代码中划选文本
+    C->>S: inputActions.insertQuote(带【学习教程助教】的引用与问题)
+    C->>S: inputActions.submit()
+    S-->>C: useChat snapshot（user / assistant 节点与流式 partial）
+    C->>C: 只保留带标记的助教线程
+    C-->>U: TutorDrawer 展示回答；不另开会话，不另调模型
+```
+
+数据职责：
+
+- **Host** 只负责读目录、拼快照和响应。`webServer` 是它唯一声明的 Host service；`ctx.effect` 保证路由随插件销毁而注销。
+- **Client** 负责全部渲染和交互；`Zustand` 保存当前阅读器实例的 `load / lessonId / view / ask / aiOpen / splitRatio` 等状态。
+- 课程和会话不进入同一个 store：课程快照由插件自己 fetch；chat / input 仍是宿主的 snapshot，store 只记录发问结果与当前引用。
+- 浏览器到 Host 的地址由 `lessonsUrl()` 统一生成：普通 `http(s)` 页面用同源 URL，Desktop 的 `dsh-app://` 页面也用同源 URL（走 DSH 的协议桥），不能直接访问另一个 origin。
+
+## 5. 构建产物是什么
+
+```text
+package.json
+  exports["."]     → dist/host/index.js       ← Host 半边（ESM）
+  exports["./client"] → dist/client.js        ← Client 半边（DSH 懒加载工厂）
+  dsh.bundle.patch → cordis.patch.yml         ← 启用 Host 插件行
+  dsh.client.platform = "web"
+  dsh.client.inject = [locale, conversation, sidebar-right]  ← client 侧依赖包
+  dsh.client.immediately = true
+  engines.dsh = "^0.3.0-rc.3"
+```
+
+`dist/client.js` 的外层不是普通 ES module，而是 DSH 要求的模块注册格式：
+
+```js
+window.__ModuleLoader__.load({
+  id: 'dsh-learning-tutor',
+  factory(require) {
+    // Vite 打好的 CJS 模块体
+    // require("react") / "react-dom" / "react/jsx-runtime" 来自 DSH 共享基线
+    return module.exports // { apply, inject, name }
+  },
+});
+```
+
+当前 [`vite.config.ts`](../vite.config.ts) 在 Vite 6 的 `cjs` 输出外加上这一层 banner/footer，并：
+
+- 把 React、ReactDOM 和 JSX runtime 作为 external；
+- 其余依赖全部打进单文件；
+- CSS 通过 `?inline` 在 `apply` 时注入 `<style>`；
+- KaTeX 的 woff2 字体和 Material Symbols 的 SVG 在构建时内联；
+- 产出 `dist/client.js.map`，并让 `check:package` 校验「只能出现四个基线 require」与「必须包含 DSH 模块 id」。
+
+## 6. 接入的必要条件
+
+下面按「从零把一个功能接成 DSH 插件」列。带「本插件」的条目是本仓库的选择，不一定是所有插件的唯一做法。
+
+### 6.1 DSH 与包的基础条件
+
+| 条件 | 本插件的落点 |
+| --- | --- |
+| DSH 版本满足 `engines.dsh` | `package.json`: `^0.3.0-rc.3`；实际本次验证版本 0.3.0-rc.3 |
+| 包是 ESM，且有可被 Loader 解析的 Host 入口 | `type: "module"`，`exports["."] → dist/host/index.js` |
+| bundle patch 被声明 | `dsh.bundle.patch → ./cordis.patch.yml` |
+| patch 插入一条以包名命名的 Host 行 | id `dsh-learning-tutor:lesson-reader`，name `dsh-learning-tutor` |
+| 发布文件包含运行产物、locale、icon | `files` 包含 `dist`、`cordis.patch.yml`、`locale/*.json`、`icon.svg` |
+
+### 6.2 Host 半边
+
+1. 导出 `apply(ctx)`，按需导出 `inject`。
+2. 本插件声明 `inject = ['webServer']`，只有在 `webServer` 可用时才启动。
+3. 用 `ctx.effect(() => ctx.webServer.register({...}))` 注册资源，并返回清理函数。
+4. 路由使用 `kind: 'exact'`、`auth: 'required'`；这是浏览器拿课程快照的唯一数据入口。
+5. 只读访问允许的课程目录；错误映射为 JSON 404 / 500，并带 `cache-control: no-store`、`x-content-type-options: nosniff`。
+6. 不把凭据、个人课程或任意文件路径暴露给浏览器。
+
+### 6.3 Client 半边
+
+1. `package.json` 声明 `dsh.client.platform: 'web'`，并把 `exports["./client"]` 指向构建好的 bundle。
+2. bundle 必须用 `window.__ModuleLoader__.load({ id: 包名, factory })` 注册，factory 最终返回 `apply`（以及 `inject` / `name`）。
+3. 在当前版本中，客户端 `apply` 通过 `ctx.effect` 注册 locale 字典、样式和所有 Slot；反复启用 / 停用必须不遗留监听器、样式或 tab。
+4. 通过 `ctx.inject([...])` 等待 Client service 就绪再注册：本插件在主入口等 `slots / sessions / uiSession`，在右侧栏等 `sidebarRightTabs / sidebarRight`。
+5. `dsh.client.inject` 声明需要先加载的 Client 包：`dsh-client-locale`、`dsh-client-ui-conversation`、`dsh-client-ui-sidebar-right`。
+6. 注册前先核对当前 DSH 的 slot 名称、注册字段、key 约束和 owner props；Slot 的契约是版本相关的，不能只凭旧源码猜。
+
+### 6.4 会话能力（本插件的特殊必要条件）
+
+- `sidebar.panellist` 的 `id` 与 `main` 的 `key` 对应，才能从左导航开到主面板。
+- `main` 是 root-scoped，不会自动获得 session。要发送问题，必须走：
+  - 当前 session id →
+  - `sessions.retain(id, { source: 'mainView', facets: { conversation: true } })` →
+  - `uiSession.bindingSource(reference)` →
+  - snapshot 里的 `hooks.chat` / `hooks.input` / `props.inputActions`。
+- 提问不自己创建会话、不调用第二个模型；用 `inputActions.insertQuote()` + `submit()` 把带标记的引用和问题交给当前 DSH 会话，再用 `useChat` 只读展示带标记的线程。
+- 发问前要检查输入状态：必须为 `plain`、没有草稿和附件，避免覆盖用户正在写的内容；发送过程要有提交锁。
+
+### 6.5 Locale、图标和安装
+
+- `locale/zh.json`、`locale/en.json` 提供插件管理页的 `meta.title` / `meta.description`；`locale/*.json` 和 `./icon` 都要在 `exports` 与 `files` 中。
+- Client 的界面文案通过 `ctx.locale.register(NS, { zh, en })` 与 `ctx.locale.bind(NS)` 获取，不能只写死中文。
+- 图标使用包内资源（本插件用 Material Symbols Outlined SVG），安装时不需要网络请求。
+- 本地开发安装前构建；发布包 / git 安装由 `prepare`（`pnpm build`）生成 `dist/`。
+
+### 6.6 构建与调试
+
+- Host：`tsc -p tsconfig.host.build.json`。
+- Client：Vite 6 → `dist/client.js`；生产构建必须验证模块包装和外部依赖白名单。
+- 改完 `package.json` 的 exports 或 bundle 路径后，**DSH 不会只凭页面刷新就重新读取 manifest**：停用再启用插件行，或重启 DSH。然后刷新页面验证。
+- 调试时可用 `cordis_inspect` 的 Client `Slots.listSubTree` 查看 slot 的 owner props / registration 字段；在 DSH 打开 DevTools 查看 Console。
+- 仓库自检：`pnpm check`（typecheck、lint、26 个测试、build、产物检查）；安装后最好再做一次真实 DSH 冒烟（本插件已验证：总览 → 讲义 → 代码 → 分屏、右侧栏、AI 抽屉）。
+
+## 7. 最小接入骨架
+
+```text
+my-plugin/
+├─ package.json             # exports、dsh.bundle、dsh.client、files
+├─ cordis.patch.yml         # - insert: 一条 Host 行
+├─ index.js                 # Host: export apply(ctx) {}（可空）
+├─ client.js                # Client: __ModuleLoader__.load + apply(ctx)
+├─ locale/{zh,en}.json
+├─ icon.svg
+└─ docs/DETAIL.md           # 可选；不写则详情页回退到 README
+```
+
+最小 `package.json` 需要同时有：
+
+```json
+{
+  "type": "module",
+  "exports": {
+    ".": "./dist/host/index.js",
+    "./client": "./dist/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-locale"]
+    }
+  }
+}
+```
+
+最关键的三个自问：
+
+1. **Host 行能被启用吗？** `cordis.patch.yml` 的 id、name 和包的 exports 对得上吗？
+2. **Client 模块能被 DSH 的 browser loader 加载吗？** 注册 id 等于包名，factory 返回 `apply`，非基线依赖都打包了吗？
+3. **注册的 Slot / Service 与当前 DSH 契约一致吗？** 字段、key、会话注入、销毁清理都验证了吗？
+
+---
+
+具体代码入口：
+
+- Host：[`src/host/index.ts`](../src/host/index.ts)、[`src/host/lessons.ts`](../src/host/lessons.ts)
+- Client 注册：[`src/client/apply.tsx`](../src/client/apply.tsx)
+- 会话桥：[`src/client/components/LessonReader.tsx`](../src/client/components/LessonReader.tsx)
+- 状态：[`src/client/store/workspace.ts`](../src/client/store/workspace.ts)
+- 构建包装：[`vite.config.ts`](../vite.config.ts)、[`scripts/check-package.mjs`](../scripts/check-package.mjs)
+- 清单：[`package.json`](../package.json)、[`cordis.patch.yml`](../cordis.patch.yml)

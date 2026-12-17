@@ -4,8 +4,10 @@
 >
 > 仓库：<https://github.com/JXY001A/dsh-learning-tutor>
 >
-> 当前发布状态：`0.1.0`，只实现了「固定目录阅读器原型」。
+> 当前发布状态：`0.2.0`，已完成 TypeScript + React 工程化迁移，产品上仍只实现「固定目录阅读器原型」。
 > **本文件里的通用课程库、课程生成、历史导入、主会话 tools 等，全部是设计规划，尚未实现。** 请把它们和「当前已实现」分开审。
+
+> 工程化注：0.2.0 已将旧的单文件实现迁移到 `src/` 与 `dist/`。下文 §3.2 和 §3.3 的工程形态已按当前仓库更新；其余章节仍是产品讨论稿。
 
 **给审计者的一段话：**
 
@@ -23,7 +25,7 @@
 
 ### 1.1 当前痛点
 
-当前 `0.1.0` 是一个「课程阅读器原型」：
+当前 `0.2.0` 是一个「课程阅读器原型」：
 
 - 课程目录写死在 `~/Desktop/learn-embedding`。
 - 只识别 `01_`…`10_` 的编号目录，只读每课 `README.md` 和同层 `.py` 参考代码。
@@ -83,11 +85,11 @@
 | 生成时是否联网查资料并保存来源 | 始终 / 可选 / 不联网 | `[待定]`；编程内容建议默认允许并记录来源 |
 | 课程作者提示词是否对用户可编辑 | 内置版本化；可查看复制；可自定义 | `[待定]`；建议先内置 + 可查看，不直接放开任意自定义 |
 | 导入的范围 | 仅旧版 10 课；任意旧版目录；外部 Course Pack；zip | `[待定]`；建议先支持旧版目录 + Course Pack v1 文件夹 |
-| 右侧栏自动打开旧标签页 | 保留 / 取消 | `[待定]`；当前 `0.1.0` 保留，新全宽入口已经是主入口 |
+| 右侧栏自动打开旧标签页 | 保留 / 取消 | `[待定]`；当前 `0.2.0` 保留，新全宽入口已经是主入口 |
 
 ---
 
-## 3. 当前已实现：`0.1.0` 阅读器原型
+## 3. 当前已实现：`0.2.0` 阅读器原型
 
 ### 3.1 已实现的能力
 
@@ -104,11 +106,11 @@
 
 | 层 | 文件 | 现状 |
 |---|---|---|
-| Host | `index.js` | 只读、需登录同源 GET；`collectLessons(root)` 读取编号目录 → README + `.py` 文件；注册 `/dsh-learning-tutor/lessons.json`。支持 `DSH_LEARNING_TUTOR_LESSONS_DIR` 仅用于本地开发 / fixture 检查。 |
-| Client | `client.js` | 单文件 React 客户端模块（无 JSX / 无构建 / 无远程资源）；注册 `sidebar.panellist` + `main` 全宽页、右侧栏 tab、引导入口；包含阅读器、选中工具栏、AI 抽屉与会话桥。 |
-| Manifest | `package.json` / `cordis.patch.yml` | `dsh-learning-tutor@0.1.0`，DSH bundle patch；`engines.dsh: ^0.3.0-rc.3`。 |
+| Host | `src/host/index.ts`、`src/host/lessons.ts` → `dist/host/` | TypeScript；只读、需登录同源 GET；`collectLessons(root)` 读取编号目录 → README + `.py` 文件；注册 `/dsh-learning-tutor/lessons.json`。支持 `DSH_LEARNING_TUTOR_LESSONS_DIR` 仅用于本地开发 / fixture 检查。 |
+| Client | `src/client/` → `dist/client.js` | TypeScript + React + Vite 6；Radix UI 无头原语 + 自定义 CSS、Zustand、Material Symbols Outlined、`react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX。注册 `sidebar.panellist` + `main` 全宽页、右侧栏 tab、引导入口；包含阅读器、选中工具栏、AI 抽屉与会话桥。 |
+| Manifest | `package.json` / `cordis.patch.yml` | `dsh-learning-tutor@0.2.0`，DSH bundle patch；`engines.dsh: ^0.3.0-rc.3`。 |
 | 展示资源 | `locale/{zh,en}.json`、`icon.svg` | 中英展示元数据与图标。 |
-| 测试 / CI | `scripts/check.mjs`、`tests/fixtures/sample-course`、`.github/workflows/check.yml` | 无依赖自检；使用 fixture 课程，不读个人桌面；GitHub Actions 运行。 |
+| 测试 / CI | `tests/`、`scripts/check-package.mjs`、`.github/workflows/check.yml` | Vitest（Host / Markdown / store / jsdom 交互）、TypeScript 检查、ESLint 与构建产物检查；使用 fixture 课程，不读个人桌面。 |
 | 文档 | `README.md`、`ROADMAP.md`、`docs/design/` | 当前能力、限制和产品讨论稿。 |
 
 ### 3.3 当前代码里明确要替换 / 保留的部分
@@ -116,10 +118,10 @@
 **保留：**
 
 - 现有视觉设计与 `.lr-*` 作用域样式；
-- Markdown 解析 / 渲染 / 代码着色 / 分屏 / 目录；
+- Markdown / 公式渲染（`react-markdown` + KaTeX）、代码着色、分屏、目录；
 - 划选工具栏与 `useChat` / `useInput` / `inputActions` 的真实会话集成；
 - 全宽主面板的 session bridge；
-- 单文件、无构建、无额外依赖的发布形态（是否长期保持可评估）；
+- 模块化 TypeScript + React 源码与 Vite 6 构建产物（0.2.0 已实施）；
 - DSH bundle 结构、locale、icon、fixture-based 检查。
 
 **替换 / 重做：**
@@ -414,7 +416,7 @@
 
 - `id` / slug 必须安全（小写、短横线/数字），用于路径；`schemaVersion` 用于未来迁移。
 - `lessons[].files` 是相对该课目录的文件列表，包含 `README.md` 和若干参考代码；`README.md` 必选。
-- 参考文件不限 `.py`；要扩展当前 Reader 的代码查看器（当前 `index.js` 只收 `.py`，`client.js` 的代码视图多按 Python 设计，需要验证多语言着色 / 文件标签）。
+- 参考文件不限 `.py`；要扩展当前 Reader 的代码查看器（当前 Host 只收 `.py`，Client 的代码视图多按 Python 设计，需要验证多语言着色 / 文件标签）。
 - 若某课没有参考文件，隐藏代码 tab / 分屏。
 - `provenance.origin` 至少：`generated`、`legacy-import`、`external-import`；用于筛选、溯源和 UI 来源标记。
 - `sources` 是否强制：待定（见 §8.4）。
@@ -780,9 +782,9 @@ prompts/
 - 主流程图：[`design/learning-flow-v0.1.png`](design/learning-flow-v0.1.png)
 - 学习库 / 历史 / 导入图：[`design/library-import-v0.1.png`](design/library-import-v0.1.png)
 - 设计稿说明：[`design/README.md`](design/README.md)
-- 当前 Host 入口：[`../index.js`](../index.js)
-- 当前 Client 入口：[`../client.js`](../client.js)
-- 当前校验脚本：[`../scripts/check.mjs`](../scripts/check.mjs)
+- 当前 Host 入口：[`../src/host/index.ts`](../src/host/index.ts)
+- 当前 Client 入口：[`../src/client/main.ts`](../src/client/main.ts)
+- 当前工程化校验：[`../scripts/check-package.mjs`](../scripts/check-package.mjs)
 
 **术语：**
 

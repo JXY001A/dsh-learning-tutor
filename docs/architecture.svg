@@ -1,0 +1,269 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="1340" viewBox="0 0 1800 1340" role="img" aria-labelledby="title desc">
+  <title id="title">DSH 插件架构总览：dsh-learning-tutor</title>
+  <desc id="desc">一个 DSH 插件 bundle 由 package.json、cordis.patch.yml、Host 插件与 Client bundle 组成。Host 通过只读同源 HTTP 路由提供课程快照；Client 通过 DSH 模块加载器注册界面槽位，集中到同一个 LessonReader，并通过会话桥把引用提问送入当前 DSH 会话。</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FBFCFE"/>
+      <stop offset="1" stop-color="#F3F6FB"/>
+    </linearGradient>
+    <filter id="soft" x="-10%" y="-15%" width="120%" height="140%">
+      <feDropShadow dx="0" dy="5" stdDeviation="10" flood-color="#17233A" flood-opacity="0.07"/>
+    </filter>
+    <marker id="arrow-gray" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#728096"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#3B8D82"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#5F7CDC"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#68778D"/>
+    </marker>
+  </defs>
+
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", sans-serif; fill: #1B2638; }
+    .mono { font-family: "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace; }
+    .title { font-size: 36px; font-weight: 700; letter-spacing: -0.6px; }
+    .subtitle { font-size: 18px; fill: #617087; }
+    .section { font-size: 20px; font-weight: 700; }
+    .section-note { font-size: 13px; fill: #8490A3; }
+    .card { fill: #FFFFFF; stroke: #DFE6F0; stroke-width: 1.5; }
+    .inner { stroke-width: 1.5; }
+    .bundle-fill { fill: #FFF8E9; stroke: #EBCF96; }
+    .host-fill { fill: #ECFAF6; stroke: #9BDDD2; }
+    .client-fill { fill: #F0F4FF; stroke: #BAC9F5; }
+    .slate-fill { fill: #F4F7FB; stroke: #CFD9E6; }
+    .bundle-ink { fill: #966118; }
+    .host-ink { fill: #116B63; }
+    .client-ink { fill: #3150B9; }
+    .slate-ink { fill: #3C4C63; }
+    .title-s { font-size: 17px; font-weight: 700; }
+    .code-title { font-size: 16px; font-weight: 700; }
+    .code { font-size: 14px; }
+    .code-s { font-size: 12.5px; }
+    .body { font-size: 14px; fill: #3B4B61; }
+    .body-s { font-size: 12.5px; fill: #6B7990; }
+    .tiny { font-size: 11.5px; fill: #7C899C; }
+    .chip { fill: #FFFFFF; stroke: #D5DFED; stroke-width: 1; }
+    .pill { fill: #FFFFFF; stroke-width: 1; }
+    .arrow { fill: none; stroke: #728096; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .arrow-green { fill: none; stroke: #3B8D82; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .arrow-blue { fill: none; stroke: #5F7CDC; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  </style>
+
+  <rect width="1800" height="1340" fill="url(#bg)"/>
+
+  <!-- Header -->
+  <text x="64" y="67" class="title">DSH 插件架构总览</text>
+  <text x="64" y="101" class="subtitle">一个 bundle，两个半边：Host 提供数据与权限，Client 提供界面与会话桥</text>
+
+  <g>
+    <rect x="1368" y="50" width="368" height="38" rx="19" fill="#FFFFFF" stroke="#DDE5EF"/>
+    <circle cx="1393" cy="69" r="5" fill="#6B84E8"/>
+    <text x="1408" y="74" class="body-s">按 DSH 0.3.0-rc.3 的 Slot / Service 契约绘制</text>
+    <text x="1690" y="74" class="tiny">v0.2.0</text>
+  </g>
+
+  <!-- ① BUNDLE -->
+  <text x="64" y="151" class="section">① 接入层｜Bundle</text>
+  <text x="326" y="151" class="section-note">DSH 通过 package.json、bundle patch 和一个 Client bundle 认识这个插件</text>
+
+  <g filter="url(#soft)">
+    <rect x="64" y="169" width="1672" height="207" rx="24" class="card"/>
+  </g>
+
+  <!-- package.json card -->
+  <rect x="88" y="193" width="500" height="159" rx="14" class="inner bundle-fill"/>
+  <text x="112" y="223" class="code-title mono bundle-ink">package.json</text>
+  <text x="112" y="253" class="code mono">exports["."]        → dist/host/index.js</text>
+  <text x="112" y="278" class="code mono">exports["./client"] → dist/client.js</text>
+  <text x="112" y="303" class="code mono">dsh.bundle.patch    → cordis.patch.yml</text>
+  <text x="112" y="328" class="code mono">dsh.client.platform  = "web"</text>
+
+  <path d="M594 272 H626" class="arrow" marker-end="url(#arrow-gray)"/>
+
+  <!-- patch card -->
+  <rect x="634" y="193" width="414" height="159" rx="14" class="inner bundle-fill"/>
+  <text x="657" y="223" class="code-title mono bundle-ink">cordis.patch.yml</text>
+  <text x="657" y="253" class="code mono">- insert:</text>
+  <text x="677" y="279" class="code-s mono">id: dsh-learning-tutor:lesson-reader</text>
+  <text x="677" y="304" class="code-s mono">name: dsh-learning-tutor</text>
+  <text x="657" y="330" class="body-s">把包挂成一条可启用的 Host 插件行</text>
+
+  <path d="M1054 272 H1090" class="arrow" marker-end="url(#arrow-gray)"/>
+
+  <!-- loader card -->
+  <rect x="1098" y="193" width="614" height="159" rx="14" class="inner bundle-fill"/>
+  <text x="1122" y="223" class="code-title">DSH Loader / Plugin Manager</text>
+  <text x="1122" y="252" class="body">读取 package.json → 启用 Host 插件行</text>
+  <text x="1122" y="278" class="body">Host 入口：<tspan class="mono">export apply(ctx)</tspan></text>
+  <text x="1122" y="304" class="body">Client 入口：按 <tspan class="mono">dsh.client</tspan> 图进入浏览器模块表</text>
+  <text x="1122" y="331" class="tiny">改 exports 后：停用/启用插件行，或重启 DSH；只刷新页面不够</text>
+
+  <!-- ② HOST -->
+  <text x="64" y="416" class="section host-ink">② Host 半边｜Node / Cordis</text>
+  <text x="352" y="416" class="section-note">数据与权限</text>
+
+  <g filter="url(#soft)">
+    <rect x="64" y="431" width="620" height="512" rx="22" class="card"/>
+  </g>
+
+  <rect x="88" y="455" width="572" height="122" rx="14" class="inner host-fill"/>
+  <text x="111" y="485" class="code-title mono">src/host/index.ts → dist/host/index.js</text>
+  <text x="111" y="512" class="code mono">export function apply(ctx) { … }</text>
+  <text x="111" y="537" class="code mono">export const inject = ['webServer']</text>
+  <text x="111" y="562" class="body-s">所有注册都在 ctx.effect(...) 中，停用时自动清理</text>
+
+  <path d="M374 579 V604" class="arrow-green" marker-end="url(#arrow-green)"/>
+
+  <rect x="88" y="610" width="572" height="103" rx="14" class="inner host-fill"/>
+  <text x="111" y="642" class="code mono" style="font-size:16px;font-weight:700">GET /dsh-learning-tutor/lessons.json</text>
+  <text x="111" y="668" class="body-s">auth: required · same-origin · cache-control: no-store</text>
+  <text x="111" y="691" class="code-s mono">ctx.webServer.register({ kind: 'exact', path, auth: 'required' })</text>
+
+  <path d="M374 715 V758" class="arrow-green" marker-end="url(#arrow-green)"/>
+  <text x="390" y="744" class="body-s">collectLessons(root)</text>
+
+  <rect x="88" y="762" width="572" height="150" rx="14" class="inner host-fill"/>
+  <text x="111" y="794" class="code-title mono">~/Desktop/learn-embedding</text>
+  <text x="111" y="824" class="body">01_…/README.md　　+　　顶层 *.py</text>
+  <rect x="111" y="845" width="50" height="27" rx="13" class="pill" stroke="#A9DAD1"/>
+  <text x="136" y="863" class="tiny" text-anchor="middle" style="fill:#116B63">只读</text>
+  <rect x="173" y="845" width="148" height="27" rx="13" class="pill" stroke="#A9DAD1"/>
+  <text x="247" y="863" class="tiny" text-anchor="middle" style="fill:#116B63">不写回课程目录</text>
+  <text x="111" y="898" class="body-s">扫描编号目录，只返回 README 与顶层 Python 文件</text>
+
+  <!-- boundary note -->
+  <rect x="64" y="970" width="620" height="154" rx="18" fill="#FBFCFE" stroke="#D9E1EC" stroke-width="1.5" stroke-dasharray="6 6"/>
+  <text x="88" y="1000" class="body" style="font-weight:700">接入边界</text>
+  <text x="88" y="1029" class="body-s">• 浏览器只走同源接口；不能用另一个 origin 的绝对地址</text>
+  <text x="88" y="1055" class="body-s">• 纯 UI 插件：Host apply 可以为空，但仍需一条可启用的 Host 行</text>
+  <text x="88" y="1081" class="body-s">• 课程目录只读；HTML 入渲染前过白名单；不泄露任意文件</text>
+  <text x="88" y="1107" class="body-s">• 这是本插件唯一的数据通道，不另建数据服务</text>
+
+  <!-- ③ CLIENT -->
+  <text x="800" y="416" class="section client-ink">③ Client 半边｜Renderer · React</text>
+  <text x="1142" y="416" class="section-note">界面、状态与会话桥</text>
+
+  <g filter="url(#soft)">
+    <rect x="800" y="431" width="936" height="712" rx="22" class="card"/>
+  </g>
+
+  <!-- client bundle -->
+  <rect x="824" y="455" width="888" height="100" rx="14" class="inner client-fill"/>
+  <text x="848" y="483" class="title-s client-ink">dist/client.js <tspan class="body-s">· Vite 6 构建</tspan></text>
+  <text x="848" y="510" class="code-s mono">window.__ModuleLoader__.load({ id: 'dsh-learning-tutor', factory })</text>
+  <text x="848" y="535" class="code-s mono">factory(require) → { apply, inject: ['slots', 'locale'] }</text>
+  <text x="1622" y="483" class="tiny" text-anchor="end">React 来自 DSH 共享基线</text>
+  <rect x="1622" y="491" width="66" height="25" rx="12" class="pill" stroke="#B9C9F5"/>
+  <text x="1655" y="508" class="tiny" text-anchor="middle" style="fill:#3150B9">external</text>
+
+  <path d="M1258 560 V578" class="arrow-blue" marker-end="url(#arrow-blue)"/>
+
+  <!-- slots -->
+  <rect x="824" y="584" width="888" height="139" rx="14" fill="#F7F9FF" stroke="#C8D5F4" stroke-width="1.5" stroke-dasharray="5 5"/>
+  <text x="842" y="607" class="code-s mono" style="fill:#3150B9">ctx.slots.register(...)</text>
+
+  <rect x="840" y="617" width="273" height="92" rx="11" class="inner client-fill"/>
+  <text x="857" y="640" class="body-s">左侧入口</text>
+  <text x="857" y="665" class="code-s mono" style="font-weight:700">sidebar.panellist</text>
+  <text x="857" y="690" class="code-s mono">id = lesson-reader</text>
+
+  <rect x="1127" y="617" width="273" height="92" rx="11" class="inner client-fill"/>
+  <text x="1144" y="640" class="body-s">全宽主页面</text>
+  <text x="1144" y="665" class="code-s mono" style="font-weight:700">main</text>
+  <text x="1144" y="690" class="code-s mono">key = lesson-reader</text>
+
+  <rect x="1414" y="617" width="273" height="92" rx="11" class="inner client-fill"/>
+  <text x="1431" y="640" class="body-s">右侧栏 tab</text>
+  <text x="1431" y="665" class="code-s mono" style="font-weight:700">sidebarRightTabs</text>
+  <text x="1431" y="690" class="code-s mono">pane.tab / .title 同 key</text>
+
+  <!-- fan-in -->
+  <path d="M976 712 V729 H1550 V712" class="arrow-blue"/>
+  <path d="M1258 729 V758" class="arrow-blue" marker-end="url(#arrow-blue)"/>
+  <text x="1273" y="747" class="body-s">三个入口都渲染同一个阅读器</text>
+
+  <!-- LessonReader -->
+  <rect x="824" y="762" width="888" height="150" rx="16" fill="#FFFFFF" stroke="#9FB4E7" stroke-width="2"/>
+  <text x="847" y="794" class="title-s">LessonReader</text>
+  <rect x="973" y="773" width="113" height="26" rx="13" fill="#F0F4FF" stroke="#C6D3F3"/>
+  <text x="1029" y="791" class="tiny" text-anchor="middle" style="fill:#3150B9">两个入口共用</text>
+
+  <rect x="848" y="811" width="224" height="43" rx="11" class="chip"/>
+  <text x="960" y="838" class="body-s" text-anchor="middle">Zustand · workspace store</text>
+
+  <rect x="1084" y="811" width="338" height="43" rx="11" class="chip"/>
+  <text x="1253" y="838" class="body-s" text-anchor="middle">react-markdown + GFM + KaTeX</text>
+
+  <rect x="1434" y="811" width="252" height="43" rx="11" class="chip"/>
+  <text x="1560" y="838" class="body-s" text-anchor="middle">Radix UI + 自定义 CSS</text>
+
+  <text x="848" y="887" class="body-s">划选文字 → 引用 → 问助教 · 课程目录 / 讲义 / 代码 / 分屏 / AI 抽屉</text>
+
+  <!-- bridge and session -->
+  <path d="M1258 912 V938" class="arrow-blue" marker-end="url(#arrow-blue)"/>
+  <text x="1273" y="930" class="body-s">useInput / useChat / inputActions</text>
+
+  <rect x="824" y="942" width="620" height="168" rx="14" class="slate-fill inner"/>
+  <text x="847" y="973" class="title-s slate-ink">会话桥：main 入口必须自己接</text>
+  <text x="847" y="1002" class="body">main 是 root-scoped，不会自动带 session props</text>
+  <text x="847" y="1030" class="code-s mono">sessions.retain(currentId)</text>
+  <text x="847" y="1054" class="code-s mono">→ uiSession.bindingSource(...) → hooks</text>
+  <text x="847" y="1082" class="body-s">右侧栏：DSH 直接传入 chat / input / inputActions</text>
+  <text x="847" y="1102" class="body-s">发送前检查 phase = plain、无草稿、无附件</text>
+
+  <path d="M1444 1022 H1459" class="arrow-slate" marker-end="url(#arrow-slate)"/>
+
+  <rect x="1464" y="942" width="248" height="168" rx="14" class="slate-fill inner"/>
+  <text x="1486" y="974" class="title-s slate-ink">当前 DSH 会话</text>
+  <text x="1486" y="1002" class="code-s mono">inputActions.insertQuote</text>
+  <text x="1486" y="1025" class="code-s mono">inputActions.submit()</text>
+  <text x="1486" y="1055" class="body">useChat → 回答 / 流式</text>
+  <text x="1486" y="1084" class="body-s">不另开会话</text>
+  <text x="1486" y="1105" class="body-s">不另调模型</text>
+
+  <!-- fetch connector -->
+  <path d="M660 682 H708 Q720 682 720 694 V817 Q720 829 732 829 H800" class="arrow-blue" marker-end="url(#arrow-blue)"/>
+  <rect x="686" y="628" width="100" height="43" rx="9" fill="#FFFFFF" stroke="#D7E1F0"/>
+  <text x="736" y="646" class="tiny" text-anchor="middle" style="fill:#3150B9">GET JSON</text>
+  <text x="736" y="661" class="tiny" text-anchor="middle">同源 · auth</text>
+
+  <!-- ④ CONDITIONS -->
+  <text x="64" y="1189" class="section">④ 接入的 4 个硬条件</text>
+  <text x="322" y="1189" class="section-note">少一个，插件就无法从 DSH 正常出现、启用或拿到会话</text>
+
+  <rect x="64" y="1207" width="403" height="88" rx="15" class="card"/>
+  <circle cx="93" cy="1235" r="13" fill="#FFF1D2" stroke="#E8C276"/>
+  <text x="93" y="1240" class="body-s" text-anchor="middle" style="fill:#966118;font-weight:700">1</text>
+  <text x="117" y="1240" class="body" style="font-weight:700">清单 + patch</text>
+  <text x="85" y="1265" class="body-s">exports 对得上；dsh.bundle / dsh.client 都已声明</text>
+  <text x="85" y="1284" class="tiny">engines.dsh 满足当前 DSH 版本</text>
+
+  <rect x="487" y="1207" width="403" height="88" rx="15" class="card"/>
+  <circle cx="516" cy="1235" r="13" fill="#E4F7F1" stroke="#94D6C8"/>
+  <text x="516" y="1240" class="body-s" text-anchor="middle" style="fill:#116B63;font-weight:700">2</text>
+  <text x="540" y="1240" class="body" style="font-weight:700">Host 可启用</text>
+  <text x="508" y="1265" class="body-s">apply(ctx) + inject；资源在 ctx.effect 中清理</text>
+  <text x="508" y="1284" class="tiny">服务就绪后才注册（webServer）</text>
+
+  <rect x="910" y="1207" width="403" height="88" rx="15" class="card"/>
+  <circle cx="939" cy="1235" r="13" fill="#E8EEFF" stroke="#B2C3F1"/>
+  <text x="939" y="1240" class="body-s" text-anchor="middle" style="fill:#3150B9;font-weight:700">3</text>
+  <text x="963" y="1240" class="body" style="font-weight:700">Client 可加载</text>
+  <text x="931" y="1265" class="body-s">ModuleLoader 的 id = 包名；factory 返回 apply</text>
+  <text x="931" y="1284" class="tiny">只 external 共享基线；其余依赖打包</text>
+
+  <rect x="1333" y="1207" width="403" height="88" rx="15" class="card"/>
+  <circle cx="1362" cy="1235" r="13" fill="#EEF1F7" stroke="#C6D0DF"/>
+  <text x="1362" y="1240" class="body-s" text-anchor="middle" style="fill:#3C4C63;font-weight:700">4</text>
+  <text x="1386" y="1240" class="body" style="font-weight:700">Slot 与会话对齐</text>
+  <text x="1354" y="1265" class="body-s">左侧 id = main key；右侧 tab 的 kind 三处一致</text>
+  <text x="1354" y="1284" class="tiny">main 不自动绑定 session，必须自己桥接 hooks</text>
+
+  <text x="64" y="1324" class="tiny">源码：src/host、src/client · 构建：dist/host + dist/client.js · 插件行：dsh-learning-tutor:lesson-reader · 本图按 v0.2.0 代码绘制</text>
+</svg>

@@ -4,11 +4,25 @@
 
 在 DSH 左侧导航点「学习教程」，打开全宽学习页；课程讲义、参考代码、分屏对照、划选提问和 AI 助教都在同一页完成。也可以把它当作右侧边栏标签使用，边聊天边读。
 
-> **当前状态：早期原型（0.1.0）。** 已有能力是一套 Stitch 风格的学习工作台 + 本地课程阅读器。课程目前仍从固定的 `~/Desktop/learn-embedding` 读取。规划中的「通用课程库、课程生成、历史课程导入」见 [ROADMAP.md](ROADMAP.md)。
-
-**当前实现代码：** [`client.js`](client.js)（126 KB，浏览器端全宽学习页 / 右侧栏 / 阅读器 / AI 抽屉）、[`index.js`](index.js)（Host 只读课程路由）、[`scripts/check.mjs`](scripts/check.mjs)（自检）、[`tests/fixtures/sample-course`](tests/fixtures/sample-course)（自检样例）。包入口与 DSH 配置见 [`package.json`](package.json) 和 [`cordis.patch.yml`](cordis.patch.yml)。
+> **当前状态：0.2.0，工程化后的早期阅读器。** 0.2.0 把原来的单文件 `client.js` 拆成了 TypeScript + React + Vite 6 的源码项目；产品能力仍以本地课程阅读器为主，课程继续从 `~/Desktop/learn-embedding` 读取。规划中的「通用课程库、课程生成、历史课程导入」见 [ROADMAP.md](ROADMAP.md)。
 
 ![课程总览与全宽学习工作台](docs/images/overview.jpg)
+
+## 架构一张图
+
+![DSH 插件架构总览](docs/architecture.svg)
+
+图里的 Host、Client、Slot 和会话桥分别是什么、接入一个 DSH 插件还需要哪些条件，见 [架构总览与接入条件](docs/ARCHITECTURE.md)。
+
+## 技术栈
+
+- **语言与 UI**：TypeScript（strict）、React 19、自定义 CSS；`src/client` 为浏览器端源码。
+- **无头原语**：Radix UI（Dialog、Select、Tabs、Tooltip），负责键盘、焦点和 ARIA 行为，视觉由 `.lr-*` 样式控制。
+- **构建**：Vite 6 输出浏览器端单文件 bundle；Host 用 `tsc` 输出 ESM。
+- **状态**：Zustand，每个阅读器实例拥有独立的 workspace store。
+- **图标**：`@material-symbols/svg-400` 的 Outlined 图标，经 `Icon` 组件内联为 SVG，无远程字体请求。
+- **Markdown**：`react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX；原始 HTML 经 `rehype-raw` 后由 `rehype-sanitize` 白名单清洗，支持 `<details>` 折叠块。
+- **测试与质量**：Vitest + Testing Library（jsdom）、ESLint、TypeScript 三套 tsconfig 检查。
 
 ## 现在能做什么
 
@@ -18,28 +32,27 @@
 - **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把引用与问题送入当前 DSH 会话。
 - **AI 助教抽屉**：展示当前会话中由本插件发起的真实提问、流式回答和追问；提示词带 `【学习教程助教】` 标记以区分普通对话。
 - **主题**：跟随 DSH 的浅色 / 深色主题信号，不改宿主主题。
+- **Markdown / 数学**：GFM 表格、任务列表、代码块、表格、引用、`<details>` 折叠块、行内公式和块级公式；公式由 KaTeX 渲染。
 
 ## 安装
 
-环境：DeepSeek Harness 0.3.0-rc.3（`engines.dsh: ^0.3.0-rc.3`）。
+环境：DeepSeek Harness 0.3.0-rc.3（`engines.dsh: ^0.3.0-rc.3`）、Node.js 22.19+、pnpm 11。
 
-这是一个 **DSH 本地 bundle**，不需要构建或额外 npm 依赖。
-
-1. 打开 DSH 的 **插件** 页面。
-2. 选择 **添加插件 / 安装第三方插件**。
-3. 填入本仓库地址：
-   `https://github.com/JXY001A/dsh-learning-tutor`
-   或本地绝对路径。
-4. 安装后启用，左侧导航就会出现 **学习教程**。
-
-也可以用本地路径开发安装：
+包入口指向构建产物：Host 为 `dist/host/index.js`，Client 为 `dist/client.js`。源码在 `src/`。
 
 ```bash
 git clone https://github.com/JXY001A/dsh-learning-tutor.git
-# 然后在 DSH 插件页添加这个目录的绝对路径
+cd dsh-learning-tutor
+pnpm install        # prepare 会执行一次构建；也可以显式运行 pnpm build
+pnpm build
 ```
 
-> 首次安装后如果没看到入口，刷新页面；还没出现在左侧导航时，也可以打开一个会话，从右侧栏的「学习教程」标签进入。
+1. 打开 DSH 的 **插件** 页面。
+2. 选择 **添加插件 / 安装第三方插件**。
+3. 填入本仓库地址，或本地项目的绝对路径。
+4. 安装后启用，左侧导航就会出现 **学习教程**。首次打开如果看不到入口，刷新页面或重启对应插件行。
+
+> 从 0.1.0 的旧单文件形态升级时，`package.json` 的 exports 已改变。请重新安装 / 重启插件行或重启 DSH，让 Host 重新读取 manifest；旧页面刷新后才会拿到新的 `dist/client.js`。
 
 ### 当前课程目录格式
 
@@ -57,7 +70,6 @@ git clone https://github.com/JXY001A/dsh-learning-tutor.git
 
 - 顶层目录按 `01_` … `10_` 编号（可以有缺口，不一定正好十课）。
 - 参考代码读取每课同层的 `.py` 文件；当前只支持 Python 参考文件。
-- 讲义支持标题、段落、列表、引用、分隔线、行内代码、代码块、`<details>` 折叠答案以及轻量表格 / 公式。
 - 快速试玩：把仓库里的 fixture 复制过去即可。
 
 ```bash
@@ -74,7 +86,76 @@ cp -R tests/fixtures/sample-course/* ~/Desktop/learn-embedding/
 3. 选中讲义文字或代码，点击浮出的 **问助教**；问题会进入当前 DSH 会话的输入队列，由会话里的真实助教回答。
 4. 在讲义右侧打开 **AI 助教** 抽屉，可以看到本插件发出的问题和回答；也可以直接继续追问。
 
-全宽学习页和右侧栏标签是同一个 `LessonReader`；全宽页通过当前选中的 DSH 会话桥接 `useChat` / `useInput` / `inputActions`，所以两种入口都能向真实会话提问。
+全宽学习页和右侧栏标签共用同一个 `LessonReader`。全宽页通过当前选中的 DSH 会话桥接 `useChat` / `useInput` / `inputActions`，所以两种入口都能向真实会话提问。
+
+## 开发
+
+```bash
+pnpm install
+pnpm dev            # 并行监听 Host tsc 与 Vite client 构建
+pnpm build          # Host -> dist/host，Client -> dist/client.js
+pnpm typecheck      # Client / Host / 配置文件三套 tsconfig
+pnpm lint
+pnpm test           # Vitest：Host、Markdown、store 与 DOM 交互测试
+pnpm check:package  # 校验 manifest、patch、locale、图标与构建产物
+pnpm check          # typecheck + lint + test + build + package check
+```
+
+- `pnpm dev` 只做监听构建，不启动替代的 Web 服务器；页面仍由已安装的 DSH 提供，客户端变更通过 DSH 的 HMR 或刷新页面生效。
+- Host 读取的课程目录可用 `DSH_LEARNING_TUTOR_LESSONS_DIR=/absolute/path/to/course` 在请求时覆盖；测试脚本使用 `tests/fixtures/sample-course`，不依赖个人 Desktop。
+- 构建后的 `dist/client.js` 先由 Vite 输出为 CommonJS 包，再由仓库自己的 Rollup banner/footer 包进 DSH 的 `window.__ModuleLoader__.load({ id, factory })`。React、React DOM 和 JSX runtime 使用 DSH 共享基线，其余依赖全部打包；外部请求只允许这四个基线 id。
+- CSS 以 `?inline` 文本随 bundle 注入，KaTeX 的 woff2 字体与 Material Symbols SVG 都在构建时内联，没有远程资源。
+- `dist/` 是生成目录，已在 `.gitignore` 中忽略。发布到 npm 或通过 git 安装时，`prepare` 会构建；本地目录安装前请先运行 `pnpm build`。
+
+### 源码布局
+
+先看 [架构总览与接入条件](docs/ARCHITECTURE.md)。
+
+```text
+src/
+  host/
+    index.ts               Cordis Host 入口：注册只读路由
+    lessons.ts             扫描编号目录、提取标题 / 摘要 / 代码
+  shared/
+    constants.ts           包名、路由、slot id、助教标记
+    types.ts               LessonSnapshot 等共享类型
+  client/
+    main.ts                __ModuleLoader__ 的 apply / inject 导出
+    apply.ts               locale、样式、左侧栏、main 与右侧栏注册
+    components/            Topbar / Catalog / LessonMarkdown / CodePanel / TutorDrawer...
+    store/                 Zustand workspace store 与 context
+    lib/                   Markdown、tutor prompt、clipboard、selection 工具
+    i18n/                  注册用的中英文字典与 React context
+    styles/                tokens / shell / markdown / tutor / responsive
+tests/
+  host/                    Host 路由与课程读取测试
+  client/                  Markdown、tutor、store 与 DOM 交互测试
+  fixtures/sample-course/  自检样例课程
+scripts/
+  check-package.mjs        manifest 与构建产物契约检查
+  clean.mjs               清理 dist
+  dev.mjs                 Host + Client 监听构建
+docs/
+  design/                 产品交互动线讨论稿
+  images/                 README 截图
+  PRODUCT_PLAN_FOR_REVIEW.md
+package.json               exports、dsh manifest、脚本与依赖
+vite.config.ts             Vite 6 / DSH module loader 包装
+cordis.patch.yml           DSH bundle patch
+locale/{zh,en}.json        插件展示元数据
+icon.svg                   插件图标
+```
+
+### 代码约定
+
+- DSH 服务只在 `src/client/components/LessonReader.tsx` 与 `apply.tsx` 的边界接触；组件本身通过 `I18nProvider` / `WorkspaceProvider` 取依赖。改插槽注册时，核对 `sidebar.panellist`、`main` 与右侧栏三个 slot 的现有契约。
+- 状态变更放在 `src/client/store/workspace.ts` 的 action 中；不要在多个组件里各存一份 `view` / `lessonId`。会话的 chat / input 快照仍通过 `useChat` / `useInput` 注入，store 不保存宿主对象。
+- UI 原语优先用 Radix；图标只用 `Icon` 组件里的 Material Symbols 名称，不在组件内散落 SVG path。
+- Markdown 都走 `LessonMarkdown`；新增块类型应改变 rehype/remark 插件或 `components` 映射，不要重新引入第二套手写解析器。
+- 用户可见文案同时更新 `src/client/i18n/dictionaries.ts` 与 `locale/{zh,en}.json`。
+- 不引入远程字体、CDN 或远程脚本；Node 内置模块只允许出现在 Host 侧。
+
+更多协作约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 数据与隐私
 
@@ -92,40 +173,8 @@ cp -R tests/fixtures/sample-course/* ~/Desktop/learn-embedding/
 - 全宽页绑定当前选中的会话（`dsh.sessions.current` / `mainView`）；没有可用会话时会显示提示，可先新建会话或点左侧会话返回。
 - 课程 / 模式状态保留在学习页或右侧栏标签内存中，刷新或重新打开回到课程总览。
 - 字体声明 `Inter` / `Noto Sans SC` / `JetBrains Mono`；未打包字体，缺失时回退到 DSH 字体变量和系统中文字体。
-- 页面不执行生成内容中的代码；参考代码只读展示。
-- 章节内容仅作为可读 Markdown 展示；链接不会被执行。
-
-## 开发
-
-```bash
-node --check index.js
-node --check client.js
-node scripts/check.mjs        # 或 npm test
-```
-
-`scripts/check.mjs` 使用 `tests/fixtures/sample-course`，不依赖个人 Desktop 内容，也不需要安装依赖；GitHub Actions 中的 `check` 会运行同一脚本。
-
-- 运行时没有构建步骤：`client.js` 是一个单文件 React 客户端模块（无 JSX、无 Tailwind、无远程资源），由 DSH 浏览器模块加载器直接加载。
-- 开发时可设置 `DSH_LEARNING_TUTOR_LESSONS_DIR=/absolute/path/to/course` 覆盖 Host 读取的课程目录（测试脚本会用这个变量指向 fixture）。
-- 本地开发安装：在 DSH 插件页添加本项目目录的绝对路径。修改 Host / Client 后，DSH 有 HMR 时会重新组合；必要时重载页面。
-- 发布前请同步更新 `locale/zh.json`、`locale/en.json` 和 `README.md`。
-
-更多约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-## 目录结构
-
-```text
-index.js              Host 半边：只读课程路由 + Markdown 提取
-client.js             浏览器半边：全宽学习页、右侧栏标签、阅读器、AI 抽屉
-cordis.patch.yml      DSH bundle patch（插入 Host 插件行）
-locale/{zh,en}.json   插件展示元数据
-icon.svg              插件图标
-scripts/check.mjs     无依赖自检脚本（manifest / patch / Host / fixture）
-tests/fixtures/       自检用的最小课程样例
-docs/design/          产品交互动线讨论稿（尚未实现）
-docs/images/          README 截图
-ROADMAP.md            后续方向
-```
+- 页面不执行生成内容中的代码；参考代码只读展示。原始 Markdown HTML 先经过白名单清洗；链接不会在宿主内执行。
+- 课程中的图片会按 Markdown 原样加载，来源由课程内容决定；当前阅读器不会主动请求外部资源。
 
 ## 产品路线（讨论中）
 
@@ -146,6 +195,6 @@ ROADMAP.md            后续方向
 
 ## English summary
 
-**dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. It renders numbered Markdown lessons from `~/Desktop/learn-embedding` (with optional Python reference files), supports a resizable split view, and turns selected text or code into quoted questions sent to the current DSH session. The AI drawer shows only messages originating from this plugin, marked `【学习教程助教】`.
+**dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. 0.2.0 moves it to a standard TypeScript + React + Vite 6 project with Radix UI primitives, a Zustand workspace store, Material Symbols Outlined icons, and `react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX for notes and formulas. It renders numbered Markdown lessons from `~/Desktop/learn-embedding` (with optional Python reference files), supports a resizable split view, and turns selected text or code into quoted questions sent to the current DSH session.
 
-A generic unified course library, course authoring prompts, guided generation, and historical-course import are planned and not implemented yet. Current checks are self-contained: `node scripts/check.mjs`.
+A generic unified course library, course authoring prompts, guided generation, and historical-course import are planned and not implemented yet. Verify with `pnpm check`; package tests use only `tests/fixtures/sample-course`.

@@ -2,12 +2,13 @@
 
 > This is a direction note, not a release commitment. The current shipped behavior is still the reader prototype in [README.md](README.md).
 
-## Now — 0.1.0 prototype
+## Now — 0.2.0 reader prototype
 
 - Full-width left-sidebar learning workspace + optional right-sidebar tab.
 - Curriculum overview, chapter TOC, Markdown lessons, Python reference code, split view.
 - Selection toolbar and real-session AI tutor drawer (`useChat` / `useInput` / `inputActions`).
 - Fixed local source: numbered `01_`…`10_` folders under `~/Desktop/learn-embedding`.
+- Standard TypeScript + React + Vite 6 project layout (Radix UI, Zustand, Material Symbols, react-markdown + KaTeX).
 
 ## Next — under discussion
 
