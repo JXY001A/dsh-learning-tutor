@@ -19,6 +19,7 @@ import {
   claimNextLesson,
   createDraft,
   draftView,
+  inspectDraftQuality,
   normalizeOutline,
   readDraft,
   saveOutline,
@@ -37,6 +38,7 @@ export const COURSE_AUTHOR_TOOL_NAMES = [
   'course_write_first_lesson',
   'course_claim_next_lesson',
   'course_write_next_lesson',
+  'course_validate_draft',
 ] as const
 
 export interface CourseAuthorRegistrationContext {
@@ -197,6 +199,8 @@ function courseDraftToolView(view: CourseDraftView): Record<string, unknown> {
     outline: view.outline,
     firstLesson: view.firstLesson,
     generatedLessons: view.generatedLessons,
+    lessonStates: view.lessonStates,
+    styleNotes: view.styleNotes,
     totalLessons: view.totalLessons,
     previewLessonKey: view.previewLessonKey,
     canContinue: view.canContinue,
@@ -421,6 +425,7 @@ export function registerCourseAuthor(ctx: CourseAuthorRegistrationContext, optio
           completedLessonIds: view.generatedLessons.map(item => item.lessonId),
           lesson,
           outline: view.outline,
+          styleNotes: view.styleNotes,
           handoffs,
         }
       },
@@ -472,6 +477,16 @@ export function registerCourseAuthor(ctx: CourseAuthorRegistrationContext, optio
             ? 'All lessons are generated. Stop here; the owner reviews and saves the draft from the plugin.'
             : 'Call course_claim_next_lesson with the same draftId, revision and requestId to get the next lesson.',
         }
+      },
+    )))
+
+    disposers.push(ctx.tools.register(tool(
+      'course_validate_draft',
+      'Read-only deterministic quality inspection of the current draft: G0 structure/safety, G1 teaching completeness, G2 static technical consistency, G3 cross-lesson continuity and G4 readiness to save. Returns issues only, not lesson prose. Never claims code was run or independently reviewed. Call after finishing a lesson or the whole draft when useful; it cannot confirm, continue, stop or publish.',
+      { properties: { draftId: { type: 'string' } }, required: ['draftId'] },
+      async (rawArgs) => {
+        const args = asRecord(rawArgs)
+        return inspectDraftQuality(options.libraryRoot(), requireString(args, 'draftId'))
       },
     )))
 

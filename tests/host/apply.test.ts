@@ -13,6 +13,8 @@ import {
   AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
+  AUTHOR_STOP_ROUTE,
+  AUTHOR_STYLE_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -131,6 +133,8 @@ describe('Host routes', () => {
         AUTHOR_PUBLISH_ROUTE,
         AUTHOR_REBIND_ROUTE,
         AUTHOR_STATUS_ROUTE,
+        AUTHOR_STOP_ROUTE,
+        AUTHOR_STYLE_ROUTE,
       ].sort(),
     )
     for (const candidate of routes) {
@@ -146,6 +150,8 @@ describe('Host routes', () => {
     expect(route(AUTHOR_REBIND_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_GENERATE_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_PUBLISH_ROUTE).handler).toBeTypeOf('function')
+    expect(route(AUTHOR_STYLE_ROUTE).handler).toBeTypeOf('function')
+    expect(route(AUTHOR_STOP_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_STATUS_ROUTE).resource).toBeTypeOf('function')
     expect(route(AUTHOR_DRAFTS_ROUTE).resource).toBeTypeOf('function')
   })
@@ -233,7 +239,7 @@ describe('Host routes', () => {
 });
 
 describe('M1.1 author routes', () => {
-  it('registers the Course Author Skill and all seven course tools through the Host registries', () => {
+  it('registers the Course Author Skill and all eight course tools through the Host registries', () => {
     const skills: Array<{ name: string; source: string; content?: string }> = []
     const toolNames: string[] = []
     install({
@@ -251,7 +257,10 @@ describe('M1.1 author routes', () => {
       'course_write_first_lesson',
       'course_claim_next_lesson',
       'course_write_next_lesson',
+      'course_validate_draft',
     ])
+    expect(toolNames).not.toContain('course_publish_course')
+    expect(toolNames).not.toContain('course_confirm_outline')
     expect(skills[0]?.content).toContain('course_claim_next_lesson')
     expect(skills[0]?.content).not.toContain('course_publish_course')
   })

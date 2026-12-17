@@ -7,9 +7,13 @@
 - Draft status/views now expose per-lesson progress, `generating_remaining`, `course_review` and `published`. The Reader preview covers all generated lessons of the current revision.
 - Added owner-only `POST /dsh-learning-tutor/author/generate-remaining`. `/author/continue` and `/author/rebind` now resume whichever phase (first lesson or remaining lessons) is unfinished; old requestIds/attempts are rejected.
 - Added owner-only `POST /dsh-learning-tutor/author/publish` with explicit `confirm: true`: it re-reads and strictly revalidates every lesson file, builds Course Pack v1 with `generated` provenance, stages and strictly loads it, then atomically renames into `courses/<courseId>/`. Existing courses are never overwritten (unique suffix), failures keep the `course_review` draft and leave `courses/` untouched.
-- Course Author Skill and preset updated to M1.2 v3; the Agent still has no confirm/continue/publish tool.
-- Tests now 16 files / 87 tests, including ordered remaining generation, invalid-submission isolation, stale attempts, retry/rebind continuation, strict publish, tamper rejection, slug collision, owner-only routes and the full draft UI flow. `npm run check` passes.
-- Verified by automated tests/build only in this round; real-host M1.2 multi-lesson generation and save acceptance remains pending.
+- Owner-only `POST /author/style` stores natural-language feedback as a course-level `styleNotes` contract without changing revision/confirmation; remaining-lesson prompts and claim results carry it. Owner-only `POST /author/stop` pauses an active run and invalidates its request/attempt; `continue` resumes from the next unfinished lesson.
+- Host-enforced retry budget: initial invalid submission plus at most two automatic resubmissions per lesson; further submissions return `retry-limit-reached` until the owner explicitly retries.
+- Per-lesson Host-derived states (pending / generating / validated / failed) in the draft UI; `paused` state and localized stop/style controls.
+- Read-only `course_validate_draft` tool and `inspectDraftQuality` provide deterministic G0–G4 reports. `metrics.lessonMetrics` records observable markdown/handoff/example bytes, attempts and duration; model/token/call fields stay null because DSH does not expose them to tool context.
+- Course Author Skill updated to M1.2 v3 (existing v2 retained under docs/m1.1-supplement/prompt-versions/v2); the Agent still has no confirm/continue/stop/style/publish tool.
+- Tests now 16 files / 92 tests, including ordered remaining generation, invalid-submission isolation, stale attempts, Host retry budget, style contract injection, stop/resume, quality report, per-lesson telemetry, strict publish, tamper rejection, slug collision, owner-only routes and the full draft UI flow (including style feedback and stop control). `npm run check` passes.
+- M1.1 was merged to local main; evidence docs were sanitized (personal path and real session ids replaced) in a follow-up commit. Verified by automated tests/build only in this round; real-host M1.2 multi-lesson generation, save acceptance, token measurement and UI screenshots remain pending.
 
 ## Unreleased — M0 unified library
 

@@ -29,7 +29,7 @@
 - **左侧一级入口**：`学习教程` 与「插件」「自动化任务」「上下文洞察」并列；点击后占据主区域，保留左侧导航。右侧栏原标签页继续可用。
 - **学习库首页（M0）**：展示每个课程的目标、来源、课时与参考文件数量；课程下直接列课时。
 - **统一学习库（M0）**：读取 `DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；课程与课时的稳定 ID、可变课时数、任意语言参考代码。
-- **课程作者（M1.2）**：主会话加载 `course-author` Skill；对应 `course-author` Agent preset 也可在新建会话时选择。Host 提供 7 个 `course_*` 工具：创建草稿、读取草稿、保存大纲、认领/写入第一课、认领/写入后续课；确认、开始后续课和保存到学习库均为 owner-only 路由，没有对应 Agent 工具。学习库首页草稿卡展示完整大纲、每课生成进度、确认/继续/新建会话、预览完整草稿和「保存到学习库」按钮。未保存草稿及生成中的课时只在 `.drafts/` 和只读预览中，不会半发布到 `courses/`。
+- **课程作者（M1.2）**：主会话加载 `course-author` Skill；对应 `course-author` Agent preset 也可在新建会话时选择。Host 提供 8 个 `course_*` 工具：创建草稿、读取草稿、保存大纲、认领/写入第一课、认领/写入后续课、只读质量检查 `course_validate_draft`；确认、开始后续课和保存到学习库均为 owner-only 路由，没有对应 Agent 工具。学习库首页草稿卡展示完整大纲、每课生成进度、确认/继续/新建会话、预览完整草稿和「保存到学习库」按钮。未保存草稿及生成中的课时只在 `.drafts/` 和只读预览中，不会半发布到 `courses/`。
 - **旧版导入（M0）**：学习库首页的「导入旧版课程」先展示预览，确认后才能复制为 Course Pack；不会修改原目录。
 - **阅读工作台**：52px 顶栏、可折叠章节目录、Markdown 讲义、参考代码、可拖动分屏对照。
 - **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把引用与问题送入当前 DSH 会话。
@@ -103,7 +103,9 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 
 用户在学习库草稿卡点击「确认大纲」后，owner-only 的 `POST /dsh-learning-tutor/author/confirm` 会记录 `confirmedRevision`，再通过 DSH 的 `sessionController.prompt` 给绑定会话排队一条带 `draftId`、`revision`、`requestId` 的续作消息。收到消息的 Agent 直接调用 `course_claim_first_lesson`（返回当前 outline）→ `course_write_first_lesson`。生成活跃时，学习库只轮询轻量 `GET /dsh-learning-tutor/author/status`；版本变化时才拉取只含草稿的 `GET /dsh-learning-tutor/author/drafts`，不重新读取正式课程。生成失败可点「继续生成」；若原会话失效或长时间无响应，可点「新建会话继续」让 Host 创建新的 Course Author 会话，从同一草稿和确认继续。旧 requestId、attemptId 的迟到提交会被 Host 拒绝。
 
-第一课只通过 M0 校验与内容静态检查后，才出现在学习库草稿卡的首课预览中；此时状态为 `first_lesson_review`，尚未进入正式 `courses/`。用户看过首课后，owner-only 的 `POST /dsh-learning-tutor/author/generate-remaining` 会让绑定会话开始剩余课程：Agent 用 `course_claim_next_lesson` 认领唯一下一课（返回大纲、目标、`attemptId` 以及直接依赖课与上一课的 `handoff`），写完后用 `course_write_next_lesson` 提交。Host 按大纲顺序逐课校验并原子落盘；某一课无效不会写入文件，已完成的课时保留，续跑只从下一课继续。生成剩余课程期间状态为 `generating_remaining`，每课完成后可在 `preview-<draftId>` 的只读预览中阅读已生成课时。
+第一课只通过 M0 校验与内容静态检查后，才出现在学习库草稿卡的首课预览中；此时状态为 `first_lesson_review`，尚未进入正式 `courses/`。用户看过首课后，owner-only 的 `POST /dsh-learning-tutor/author/generate-remaining` 会让绑定会话开始剩余课程：Agent 用 `course_claim_next_lesson` 认领唯一下一课（返回大纲、目标、`attemptId` 以及直接依赖课与上一课的 `handoff`），写完后用 `course_write_next_lesson` 提交。Host 按大纲顺序逐课校验并原子落盘；某一课无效不会写入文件，已完成的课时保留，续跑只从下一课继续。生成剩余课程期间状态为 `generating_remaining`，草稿卡按真实 Host 台账逐课显示等待生成 / 生成中 / 已完成 / 失败待重试，并提供「停止生成」：owner-only `POST /dsh-learning-tutor/author/stop` 会清空当前 request/attempt 并进入 `paused`，旧任务迟到的 claim/write 被拒绝，已完成课时保留，可再次「继续生成」从未完成课时恢复。每课首次校验失败后由 Host 强制限制最多自动修复重提交 2 次（共 3 次提交），超过返回 `retry-limit-reached`，必须由用户手动重试。每课完成后可在 `preview-<draftId>` 的只读预览中阅读已生成课时。
+
+首课预览与后续生成之间可用「调整教学方式」输入自然语言反馈（例如“数学推导太难了，增加直观解释”）。owner-only `POST /dsh-learning-tutor/author/style` 将其保存为课程级 `styleNotes`，不改变 revision、确认或已生成课时；续作提示与 `course_claim_next_lesson` 的返回都会携带该风格约定，要求作者在后续课时遵守。质量方面新增只读工具 `course_validate_draft`，返回确定性的 G0（结构与安全）、G1（教学完整性）、G2（静态技术一致性，不运行代码）、G3（依赖与 handoff 连续性）、G4（可保存状态）报告；每个已保存课时的字节数、示例数、尝试次数与可观测耗时写入 `draft.json` 的 `metrics.lessonMetrics`。
 
 全部课时完成后草稿进入 `course_review`。用户预览确认后点击「保存到学习库」，owner-only 的 `POST /dsh-learning-tutor/author/publish`（必须 `confirm: true`）会重新读取并严格校验草稿中的每课文件、示例与 handoff，再构造 Course Pack v1：`course.json` 的 `provenance` 记录 `generated`、`promptVersion` 与草稿 ID；只发布通过校验的完整课程。发布先写入草稿目录内的临时区并严格加载校验，再原子重命名为 `courses/<courseId>/`；同名课程已存在时分配后缀，不覆盖已有课程。任何失败都保留 `course_review` 草稿且不污染正式学习库；成功后状态变为 `published`，正式课程立即出现在学习库。`handoff.json` 留在草稿中，不复制进正式课程。
 
@@ -208,7 +210,7 @@ icon.svg                   插件图标
 
 ## 行为说明与限制
 
-- M1.2 支持已确认大纲 → 第一课预览 → 顺序生成剩余课程草稿 → 完整草稿预览 → owner 保存到学习库。仍是草稿阶段的生成：没有 Mermaid 渲染、自动执行代码、独立模型审校、自动评分、已发布课程编辑/版本树、进度统计、后台队列或外部 ZIP 导入。保存后的课程是普通 Course Pack v1；再次生成同名课程会分配新课程 ID，不覆盖旧课程。离开页面后草稿和已完成课时会保留；重新加载可读取。生成活跃时只轮询轻量 `/author/status`，版本变化后才拉取草稿快照，不重读正式课程。失败时可用「继续生成」续跑当前阶段，或用「新建会话继续」让 Host 在用户主动点击后创建新的 Course Author 会话；已生成课时不丢失，旧 requestId/attemptId 的迟到提交仍被拒绝。
+- M1.2 支持已确认大纲 → 第一课预览 → 调整教学方式 → 顺序生成剩余课程草稿（逐课状态、停止/恢复、Host 有限重试）→ 只读 G0–G4 质量检查 → 完整草稿预览 → owner 保存到学习库。仍是草稿阶段的生成：没有 Mermaid 渲染、自动执行代码、独立模型审校、自动评分、已发布课程编辑/版本树、进度统计、后台队列或外部 ZIP 导入。保存后的课程是普通 Course Pack v1；再次生成同名课程会分配新课程 ID，不覆盖旧课程。教学方式反馈只固化风格约定并作用于之后生成的课时，不自动重写首课；如需重写首课需重新确认后重新生成草稿。「停止生成」使 Host 立即拒绝该任务后续提交，但不能撤回已进入 DSH 会话队列的模型调用，因此仍可能短暂看到会话继续输出后收到工具拒绝。同一绑定会话内的 transcript 还会累积历史工具响应；Host 只能控制自己返回的紧凑上下文（大纲、当前课目标、风格约定、相关 handoff），不能隔离 DSH 自身的会话历史，显式「新建会话继续」可切换到干净会话。离开页面后草稿和已完成课时会保留；重新加载可读取。生成活跃时只轮询轻量 `/author/status`，版本变化后才拉取草稿快照，不重读正式课程。失败时可用「继续生成」续跑当前阶段，或用「新建会话继续」让 Host 在用户主动点击后创建新的 Course Author 会话；已生成课时不丢失，旧 requestId/attemptId 的迟到提交仍被拒绝。
 - 学习库只读取已校验的 Course Pack v1；单门课程损坏会被隔离为警告，其余课程仍可阅读。
 - 发问前检查 DSH 输入状态：必须处于可输入状态、无草稿、无附件；否则提示，不覆盖用户草稿。引用通过 DSH 原有输入动作发送，有提交锁避免重复发送。
 - 若宿主未提供 `useChat` / `useInput` 标准能力，AI 面板会退化为空 / 不可发送状态。

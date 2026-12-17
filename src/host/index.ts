@@ -15,6 +15,8 @@ import {
   AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
+  AUTHOR_STOP_ROUTE,
+  AUTHOR_STYLE_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -24,6 +26,7 @@ import {
 import { importLegacyCourse, LegacyPreviewStaleError, previewLegacyImport } from './import-legacy.js'
 import {
   AuthorError,
+  addStyleFeedback,
   confirmOutline,
   continueDraftGeneration,
   draftView,
@@ -34,6 +37,7 @@ import {
   rebindDraftSession,
   requestFirstLessonContinuation,
   requestRemainingContinuation,
+  stopDraftGeneration,
   type AuthorSessionController,
 } from './author.js'
 import { registerCourseAuthor, type CourseAuthorRegistrationContext } from './course-author.js'
@@ -476,6 +480,84 @@ export function apply(ctx: HostContext): void {
               message: diagnosticOf(error),
               ...(error instanceof AuthorError && error.issues.length > 0 ? { issues: error.issues } : {}),
             })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_STYLE_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may adjust the course teaching style.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null || typeof body.draftId !== 'string' || typeof body.revision !== 'number' || !Number.isInteger(body.revision)) {
+            sendJson(res, 400, { error: 'invalid-request', message: 'draftId and an integer revision are required.' })
+            return
+          }
+          try {
+            const draft = await addStyleFeedback(libraryRoot(), body.draftId, body.revision, body.feedback)
+            sendJson(res, 200, {
+              draft: draftView(draft),
+              library: await readLibraryWithDrafts(libraryRoot()),
+              started: false,
+            })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'course-style-failed')
+            sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_STOP_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may stop course generation.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null || typeof body.draftId !== 'string' || typeof body.revision !== 'number' || !Number.isInteger(body.revision)) {
+            sendJson(res, 400, { error: 'invalid-request', message: 'draftId and an integer revision are required.' })
+            return
+          }
+          try {
+            const draft = await stopDraftGeneration(libraryRoot(), body.draftId, body.revision)
+            sendJson(res, 200, {
+              draft: draftView(draft),
+              library: await readLibraryWithDrafts(libraryRoot()),
+              started: false,
+            })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'course-stop-failed')
+            sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
           }
         },
       }),

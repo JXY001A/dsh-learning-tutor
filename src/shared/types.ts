@@ -160,6 +160,7 @@ export type CourseDraftStatus =
   | 'generating_remaining'
   | 'course_review'
   | 'published'
+  | 'paused'
   | 'needs_retry'
   | 'needs_revision'
 
@@ -235,6 +236,34 @@ export interface CourseDraftTimings {
   fullCourseGenerateMs: number | null
 }
 
+/** Per-lesson state shown in the draft UI; derived from the Host ledger, never simulated. */
+export type CourseLessonRunState = 'pending' | 'generating' | 'validated' | 'failed'
+
+/** Host-observable telemetry for one saved lesson. Model/host usage stays null when unavailable. */
+export interface CourseLessonMetric {
+  lessonId: string
+  title: string
+  status: 'validated'
+  contextStrategy: 'outline+style+relevant-handoffs'
+  model: string | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheWriteTokens: number | null
+  modelCalls: number | null
+  toolCalls: number | null
+  webFetches: number | null
+  markdownBytes: number
+  handoffBytes: number
+  exampleFiles: string[]
+  exampleBytes: number
+  startedAt: string | null
+  completedAt: string
+  durationMs: number | null
+  automaticRetries: number
+  note: string
+}
+
 export interface CourseDraftMetrics {
   firstLessonAttempts: number
   /** Invalid submissions after (or beyond) the first attempt of any lesson. */
@@ -244,6 +273,8 @@ export interface CourseDraftMetrics {
   modelCalls: number | null
   tokens: number | null
   tokenNote: string
+  /** One record per validated lesson; model-side token fields are null when DSH does not expose them. */
+  lessonMetrics: CourseLessonMetric[]
 }
 
 /** Record created by the owner-only final save into courses/<courseId>/. */
@@ -268,6 +299,10 @@ export interface CourseDraftView {
   firstLesson: { lessonId: string; title: string } | null
   /** Lessons already saved for the current confirmed revision, in outline order. */
   generatedLessons: Array<{ lessonId: string; title: string }>
+  /** Host-derived state for every outline lesson (pending / generating / validated / failed). */
+  lessonStates: Array<{ lessonId: string; title: string; state: CourseLessonRunState }>
+  /** Course-level teaching style feedback collected from the owner, reused by later lessons. */
+  styleNotes: string[]
   totalLessons: number
   previewLessonKey: string | null
   canContinue: boolean

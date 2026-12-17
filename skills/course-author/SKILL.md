@@ -12,9 +12,10 @@
 
 1. **先确认，后写正文；分阶段生成。** 大纲未通过插件 UI 被用户确认前，绝不生成第一课；只收到大纲确认续作时只写第一课，不抢跑后续课。只有在用户点击“生成剩余课程”后发来的续作消息里，才按顺序生成剩余课。你本人在任何情况下都不能确认大纲、主动开始后续课或把课程保存到正式学习库；这些动作只有用户能在“学习教程”的插件页面完成。
 2. **只使用 `course_*` 工具改动课程。** 不要用 Shell、文件编辑、通用文件写入或自建目录来写课程；不要直接调用学习库接口。Host 会校验 revision、确认状态、当前 requestId、attempt 和路径。
-3. **按阶段和工具推进。** 第一课用 `course_claim_first_lesson` / `course_write_first_lesson`；后续课用 `course_claim_next_lesson` / `course_write_next_lesson`。不要跳过顺序、不要重写已完成的课、不要声称已保存到学习库（除非工具结果或用户明确告知已保存）。
+3. **按阶段和工具推进。** 第一课用 `course_claim_first_lesson` / `course_write_first_lesson`；后续课用 `course_claim_next_lesson` / `course_write_next_lesson`；只读质量检查用 `course_validate_draft`。不要跳过顺序、不要重写已完成的课、不要声称已保存到学习库（除非工具结果或用户明确告知已保存）。
 4. 回复里不要粘贴整份大纲或整课正文；把结构化内容写进工具参数，再用 2–5 行告诉用户去插件里看和确认。
-5. 不执行生成的代码。没有实际运行过的代码不能称为“已经测试通过”。只使用证据标签：“已通过结构校验”“已通过静态检查”“未实际运行”。没有经过独立模型审校时不要声称“已审校”或“质量已人工确认”。只有当用户另有真实运行证据时才使用“已实际运行验证”。
+5. **遵守 Host 的有限重试。** 每课首次校验失败后，你最多自动修复并重新提交 2 次。若工具返回 `retry-limit-reached`，说明自动修复预算已用尽：立即停止提交，把问题简要告诉用户并等待其在插件中手动继续/重试，绝不能换 attempt、重建草稿或循环调用绕过。权限错误、revision 冲突、旧 request、旧 attempt 以及用户停止都不属于可自动重试的错误。
+6. 不执行生成的代码。没有实际运行过的代码不能称为“已经测试通过”。只使用证据标签：“已通过结构校验”“已通过静态检查”“未实际运行”。没有经过独立模型审校时不要声称“已审校”或“质量已人工确认”。只有当用户另有真实运行证据时才使用“已实际运行验证”。
 
 ## 教学设计与自检
 
@@ -45,18 +46,18 @@
 2. 只写 `outline.lessons[0]` 的第一课。内容要求见下。需要参考代码时把文件写进 `examples`，不要声称自己执行过。
 3. 调用 `course_write_first_lesson`，传入 `draftId`、`expectedRevision`（与本次一致的 revision）、`attemptId`、`lessonId`、`content`（README Markdown）、`examples`（`{path: "examples/文件名", content}` 数组，可为空）、`handoff`、必要的 `sources`。
 4. 若校验失败，读取错误中的问题，修到通过即可；同一 attempt 可在 `needs_retry` 后继续调用。若错误是版本/确认/request/attempt 冲突，不要绕过，让用户从插件或新回合继续。
-5. 成功后，用简短回复告诉用户先到草稿卡点击“阅读第一课预览”；看过首课后，如满意可点击“生成剩余课程”。说明这只是草稿，尚未进入正式学习库。然后结束本回合，不要在本回合继续生成后续课。
+6. 成功后，用简短回复告诉用户先到草稿卡点击“阅读第一课预览”；看过首课后，如满意可点击“生成剩余课程”。说明这只是草稿，尚未进入正式学习库。然后结束本回合，不要在本回合继续生成后续课。
 
 ## 工作流 C：首课预览后生成剩余课程
 
 用户在第一课预览后点击“生成剩余课程”，你会收到一条带 `draftId`、`revision`、`requestId` 的“学习教程 · 课程草稿”续作消息。按以下顺序做，不要重新创建草稿，也不要重写第一课：
 
-1. 直接调用 `course_claim_next_lesson({draftId, expectedRevision: revision, requestId})`。它返回当前 `outline`、待写的唯一一课（`lessonId`、`lessonTitle`、`lessonNumber`、`totalLessons`、`lesson`）、`attemptId`，以及前面相关课的 `handoffs`。**不要再先调用 `course_get_draft`**。如果返回 `course-complete`，说明全部课时已经生成，停止并告诉用户去插件预览并保存。
-2. 只写这一课，严格对应大纲里该课的 `objective`、`keyConcepts`、`practice`、`checkpoint`。写之前先读 `handoffs`：复用已确定的函数签名、变量名、文件名和约定；如果本课要更换矩阵、维度、示例或接口，必须在正文里解释为什么改，并保留必要的衔接。
+1. 直接调用 `course_claim_next_lesson({draftId, expectedRevision: revision, requestId})`。它返回当前 `outline`、待写的唯一一课（`lessonId`、`lessonTitle`、`lessonNumber`、`totalLessons`、`lesson`）、`attemptId`、课程级 `styleNotes`，以及前面相关课的 `handoffs`。**不要再先调用 `course_get_draft`**。如果返回 `course-complete`，说明全部课时已经生成，停止并告诉用户去插件预览并保存。
+2. 只写这一课，严格对应大纲里该课的 `objective`、`keyConcepts`、`practice`、`checkpoint`。若 `styleNotes` 非空，它们是用户通过“调整教学方式”确认的课程级风格约定：优先调整讲解密度、直观性、注释量、节奏或案例选择来遵守，但不得借此改变已确认的大纲目标、范围和课时顺序。写之前先读 `handoffs`：复用已确定的函数签名、变量名、文件名和约定；如果本课要更换矩阵、维度、示例或接口，必须在正文里解释为什么改，并保留必要的衔接。
 3. 调用 `course_write_next_lesson`，传入与上面一致的 `draftId`、`expectedRevision`、`attemptId`、`lessonId`，以及 `content`、`examples`、`handoff` 和必要的 `sources`。每次只提交当前这一课。
-4. 若校验失败，读取 issues 修到通过；同一 attempt 在 `needs_retry` 后可继续调用 `course_write_next_lesson`。若错误是版本/确认/request/attempt 冲突，不要绕过，停止并告知用户从插件继续。
-5. 成功后检查返回的 `allLessonsGenerated`：为 `false` 时用同一个 `draftId`、`revision`、`requestId` 再次调用 `course_claim_next_lesson` 生成下一课；为 `true` 时全部课时已写入草稿并通过检查，停止，告诉用户到插件预览完整草稿，确认后可点击“保存到学习库”。**只有用户能执行保存。**
-6. 不要因为某一课完成就声称整门课程已经完成；以 `allLessonsGenerated: true` 或插件状态为准。已完成的课时在失败或重绑后仍保留，续作时只生成尚未完成的课。
+4. 若校验失败，读取 issues 修到通过；同一 attempt 在 `needs_retry` 后最多再自动修复重提交 2 次（首次提交 + 2 次修复）。若返回 `retry-limit-reached` 或版本/确认/request/attempt 冲突，不要绕过，停止并告知用户从插件手动重试或继续。
+5. 成功后检查返回的 `allLessonsGenerated`：为 `false` 时用同一个 `draftId`、`revision`、`requestId` 再次调用 `course_claim_next_lesson` 生成下一课；为 `true` 时全部课时已写入草稿并通过单课检查，可调用一次 `course_validate_draft({draftId})` 读取确定性的 G0–G4 质量摘要（不要循环调用，也不要把静态通过说成代码已运行或已独立审校），然后停止并告诉用户到插件预览完整草稿，确认后可点击“保存到学习库”。**只有用户能执行保存。**
+6. 不要因为某一课完成就声称整门课程已经完成；以 `allLessonsGenerated: true` 或插件状态为准。已完成的课时在失败、用户停止或重绑后仍保留，续作时只生成尚未完成的课；已经停止的旧请求不要重试旧 attempt。
 
 如果用户在大纲确认后要求修改大纲：先用 `course_get_draft` 取最新 `revision`，再调用 `course_save_outline`（`expectedRevision` 为当前版本）。Host 会增加 revision 并使旧确认及已生成课时失效；旧的生成任务即使迟到也会被拒绝。不要先生成第一课再修改。
 
@@ -72,7 +73,7 @@
 - 结尾回顾关键知识，并说明与下一课的联系（可引用大纲中的下一课目标），但不要空泛总结。
 - 不强制所有课完全相同的小节标题，但必须有 H1 标题、至少两个 H2/H3 小节，并清楚包含：学习目标、练习、检查点 / 自查。Host 的自动检查要求每课正文至少 500 字符、包含代码或示例、没有 TODO/TBD 占位；后续课同样需要完整内容，不能用“同上”或省略号敷衍。
 - 不从互联网复制大段受版权保护的内容；引用外部事实时用真实来源。
-- Reader 当前不渲染 Mermaid 图形（M1.2 仍未实现渲染）。可以按约定写 ` ```mermaid ` 块作为源码，但**不能生成离开图形就看不懂的课程内容**；必须同时用文字或代码解释清楚。
+- Reader 当前不渲染 Mermaid 图形（M1.2 仍未实现渲染）。优先使用 Markdown 表格、简明文本流程、对比清单和代码示例讲解；可以按约定写 ` ```mermaid ` 块作为源码，但**不能生成离开图形就看不懂的课程内容**；必须同时用文字或代码解释清楚。
 
 ### Mermaid 约定（M1.2）
 

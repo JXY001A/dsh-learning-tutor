@@ -11,7 +11,7 @@
 - Legacy numbered-directory preview and copy import (the old Desktop directory is no longer a reading source).
 - Standard TypeScript + React + Vite 6 project layout (Radix UI, Zustand, Material Symbols, react-markdown + KaTeX).
 - M1.1: `course-author` Skill and preset, owner-confirmed outline drafts, first-lesson generation and read-only preview.
-- M1.2: owner-requested generation of the remaining lessons in order (per-lesson claim/write tools with relevant handoffs and retry recovery), full-draft preview, and owner-only strict revalidation plus atomic save into `courses/` without overwriting existing courses.
+- M1.2: owner-requested generation of the remaining lessons in order (per-lesson claim/write tools with relevant handoffs and retry recovery), per-lesson states, owner stop/resume with stale-attempt rejection, Host-enforced auto-fix retry budget, natural-language course-level style feedback, deterministic G0–G4 `course_validate_draft` inspection, per-lesson Host-observable telemetry, full-draft preview, and owner-only strict revalidation plus atomic save into `courses/` without overwriting existing courses.
 
 ## Next — under discussion
 

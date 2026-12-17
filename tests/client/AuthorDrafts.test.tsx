@@ -15,11 +15,13 @@ import {
   AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
+  AUTHOR_STYLE_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
 } from '@/shared/constants'
 import {
+  addStyleFeedback,
   claimFirstLesson,
   claimNextLesson,
   confirmOutline,
@@ -293,6 +295,12 @@ describe('course draft UI', () => {
       if (url.endsWith(LIBRARY_ROUTE) && method === 'GET') return ok(snapshot)
       if (url.endsWith(AUTHOR_STATUS_ROUTE) && method === 'GET') return ok(await readDraftStatusSnapshot(root))
       if (url.endsWith(AUTHOR_DRAFTS_ROUTE) && method === 'GET') return ok(await readDraftSnapshot(root))
+      if (method === 'POST' && url.endsWith(AUTHOR_STYLE_ROUTE)) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { draftId: string; revision: number; feedback: string }
+        await addStyleFeedback(root, body.draftId, body.revision, body.feedback)
+        snapshot = await readLibraryWithDrafts(root)
+        return ok({ draft: snapshot.drafts?.[0], library: snapshot, started: false })
+      }
       if (method === 'POST' && url.endsWith(AUTHOR_GENERATE_ROUTE)) {
         const body = JSON.parse(String(init?.body ?? '{}')) as { draftId: string; revision: number }
         const continuation = await requestRemainingContinuation(root, body.draftId, body.revision, controller)
@@ -323,9 +331,21 @@ describe('course draft UI', () => {
     // Nothing is in the formal library yet.
     expect(snapshot.courses).toEqual([])
 
+    // Lightweight natural-language teaching style feedback is stored as a course-level contract.
+    fireEvent.click(screen.getByRole('button', { name: t('draft.adjustStyle') }))
+    const styleInput = screen.getByRole('textbox', { name: t('draft.adjustStyle') })
+    fireEvent.change(styleInput, { target: { value: '数学推导太难了，请增加直观解释和具体步骤。' } })
+    fireEvent.click(screen.getByRole('button', { name: t('draft.styleSubmit') }))
+    await waitFor(() => expect(snapshot.drafts?.[0]?.styleNotes).toEqual(['数学推导太难了，请增加直观解释和具体步骤。']))
+    expect((await screen.findAllByText('数学推导太难了，请增加直观解释和具体步骤。')).length).toBeGreaterThan(0)
+    expect(snapshot.drafts?.[0]?.revision).toBe(saved.revision)
+    expect(snapshot.drafts?.[0]?.styleNotes).toHaveLength(1)
+
     const generate = screen.getByRole('button', { name: t('draft.generateRemaining') })
     fireEvent.click(generate)
     await screen.findByText(t('draft.status.generating_remaining'))
+    expect(screen.getByRole('button', { name: t('draft.stop') })).toBeTruthy()
+    expect(screen.getAllByText(t('draft.lessonState.validated')).length).toBeGreaterThanOrEqual(1)
     expect(promptCalls).toHaveLength(2)
     const remainingRequestId = promptCalls[1]!
     expect(remainingRequestId).toContain('course-remaining-')

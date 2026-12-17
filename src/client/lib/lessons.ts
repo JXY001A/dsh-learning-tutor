@@ -6,6 +6,8 @@ import {
   AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
+  AUTHOR_STOP_ROUTE,
+  AUTHOR_STYLE_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -238,6 +240,16 @@ export function generateRemainingLessons(draftId: string, revision: number): Pro
 /** Owner-only action: revalidate the complete draft and save it into the formal library. */
 export function saveDraftToLibrary(draftId: string, revision: number): Promise<AuthorActionResponse> {
   return authorAction(AUTHOR_PUBLISH_ROUTE, draftId, revision, { confirm: true })
+}
+
+/** Owner-only action: store natural-language teaching style feedback for later lessons. */
+export function adjustDraftStyle(draftId: string, revision: number, feedback: string): Promise<AuthorActionResponse> {
+  return authorAction(AUTHOR_STYLE_ROUTE, draftId, revision, { feedback })
+}
+
+/** Owner-only action: stop the active generation run; old attempts can no longer submit. */
+export function stopDraftGeneration(draftId: string, revision: number): Promise<AuthorActionResponse> {
+  return authorAction(AUTHOR_STOP_ROUTE, draftId, revision)
 }
 
 /** Minimal polling payload: only draft status fields, never full courses or lesson text. */

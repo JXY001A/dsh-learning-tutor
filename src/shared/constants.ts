@@ -29,6 +29,9 @@ export const AUTHOR_REBIND_ROUTE = '/dsh-learning-tutor/author/rebind'
 export const AUTHOR_GENERATE_ROUTE = '/dsh-learning-tutor/author/generate-remaining'
 /** Owner-only action: strictly revalidate the full draft and save it into courses/. */
 export const AUTHOR_PUBLISH_ROUTE = '/dsh-learning-tutor/author/publish'
+/** Owner-only actions for natural-language style feedback and stopping an active run. */
+export const AUTHOR_STYLE_ROUTE = '/dsh-learning-tutor/author/style'
+export const AUTHOR_STOP_ROUTE = '/dsh-learning-tutor/author/stop'
 
 /** DSH-native authoring identities; the preset id is the session-visible value. */
 export const COURSE_AUTHOR_SKILL_NAME = 'course-author'

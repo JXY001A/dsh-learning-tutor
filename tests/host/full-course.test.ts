@@ -5,12 +5,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  addStyleFeedback,
   claimFirstLesson,
   claimNextLesson,
   confirmOutline,
   continueDraftGeneration,
   createDraft,
   draftView,
+  inspectDraftQuality,
   publishDraft,
   readDraft,
   readDraftStatusSnapshot,
@@ -18,6 +20,7 @@ import {
   requestFirstLessonContinuation,
   requestRemainingContinuation,
   saveOutline,
+  stopDraftGeneration,
   writeFirstLesson,
   writeNextLesson,
   writeDraft,
@@ -26,7 +29,7 @@ import {
 } from '../../src/host/author.js'
 import { loadLibraryCourse } from '../../src/host/course-pack.js'
 import { apply } from '../../src/host/index.js'
-import { AUTHOR_CONTINUE_ROUTE, AUTHOR_GENERATE_ROUTE, AUTHOR_PUBLISH_ROUTE } from '../../src/shared/constants.js'
+import { AUTHOR_CONTINUE_ROUTE, AUTHOR_GENERATE_ROUTE, AUTHOR_PUBLISH_ROUTE, AUTHOR_STOP_ROUTE, AUTHOR_STYLE_ROUTE } from '../../src/shared/constants.js'
 
 const roots: string[] = []
 afterEach(async () => {
@@ -496,6 +499,195 @@ describe('M1.2 author routes', () => {
       const savedAgain = await postRoute(routes, AUTHOR_PUBLISH_ROUTE, { draftId, revision, confirm: true }, owner)
       expect(savedAgain.status).toBe(200)
       expect((await readLibraryWithDrafts(root)).courses).toHaveLength(1)
+    } finally {
+      if (previous === undefined) delete process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR
+      else process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = previous
+    }
+  })
+})
+
+describe('M1.2 generation controls, quality and observability', () => {
+  it('enforces the Host auto-fix budget (initial + at most two retries) per lesson and lets an explicit owner retry reset it', async () => {
+    const root = await makeRoot()
+    const { draftId, revision, controller } = await draftAtFirstReview(root)
+    await requestRemainingContinuation(root, draftId, revision, controller)
+    const requestId = controller.calls[1]!.requestId
+    const claimed = await claimNextLesson(root, { draftId, expectedRevision: revision, requestId })
+    expect(draftView(claimed.draft).lessonStates.map(item => item.state)).toEqual(['validated', 'generating', 'pending'])
+    const bad = { draftId, expectedRevision: revision, attemptId: claimed.attemptId, lessonId: 'second', content: '# 太短', handoff: handoffFor(courseOutline.lessons[1]!) }
+    await expect(writeNextLesson(root, bad)).rejects.toMatchObject({ code: 'lesson-invalid' })
+    await expect(writeNextLesson(root, bad)).rejects.toMatchObject({ code: 'lesson-invalid' })
+    await expect(writeNextLesson(root, bad)).rejects.toMatchObject({ code: 'retry-limit-reached', status: 409 })
+    const current = (await readDraft(root, draftId)).draft
+    expect(current.lessonFailures.second).toBe(3)
+    expect(current.status).toBe('needs_retry')
+    expect(draftView(current).lessonStates.map(item => item.state)).toEqual(['validated', 'failed', 'pending'])
+    await expect(writeNextLesson(root, bad)).rejects.toMatchObject({ code: 'retry-limit-reached' })
+    const stalled = (await readDraft(root, draftId)).draft
+    stalled.continuation!.requestedAt = new Date(Date.now() - 20_000).toISOString()
+    await writeDraft(root, stalled)
+    const retryController = controllerSpy()
+    const retried = await continueDraftGeneration(root, draftId, revision, retryController)
+    expect(retried.started).toBe(true)
+    const retryRequestId = retryController.calls[0]!.requestId
+    expect(retried.draft.lessonFailures).toEqual({})
+    const reclaimed = await claimNextLesson(root, { draftId, expectedRevision: revision, requestId: retryRequestId })
+    expect(reclaimed.lesson.id).toBe('second')
+    expect(reclaimed.attemptId).not.toBe(claimed.attemptId)
+    await expect(writeNextLesson(root, bad)).rejects.toMatchObject({ code: 'attempt-stale' })
+    const saved = await writeNextLesson(root, {
+      draftId, expectedRevision: revision, attemptId: reclaimed.attemptId, lessonId: 'second', content: contentFor('做一张查表'), handoff: handoffFor(courseOutline.lessons[1]!),
+    })
+    expect(saved.status).toBe('generating_remaining')
+    expect(saved.metrics.retryCount).toBe(4)
+    expect(saved.metrics.remainingAttempts).toBe(5)
+    expect(saved.metrics.lessonMetrics.find(item => item.lessonId === 'second')).toMatchObject({ automaticRetries: 0, status: 'validated' })
+  })
+
+  it('records style feedback as a course-level contract without changing revision and injects it into remaining-lesson context', async () => {
+    const root = await makeRoot()
+    const { draftId, revision, controller } = await draftAtFirstReview(root)
+    const updated = await addStyleFeedback(root, draftId, revision, '  数学推导太难了，\n增加直观解释。  ')
+    expect(updated.styleNotes).toEqual(['数学推导太难了， 增加直观解释。'])
+    expect(updated.revision).toBe(revision)
+    expect(updated.confirmedRevision).toBe(revision)
+    expect(updated.status).toBe('first_lesson_review')
+    expect((await addStyleFeedback(root, draftId, revision, '数学推导太难了， 增加直观解释。')).styleNotes).toHaveLength(1)
+    expect(draftView(updated).styleNotes).toEqual(['数学推导太难了， 增加直观解释。'])
+    await expect(addStyleFeedback(root, draftId, revision, '   ')).rejects.toMatchObject({ code: 'style-invalid' })
+    await expect(addStyleFeedback(root, draftId, revision + 1, '增加例子')).rejects.toMatchObject({ code: 'revision-conflict' })
+    const started = await requestRemainingContinuation(root, draftId, revision, controller)
+    expect(started.started).toBe(true)
+    const prompt = controller.calls[1]!.text
+    expect(prompt).toContain('课程级教学风格约定')
+    expect(prompt).toContain('数学推导太难了， 增加直观解释。')
+    const requestId = controller.calls[1]!.requestId
+    const claimed = await claimNextLesson(root, { draftId, expectedRevision: revision, requestId })
+    expect(claimed.draft.styleNotes).toEqual(['数学推导太难了， 增加直观解释。'])
+  })
+
+  it('stops an active run, rejects late claims and writes, keeps validated lessons, and resumes from the next lesson', async () => {
+    const root = await makeRoot()
+    const { draftId, revision, controller } = await draftAtFirstReview(root)
+    await requestRemainingContinuation(root, draftId, revision, controller)
+    const requestId = controller.calls[1]!.requestId
+    const claimed = await claimNextLesson(root, { draftId, expectedRevision: revision, requestId })
+    await writeNextLesson(root, {
+      draftId, expectedRevision: revision, attemptId: claimed.attemptId, lessonId: 'second', content: contentFor('做一张查表'),
+      examples: [{ path: 'examples/table.py', content: 'rows = [[0.1, 0.2]]\n' }], handoff: handoffFor(courseOutline.lessons[1]!, ['examples/table.py']),
+    })
+    const stopped = await stopDraftGeneration(root, draftId, revision)
+    expect(stopped.status).toBe('paused')
+    expect(stopped.continuation).toBeNull()
+    expect(stopped.generation).toBeNull()
+    expect(stopped.lessons.map(item => item.lessonId)).toEqual(['first', 'second'])
+    const pausedView = draftView(stopped)
+    expect(pausedView).toMatchObject({ status: 'paused', canContinue: true, canPublish: false })
+    expect(pausedView.lessonStates.map(item => item.state)).toEqual(['validated', 'validated', 'pending'])
+    await expect(claimNextLesson(root, { draftId, expectedRevision: revision, requestId })).rejects.toMatchObject({ code: 'request-stale' })
+    await expect(writeNextLesson(root, {
+      draftId, expectedRevision: revision, attemptId: claimed.attemptId, lessonId: 'third', content: contentFor('写完整查找函数'), handoff: handoffFor(courseOutline.lessons[2]!),
+    })).rejects.toMatchObject({ code: 'attempt-stale' })
+    await expect(stopDraftGeneration(root, draftId, revision)).rejects.toMatchObject({ code: 'invalid-state' })
+    const resumedController = controllerSpy()
+    const resumed = await continueDraftGeneration(root, draftId, revision, resumedController)
+    expect(resumed.started).toBe(true)
+    expect(resumed.draft.status).toBe('generating_remaining')
+    expect(resumed.draft.lessons).toHaveLength(2)
+    const nextRequestId = resumedController.calls[0]!.requestId
+    expect(nextRequestId).not.toBe(requestId)
+    const next = await claimNextLesson(root, { draftId, expectedRevision: revision, requestId: nextRequestId })
+    expect(next.lesson.id).toBe('third')
+    expect(draftView(next.draft).lessonStates.map(item => item.state)).toEqual(['validated', 'validated', 'generating'])
+    const done = await writeNextLesson(root, {
+      draftId, expectedRevision: revision, attemptId: next.attemptId, lessonId: 'third', content: contentFor('写完整查找函数'), handoff: handoffFor(courseOutline.lessons[2]!),
+    })
+    expect(done.status).toBe('course_review')
+  })
+
+  it('reports deterministic G0–G4 quality and per-lesson observable metrics, without fabricating token data', async () => {
+    const root = await makeRoot()
+    const { draftId, revision, controller } = await draftAtFirstReview(root)
+    const partial = await inspectDraftQuality(root, draftId)
+    expect(partial).toMatchObject({ complete: false, passed: false, runtimeExecuted: false, independentModelReviewed: false })
+    expect(partial.counts).toMatchObject({ totalLessons: 3, generatedLessons: 1, referenceFiles: 1 })
+    expect(partial.dimensions.find(item => item.id === 'G4')?.passed).toBe(false)
+    expect(partial.dimensions.find(item => item.id === 'G3')?.passed).toBe(true)
+    expect(partial.blockingIssues.join(' ')).toContain('only 1/3')
+    await completeRemaining(root, draftId, revision, controller)
+    const report = await inspectDraftQuality(root, draftId)
+    expect(report.complete).toBe(true)
+    expect(report.passed).toBe(true)
+    expect(report.dimensions.map(item => [item.id, item.passed])).toEqual([['G0', true], ['G1', true], ['G2', true], ['G3', true], ['G4', true]])
+    expect(report.counts).toMatchObject({ totalLessons: 3, generatedLessons: 3, referenceFiles: 1 })
+    expect(report.counts.markdownBytes).toBeGreaterThan(1500)
+    expect(report.counts.handoffBytes).toBeGreaterThan(500)
+    expect(report.credits.tokens).toBeNull()
+    expect(report.credits.modelCalls).toBeNull()
+    expect(report.lessons.map(item => item.state)).toEqual(['validated', 'validated', 'validated'])
+    const draft = (await readDraft(root, draftId)).draft
+    expect(draft.metrics.lessonMetrics.map(item => item.lessonId)).toEqual(['first', 'second', 'third'])
+    for (const metric of draft.metrics.lessonMetrics) {
+      expect(metric).toMatchObject({ status: 'validated', contextStrategy: 'outline+style+relevant-handoffs', model: null, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheWriteTokens: null, modelCalls: null, toolCalls: null, webFetches: null })
+      expect(metric.markdownBytes).toBeGreaterThan(500)
+      expect(metric.handoffBytes).toBeGreaterThan(100)
+      expect(metric.durationMs).not.toBeNull()
+      expect(metric.completedAt).toMatch(/^\d{4}-/)
+    }
+    expect(draftView(draft).lessonStates.map(item => item.state)).toEqual(['validated', 'validated', 'validated'])
+    const readme = join(root, '.drafts', draftId, 'lessons', 'second', 'README.md')
+    await writeFile(readme, contentFor('做一张查表') + '\n\n本课示例已测试通过。', 'utf8')
+    const flagged = await inspectDraftQuality(root, draftId)
+    expect(flagged.passed).toBe(false)
+    expect(flagged.dimensions.find(item => item.id === 'G2')?.issues.join(' ')).toContain('claims execution/testing evidence')
+  })
+})
+
+describe('M1.2 style and stop routes', () => {
+  it('keeps style feedback and stopping owner-only and resumes after an explicit stop', async () => {
+    const root = await makeRoot()
+    const previous = process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    try {
+      const { draftId, revision } = await draftAtFirstReview(root)
+      const controller = controllerSpy()
+      const routes = installHost({ sessionController: controller })
+      const owner = { principal: { kind: 'owner' } }
+      const other = { principal: { kind: 'other' } }
+
+      const styleDenied = await postRoute(routes, AUTHOR_STYLE_ROUTE, { draftId, revision, feedback: '增加直观解释' }, other)
+      expect(styleDenied.status).toBe(403)
+      const styleBad = await postRoute(routes, AUTHOR_STYLE_ROUTE, { draftId, revision, feedback: '   ' }, owner)
+      expect(styleBad.status).toBe(400)
+      expect(styleBad.json).toMatchObject({ code: 'style-invalid' })
+      const styled = await postRoute(routes, AUTHOR_STYLE_ROUTE, { draftId, revision, feedback: '增加直观解释，减少抽象推导' }, owner)
+      expect(styled.status).toBe(200)
+      expect(styled.json).toMatchObject({ draft: { status: 'first_lesson_review', revision, styleNotes: ['增加直观解释，减少抽象推导'] } })
+      expect(controller.calls).toHaveLength(0)
+
+      const generated = await postRoute(routes, AUTHOR_GENERATE_ROUTE, { draftId, revision }, owner)
+      expect(generated.status).toBe(200)
+      expect(controller.calls).toHaveLength(1)
+      const requestId = controller.calls[0]!.requestId
+      const claimed = await claimNextLesson(root, { draftId, expectedRevision: revision, requestId })
+
+      const stopDenied = await postRoute(routes, AUTHOR_STOP_ROUTE, { draftId, revision }, other)
+      expect(stopDenied.status).toBe(403)
+      const stopped = await postRoute(routes, AUTHOR_STOP_ROUTE, { draftId, revision }, owner)
+      expect(stopped.status).toBe(200)
+      expect(stopped.json).toMatchObject({ draft: { status: 'paused', canContinue: true, styleNotes: ['增加直观解释，减少抽象推导'] } })
+      const stopAgain = await postRoute(routes, AUTHOR_STOP_ROUTE, { draftId, revision }, owner)
+      expect(stopAgain.status).toBe(409)
+      await expect(writeNextLesson(root, { draftId, expectedRevision: revision, attemptId: claimed.attemptId, lessonId: 'second', content: contentFor('做一张查表'), handoff: handoffFor(courseOutline.lessons[1]!) })).rejects.toMatchObject({ code: 'attempt-stale' })
+
+      const resumed = await postRoute(routes, AUTHOR_CONTINUE_ROUTE, { draftId, revision }, owner)
+      expect(resumed.status).toBe(200)
+      expect(resumed.json).toMatchObject({ started: true, draft: { status: 'generating_remaining' } })
+      expect(controller.calls).toHaveLength(2)
+      expect(controller.calls[1]!.text).toContain('增加直观解释，减少抽象推导')
+      const next = await claimNextLesson(root, { draftId, expectedRevision: revision, requestId: controller.calls[1]!.requestId })
+      expect(next.lesson.id).toBe('second')
+      expect(next.draft.styleNotes).toEqual(['增加直观解释，减少抽象推导'])
     } finally {
       if (previous === undefined) delete process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR
       else process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = previous
