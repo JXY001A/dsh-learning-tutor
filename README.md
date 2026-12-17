@@ -6,6 +6,8 @@
 
 > **当前状态：早期原型（0.1.0）。** 已有能力是一套 Stitch 风格的学习工作台 + 本地课程阅读器。课程目前仍从固定的 `~/Desktop/learn-embedding` 读取。规划中的「通用课程库、课程生成、历史课程导入」见 [ROADMAP.md](ROADMAP.md)。
 
+**当前实现代码：** [`client.js`](client.js)（126 KB，浏览器端全宽学习页 / 右侧栏 / 阅读器 / AI 抽屉）、[`index.js`](index.js)（Host 只读课程路由）、[`scripts/check.mjs`](scripts/check.mjs)（自检）、[`tests/fixtures/sample-course`](tests/fixtures/sample-course)（自检样例）。包入口与 DSH 配置见 [`package.json`](package.json) 和 [`cordis.patch.yml`](cordis.patch.yml)。
+
 ![课程总览与全宽学习工作台](docs/images/overview.jpg)
 
 ## 现在能做什么
