@@ -321,7 +321,9 @@ export function AuthorDrafts(props: { snapshot: LibrarySnapshot; onOpenLesson: (
   const drafts = props.snapshot.drafts ?? []
   const [busy, setBusy] = useState<{ draftId: string; kind: ActionKind } | null>(null)
   const [actionError, setActionError] = useState<{ draftId: string; message: string } | null>(null)
-  const polling = drafts.some(draft => draft.status === 'outline_confirmed' || draft.status === 'generating_first_lesson' || draft.status === 'generating_remaining')
+  const polling = drafts.some(draft => draft.status === 'outline_confirmed' || draft.status === 'generating_first_lesson' || draft.status === 'generating_remaining'
+    // A validation failure keeps the same attempt active for up to two automatic fixes; keep observing until it settles.
+    || (draft.status === 'needs_retry' && draft.continuation?.state === 'requested'))
   const signature = viewStatusSignature(drafts)
 
   useEffect(() => {

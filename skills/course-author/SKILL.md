@@ -45,7 +45,7 @@
 1. 直接调用 `course_claim_first_lesson({draftId, expectedRevision: revision, requestId})`。它返回当前 `outline`、`attemptId` 和第一课目标。**不要再先调用 `course_get_draft`**：每多一次工具调用都会多一轮上下文成本。若返回 `confirmation-required`、`revision-conflict` 或 `request-stale`，停止并告知用户从插件重新确认或继续，不要绕过错误重复提交。
 2. 只写 `outline.lessons[0]` 的第一课。内容要求见下。需要参考代码时把文件写进 `examples`，不要声称自己执行过。
 3. 调用 `course_write_first_lesson`，传入 `draftId`、`expectedRevision`（与本次一致的 revision）、`attemptId`、`lessonId`、`content`（README Markdown）、`examples`（`{path: "examples/文件名", content}` 数组，可为空）、`handoff`、必要的 `sources`。
-4. 若校验失败，读取错误中的问题，修到通过即可；同一 attempt 可在 `needs_retry` 后继续调用。若错误是版本/确认/request/attempt 冲突，不要绕过，让用户从插件或新回合继续。
+4. 每课首次提交后最多自动修复并重新提交 2 次（即最多 3 次提交）。若校验失败，读取错误中的问题并在预算内修复；同一 attempt 在 `needs_retry` 后可继续调用。遇到 `retry-limit-reached`、用户停止（paused/停止生成）、revision/request/attempt 冲突或确认失效时立即停止，不要绕过或循环重试，让用户在插件中手动继续、重试或新建会话。
 6. 成功后，用简短回复告诉用户先到草稿卡点击“阅读第一课预览”；看过首课后，如满意可点击“生成剩余课程”。说明这只是草稿，尚未进入正式学习库。然后结束本回合，不要在本回合继续生成后续课。
 
 ## 工作流 C：首课预览后生成剩余课程
@@ -55,7 +55,7 @@
 1. 直接调用 `course_claim_next_lesson({draftId, expectedRevision: revision, requestId})`。它返回当前 `outline`、待写的唯一一课（`lessonId`、`lessonTitle`、`lessonNumber`、`totalLessons`、`lesson`）、`attemptId`、课程级 `styleNotes`，以及前面相关课的 `handoffs`。**不要再先调用 `course_get_draft`**。如果返回 `course-complete`，说明全部课时已经生成，停止并告诉用户去插件预览并保存。
 2. 只写这一课，严格对应大纲里该课的 `objective`、`keyConcepts`、`practice`、`checkpoint`。若 `styleNotes` 非空，它们是用户通过“调整教学方式”确认的课程级风格约定：优先调整讲解密度、直观性、注释量、节奏或案例选择来遵守，但不得借此改变已确认的大纲目标、范围和课时顺序。写之前先读 `handoffs`：复用已确定的函数签名、变量名、文件名和约定；如果本课要更换矩阵、维度、示例或接口，必须在正文里解释为什么改，并保留必要的衔接。
 3. 调用 `course_write_next_lesson`，传入与上面一致的 `draftId`、`expectedRevision`、`attemptId`、`lessonId`，以及 `content`、`examples`、`handoff` 和必要的 `sources`。每次只提交当前这一课。
-4. 若校验失败，读取 issues 修到通过；同一 attempt 在 `needs_retry` 后最多再自动修复重提交 2 次（首次提交 + 2 次修复）。若返回 `retry-limit-reached` 或版本/确认/request/attempt 冲突，不要绕过，停止并告知用户从插件手动重试或继续。
+4. 每课首次提交后最多自动修复并重新提交 2 次（即最多 3 次提交）。若校验失败，读取 issues 在预算内修复；同一 attempt 在 `needs_retry` 后可继续调用。若返回 `retry-limit-reached`、用户停止（paused/停止生成）或版本/确认/request/attempt 冲突，立即停止，不要绕过或循环重试，并告知用户从插件手动重试或继续。
 5. 成功后检查返回的 `allLessonsGenerated`：为 `false` 时用同一个 `draftId`、`revision`、`requestId` 再次调用 `course_claim_next_lesson` 生成下一课；为 `true` 时全部课时已写入草稿并通过单课检查，可调用一次 `course_validate_draft({draftId})` 读取确定性的 G0–G4 质量摘要（不要循环调用，也不要把静态通过说成代码已运行或已独立审校），然后停止并告诉用户到插件预览完整草稿，确认后可点击“保存到学习库”。**只有用户能执行保存。**
 6. 不要因为某一课完成就声称整门课程已经完成；以 `allLessonsGenerated: true` 或插件状态为准。已完成的课时在失败、用户停止或重绑后仍保留，续作时只生成尚未完成的课；已经停止的旧请求不要重试旧 attempt。
 
