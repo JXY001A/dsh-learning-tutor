@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Learning tutor: ask from selection",
+    "description": "Opens a Stitch-designed AI learning workbench from the left-sidebar “Learning tutor” entry as a full-width main panel, with a matching right-sidebar tab: course overview, unified top bar, collapsible 248px chapter TOC, Markdown notes, read-only reference code, a resizable split view, and a collapsible AI tutor drawer. Selecting notes or code opens an Ask the tutor / Copy toolbar; selection never auto-sends. Asking sends a quoted question through the current DSH conversation composer, and the tutor drawer shows real messages and streaming replies from this plugin. Reads only README.md and top-level .py files from lesson folders 01–10 under ~/Desktop/learn-embedding/; no files are modified and no second model call is created."
+  }
+}

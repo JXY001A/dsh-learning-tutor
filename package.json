@@ -1,0 +1,67 @@
+{
+  "name": "dsh-learning-tutor",
+  "version": "0.1.0",
+  "description": "学习教程 · 选中即问 — a full-width AI learning workbench for DeepSeek Harness that turns selected lesson text and code into questions to the current session.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "scripts",
+    "tests",
+    "docs"
+  ],
+  "scripts": {
+    "check": "node scripts/check.mjs",
+    "test": "node scripts/check.mjs"
+  },
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": "^0.3.0-rc.3"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-sidebar-right"
+      ]
+    }
+  },
+  "license": "MIT",
+  "author": "JXY001A",
+  "homepage": "https://github.com/JXY001A/dsh-learning-tutor#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JXY001A/dsh-learning-tutor.git"
+  },
+  "bugs": {
+    "url": "https://github.com/JXY001A/dsh-learning-tutor/issues"
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "learning",
+    "tutor",
+    "education",
+    "markdown",
+    "ai-tutor"
+  ]
+}

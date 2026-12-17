@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>学习库 · 历史课程与导入 v0.1</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1600px; height: 990px; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", sans-serif;
+    color: #142033;
+    background:
+      radial-gradient(circle at 6% 0%, rgba(47,107,255,.10), transparent 30%),
+      radial-gradient(circle at 100% 100%, rgba(11,155,138,.08), transparent 32%),
+      #F3F6FB;
+    -webkit-font-smoothing: antialiased;
+  }
+  .canvas { position: relative; width: 1600px; height: 990px; background-image: radial-gradient(#D8E1EE 1px, transparent 1.2px); background-size: 24px 24px; }
+  .header { position: absolute; left: 32px; right: 32px; top: 26px; display: flex; justify-content: space-between; align-items: flex-start; }
+  .eyebrow { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: .16em; color: #6C85AD; text-transform: uppercase; margin-bottom: 8px; }
+  h1 { margin: 0; font-size: 40px; line-height: 48px; font-weight: 760; letter-spacing: -.02em; color: #101B2E; }
+  .subtitle { margin-top: 8px; font-size: 16px; line-height: 23px; color: #52617A; }
+  .subtitle b { color: #22324D; font-weight: 650; }
+  .header-right { display: flex; flex-direction: column; align-items: flex-end; gap: 11px; padding-top: 4px; }
+  .decided { display: flex; gap: 8px; }
+  .decided span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 650; color: #1F5E49; background: #E8F6EF; border: 1px solid #C4E6D6; padding: 6px 11px; border-radius: 999px; }
+  .decided span::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #20A06D; display: inline-block; }
+  .draft-badge { font-size: 12px; color: #79869D; display: flex; align-items: center; gap: 8px; }
+  .draft-badge i { width: 22px; height: 1px; background: #BCC8DA; display: inline-block; }
+  .muted { color: #7D8BA0; }
+  .code { font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace; }
+
+  /* ── Library mock ─────────────────────────────────────────────────── */
+  .library { position: absolute; left: 32px; top: 158px; width: 574px; height: 690px; background: #fff; border: 1px solid #DCE4F0; border-radius: 20px; box-shadow: 0 12px 28px rgba(23,42,77,.07); padding: 20px 22px 18px; display: flex; flex-direction: column; z-index: 2; }
+  .lib-head { display: flex; align-items: flex-start; justify-content: space-between; }
+  .lib-kicker { font-size: 10px; line-height: 14px; font-weight: 700; letter-spacing: .12em; color: #8A99AF; margin-bottom: 4px; }
+  .lib-title { font-size: 24px; line-height: 31px; font-weight: 760; letter-spacing: -.015em; color: #172740; }
+  .import-btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #C9D8F8; background: #F5F8FF; color: #2D5FCB; border-radius: 10px; padding: 9px 12px; font-size: 12px; line-height: 17px; font-weight: 700; white-space: nowrap; margin-top: 2px; }
+  .goal-box { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; background: #F7F9FD; border: 1px solid #DCE5F2; border-radius: 12px; padding: 9px 9px 9px 14px; }
+  .goal-placeholder { font-size: 13px; font-weight: 600; color: #50637E; }
+  .goal-go { flex: none; background: #2F6BFF; color: #fff; font-size: 11px; font-weight: 700; padding: 7px 10px; border-radius: 8px; }
+  .discovery { position: relative; margin-top: 16px; background: #FFF9EB; border: 1px solid #EFD9AF; border-radius: 13px; padding: 10px 12px 11px 14px; }
+  .disc-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+  .disc-tag { font-size: 10px; font-weight: 750; color: #9A650E; background: #FCEAC9; border-radius: 999px; padding: 3px 7px; }
+  .disc-small { font-size: 10px; color: #B08B51; }
+  .disc-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .disc-title { font-size: 13px; line-height: 19px; font-weight: 750; color: #60450E; }
+  .disc-sub { font-size: 11px; line-height: 17px; color: #92713C; margin-top: 1px; }
+  .disc-btn { flex: none; border: 1px solid #D9A64F; background: #fff; color: #8B5A0B; border-radius: 8px; padding: 6px 8px; font-size: 11px; line-height: 15px; font-weight: 700; white-space: nowrap; }
+  .list-head { display: flex; align-items: center; gap: 8px; margin-top: 14px; margin-bottom: 8px; }
+  .list-label { font-size: 10px; line-height: 14px; font-weight: 750; letter-spacing: .1em; color: #8796AB; }
+  .list-rule { flex: 1; height: 1px; background: #E8EDF5; }
+  .filters { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+  .filters span { font-size: 10.5px; line-height: 15px; padding: 5px 8px; border-radius: 999px; color: #78879B; background: #F5F7FB; border: 1px solid transparent; white-space: nowrap; }
+  .filters span.on { background: #17233C; color: #fff; font-weight: 700; }
+  .filters span.old { background: #FFF8EA; border-color: #EFDDBB; color: #9A6B20; font-weight: 650; }
+  .course-item { display: flex; align-items: center; gap: 10px; border: 1px solid #E1E8F3; background: #FFFFFF; border-radius: 12px; padding: 10px 11px; margin-bottom: 8px; }
+  .course-item.legacy { background: #FFFCF5; border-color: #EAD8B6; }
+  .course-icon { width: 32px; height: 32px; flex: none; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; background: #EEF3FF; color: #3A66D2; font-size: 15px; }
+  .course-item.legacy .course-icon { background: #FCEED3; color: #A46D16; }
+  .course-main { flex: 1; min-width: 0; }
+  .course-name { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12.5px; line-height: 18px; font-weight: 720; color: #223554; white-space: nowrap; }
+  .badge { font-size: 9px; line-height: 13px; border-radius: 999px; padding: 2px 6px; font-weight: 700; }
+  .badge.legacy { color: #9A650E; background: #FBEACC; }
+  .badge.generated { color: #3159BE; background: #EBF1FF; }
+  .course-meta { font-size: 10.5px; line-height: 15px; color: #8795A9; margin-top: 2px; }
+  .course-arrow { color: #A1AEC0; font-size: 16px; flex: none; padding: 0 2px; }
+  .lib-note { margin-top: auto; background: #F7F9FD; border: 1px dashed #D9E2EF; border-radius: 10px; padding: 9px 11px; font-size: 11px; line-height: 17px; color: #75849A; }
+  .lib-note b { color: #455A77; font-weight: 650; }
+
+  /* ── Right-hand route / preview / result ─────────────────────────── */
+  .right { position: absolute; left: 630px; top: 158px; width: 938px; height: 690px; display: grid; grid-template-rows: 136px 20px 250px 20px 264px; z-index: 2; }
+  .routes { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .route-card { position: relative; background: #fff; border: 1px solid #DCE4F0; border-radius: 16px; box-shadow: 0 9px 22px rgba(23,42,77,.055); padding: 14px 16px; overflow: hidden; }
+  .route-card.a { border-top: 3px solid #E0A441; }
+  .route-card.b { border-top: 3px solid #3F75FF; }
+  .route-head { display: flex; align-items: center; gap: 7px; margin-bottom: 7px; }
+  .route-letter { width: 22px; height: 22px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 750; color: #fff; background: #E0A441; }
+  .route-card.b .route-letter { background: #3F75FF; }
+  .route-title { font-size: 14px; line-height: 20px; font-weight: 750; color: #223554; }
+  .route-tag { margin-left: auto; font-size: 9.5px; line-height: 14px; padding: 3px 6px; border-radius: 999px; font-weight: 650; }
+  .route-card.a .route-tag { color: #996410; background: #FCF0D9; }
+  .route-card.b .route-tag { color: #2F5DC9; background: #EDF3FF; }
+  .route-body { font-size: 11.5px; line-height: 18px; color: #63738B; }
+  .route-body b { color: #3F5371; font-weight: 650; }
+  .route-body .code { font-size: 10.5px; background: #F3F6FB; border: 1px solid #E4EAF4; border-radius: 5px; padding: 1px 5px; color: #536681; }
+  .route-note { margin-top: 7px; font-size: 10.5px; line-height: 16px; color: #8D9AAF; }
+  .route-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+  .route-chips span { font-size: 10px; line-height: 15px; padding: 3px 6px; border-radius: 6px; background: #F5F8FE; border: 1px solid #DCE6F5; color: #516785; }
+  .arrow-down { display: flex; align-items: center; justify-content: center; color: #9EADC1; font-size: 17px; line-height: 20px; }
+  .card-wide { background: #fff; border: 1px solid #DCE4F0; border-radius: 16px; box-shadow: 0 9px 22px rgba(23,42,77,.055); padding: 14px 16px 13px; display: flex; flex-direction: column; }
+  .card-head { display: flex; align-items: center; gap: 8px; margin-bottom: 9px; }
+  .step-no { font-size: 10.5px; line-height: 15px; font-weight: 750; letter-spacing: .12em; color: #7890B0; }
+  .tag { font-size: 9.5px; line-height: 14px; padding: 3px 6px; border-radius: 999px; font-weight: 650; }
+  .tag.preview { color: #8A610E; background: #FBF0D9; }
+  .tag.done { color: #1C7D51; background: #E8F6EE; }
+  .preview-body { flex: 1; display: flex; gap: 20px; min-height: 0; }
+  .preview-main { flex: 1.15; min-width: 0; }
+  .preview-course { font-size: 18px; line-height: 25px; font-weight: 750; color: #1C304D; }
+  .preview-convert { display: inline-flex; align-items: center; gap: 6px; margin-top: 5px; font-size: 11px; line-height: 16px; color: #7A6A3C; background: #FFF9EC; border: 1px solid #EFDDBB; border-radius: 7px; padding: 3px 7px; }
+  .stats { display: flex; gap: 7px; margin-top: 11px; flex-wrap: wrap; }
+  .stat { background: #F6F8FC; border: 1px solid #E3EAF4; border-radius: 8px; padding: 5px 8px; font-size: 10.5px; line-height: 15px; color: #546782; white-space: nowrap; }
+  .stat b { color: #293E5B; font-weight: 720; }
+  .preview-warn { margin-top: 9px; font-size: 10.5px; line-height: 16px; color: #8A6A31; }
+  .preview-warn b { color: #77561F; font-weight: 650; }
+  .sample-box { flex: .85; background: #F7F9FD; border: 1px solid #E1E8F4; border-radius: 11px; padding: 9px 10px; min-width: 0; }
+  .sample-title { font-size: 9.5px; line-height: 14px; letter-spacing: .08em; font-weight: 700; color: #8B99AD; margin-bottom: 5px; }
+  .sample-row { font-size: 10.5px; line-height: 21px; color: #415672; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sample-row b { color: #94A2B7; margin-right: 6px; font-weight: 650; }
+  .sample-more { margin-top: 2px; font-size: 10px; color: #9AA7B9; }
+  .preview-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  .dup-note { font-size: 10px; line-height: 15px; color: #93A0B2; }
+  .dup-note b { color: #6E7E95; font-weight: 650; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; height: 33px; padding: 0 13px; border-radius: 9px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+  .btn.ghost { color: #65778F; background: #F8FAFD; border: 1px solid #E0E7F1; }
+  .btn.primary { color: #fff; background: #2F6BFF; box-shadow: 0 5px 12px rgba(47,107,255,.20); }
+  .preview-foot .btn.primary { margin-left: auto; }
+  .result-body { flex: 1; display: flex; gap: 20px; min-height: 0; }
+  .result-left { flex: 1.06; min-width: 0; }
+  .result-right { flex: .94; min-width: 0; background: #F7F9FD; border: 1px solid #E1E8F4; border-radius: 11px; padding: 10px 11px; }
+  .pipeline { display: flex; align-items: center; gap: 7px; flex-wrap: nowrap; margin-bottom: 10px; }
+  .pipe { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border-radius: 7px; background: #F4F8FC; border: 1px solid #DFE9F3; color: #4B617D; font-size: 10.5px; line-height: 15px; font-weight: 650; white-space: nowrap; }
+  .pipe.ok { background: #EAF7EF; border-color: #C8E9D5; color: #1E8356; }
+  .pipe-arrow { color: #9BAAC0; font-size: 14px; }
+  .path-box { background: #F7F9FD; border: 1px solid #E1E8F4; border-radius: 10px; padding: 8px 10px; font-size: 10px; line-height: 17px; color: #536782; word-break: break-all; }
+  .path-box b { color: #2F4665; font-weight: 650; }
+  .result-note { margin-top: 8px; font-size: 10.5px; line-height: 16px; color: #75859B; }
+  .result-note b { color: #4C607D; font-weight: 650; }
+  .result-right-title { font-size: 10.5px; line-height: 15px; font-weight: 700; color: #63758E; margin-bottom: 6px; }
+  .result-card { display: flex; align-items: center; gap: 7px; border: 1px solid #EAD8B6; background: #FFFCF5; border-radius: 9px; padding: 7px 8px; }
+  .result-card .course-icon { width: 25px; height: 25px; font-size: 12px; border-radius: 7px; }
+  .result-card-name { font-size: 11px; line-height: 15px; font-weight: 720; color: #344865; white-space: nowrap; }
+  .result-card-meta { font-size: 9.5px; line-height: 14px; color: #8B99AC; margin-top: 1px; }
+  .result-rule { margin-top: 7px; font-size: 10px; line-height: 15px; color: #8795A8; }
+  .result-rule b { color: #5B6F88; font-weight: 650; }
+
+  .rules { position: absolute; left: 32px; top: 872px; width: 1536px; height: 82px; background: #101C35; border-radius: 16px; padding: 15px 24px; display: flex; align-items: center; gap: 26px; box-shadow: 0 14px 28px rgba(15,27,55,.15); z-index: 4; }
+  .rules-lead { flex: none; width: 185px; }
+  .rules-eyebrow { font-size: 9.5px; line-height: 13px; letter-spacing: .15em; color: #7E97C5; font-weight: 750; margin-bottom: 3px; }
+  .rules-title { font-size: 18px; line-height: 24px; font-weight: 740; color: #fff; }
+  .rules-sub { font-size: 10px; line-height: 15px; color: #9EB0D1; }
+  .rules-items { flex: 1; display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; }
+  .rule { border-left: 1px solid rgba(154,177,218,.26); padding-left: 14px; }
+  .rule b { display: block; font-size: 11.5px; line-height: 17px; color: #F0F5FF; font-weight: 700; margin-bottom: 2px; }
+  .rule span { display: block; font-size: 10px; line-height: 15px; color: #9CADC9; }
+  .footer { position: absolute; left: 34px; top: 960px; font-size: 10.5px; line-height: 16px; color: #8B98AA; }
+  .footer b { color: #63738B; font-weight: 650; }
+  .legend { position: absolute; right: 35px; top: 960px; display: flex; gap: 18px; align-items: center; font-size: 10.5px; color: #8895A8; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend .amber { width: 9px; height: 9px; border-radius: 50%; background: #E6B45B; display: inline-block; }
+  .legend .dash { display: inline-block; width: 22px; border-top: 1.5px dashed #D2A659; }
+  .legend .green { width: 9px; height: 9px; border-radius: 50%; background: #4DB88C; display: inline-block; }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <header class="header">
+    <div>
+      <div class="eyebrow">Learning Library · History &amp; Import</div>
+      <h1>学习库 · 历史课程与导入</h1>
+      <div class="subtitle">历史课程不藏在旧目录：<b>导入一次</b>，就变成学习库里的普通课程</div>
+    </div>
+    <div class="header-right">
+      <div class="decided"><span>统一学习库</span><span>复制不移动</span><span>旧版自动识别</span></div>
+      <div class="draft-badge"><i></i>方案讨论稿 v0.1 · 尚未开发</div>
+    </div>
+  </header>
+
+  <!-- Learning library homepage mock -->
+  <section class="library">
+    <div class="lib-head">
+      <div>
+        <div class="lib-kicker">学习库首页</div>
+        <div class="lib-title">学习教程</div>
+      </div>
+      <div class="import-btn">＋ 导入课程</div>
+    </div>
+    <div class="goal-box">
+      <span class="goal-placeholder">我想学…</span>
+      <span class="goal-go">生成大纲 →</span>
+    </div>
+
+    <div class="discovery">
+      <div class="disc-top"><span class="disc-tag">首次升级 · 自动发现</span><span class="disc-small">可跳过，稍后仍可导入</span></div>
+      <div class="disc-row">
+        <div>
+          <div class="disc-title">发现旧版课程：AI 技术学习工作台</div>
+          <div class="disc-sub">10 课 · 10 篇讲义 · 30 个参考代码文件</div>
+        </div>
+        <span class="disc-btn">查看并导入</span>
+      </div>
+    </div>
+
+    <div class="list-head"><span class="list-label">导入后 · 统一课程列表</span><span class="list-rule"></span></div>
+    <div class="filters">
+      <span class="on">全部</span><span>我生成的 1</span><span class="old">旧版导入 1</span><span>外部导入 0</span>
+    </div>
+
+    <div class="course-item legacy">
+      <span class="course-icon">▤</span>
+      <div class="course-main">
+        <div class="course-name">AI 技术学习工作台 <span class="badge legacy">旧版导入</span></div>
+        <div class="course-meta">10 课 · 刚导入 · 可继续学习</div>
+      </div>
+      <span class="course-arrow">→</span>
+    </div>
+    <div class="course-item">
+      <span class="course-icon">▤</span>
+      <div class="course-main">
+        <div class="course-name">Rust 所有权 <span class="badge generated">生成</span></div>
+        <div class="course-meta">6 课 · 12-17 生成</div>
+      </div>
+      <span class="course-arrow">→</span>
+    </div>
+
+    <div class="lib-note">历史课程不放在另一个旧页面：<b>导入后就是这里的普通课程</b>，只是多一个来源标记，仍用同一个学习工作台打开。</div>
+  </section>
+
+  <!-- Import flow -->
+  <section class="right">
+    <div class="routes">
+      <div class="route-card a">
+        <div class="route-head"><span class="route-letter">A</span><span class="route-title">旧版自动发现</span><span class="route-tag">STEP 1 · 首次升级</span></div>
+        <div class="route-body">首次升级时探测旧默认目录 <span class="code">~/Desktop/learn-embedding</span>，发现旧课程后在首页给出提示。</div>
+        <div class="route-note">仅用于一次性迁移探测；之后的阅读路径只有统一学习库。</div>
+      </div>
+      <div class="route-card b">
+        <div class="route-head"><span class="route-letter">B</span><span class="route-title">随时手动导入</span><span class="route-tag">STEP 1 · 随时</span></div>
+        <div class="route-body">学习库右上角 <b>「导入课程」</b> → 选择文件夹（也可拖入），自动识别格式。</div>
+        <div class="route-chips"><span>Course Pack v1</span><span>旧版课程目录</span><span>外部课程包</span></div>
+      </div>
+    </div>
+    <div class="arrow-down">↓</div>
+
+    <div class="card-wide">
+      <div class="card-head"><span class="step-no">STEP 2 · 导入预览</span><span class="tag preview">先看，不写入</span></div>
+      <div class="preview-body">
+        <div class="preview-main">
+          <div class="preview-course">AI 技术学习工作台</div>
+          <div class="preview-convert">识别为：旧版课程 → 自动转换为 Course Pack v1</div>
+          <div class="stats">
+            <span class="stat"><b>10</b> 课</span><span class="stat"><b>10</b> 篇讲义</span><span class="stat"><b>30</b> 个参考文件</span><span class="stat"><b>0</b> 个错误</span>
+          </div>
+          <div class="preview-warn">旧目录没有 <span class="code">course.json</span>：导入时自动补齐清单、协议版本和来源字段。</div>
+        </div>
+        <div class="sample-box">
+          <div class="sample-title">课表预览</div>
+          <div class="sample-row"><b>01</b>模型就是一个带权重的函数</div>
+          <div class="sample-row"><b>02</b>从线性回归到多分类</div>
+          <div class="sample-row"><b>03</b>Embedding 表就是权重矩阵</div>
+          <div class="sample-more">…其余 7 课</div>
+        </div>
+      </div>
+      <div class="preview-foot">
+        <span class="dup-note">同名课程已存在：默认 <b>保留副本</b>，不覆盖</span>
+        <span class="btn ghost">取消</span>
+        <span class="btn primary">导入到学习库 →</span>
+      </div>
+    </div>
+    <div class="arrow-down">↓</div>
+
+    <div class="card-wide">
+      <div class="card-head"><span class="step-no">STEP 3 · 校验 → 复制入库 → 可学习</span><span class="tag done">完成</span></div>
+      <div class="result-body">
+        <div class="result-left">
+          <div class="pipeline">
+            <span class="pipe ok">✓ 校验通过</span><span class="pipe-arrow">→</span>
+            <span class="pipe">复制到学习库</span><span class="pipe-arrow">→</span>
+            <span class="pipe ok">课程卡片出现</span>
+          </div>
+          <div class="path-box"><b>~/Documents/DeepSeek Learning/courses/ai-tech-workbench/</b><br>course.json（schemaVersion 1 · source: 旧版导入 · importedAt）<br>lessons/ … 原讲义与参考代码原样保留</div>
+          <div class="result-note"><b>复制，不移动：</b>原 <span class="code">~/Desktop/learn-embedding</span> 保持原样；导入失败不会留下半成品课程。</div>
+        </div>
+        <div class="result-right">
+          <div class="result-right-title">导入后的历史课程</div>
+          <div class="result-card">
+            <span class="course-icon">▤</span>
+            <div><div class="result-card-name">AI 技术学习工作台</div><div class="result-card-meta">10 课 · 旧版导入 · 统一工作台</div></div>
+          </div>
+          <div class="result-rule"><b>来源可追溯：</b>显示为「旧版导入」，可按来源筛选。</div>
+          <div class="result-rule"><b>格式同构：</b>与生成课程共用 Course Pack v1、同一解析器和 AI 助教。</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="rules">
+    <div class="rules-lead">
+      <div class="rules-eyebrow">IMPORT RULES</div>
+      <div class="rules-title">导入后的约定</div>
+      <div class="rules-sub">历史课与新课，待遇一样</div>
+    </div>
+    <div class="rules-items">
+      <div class="rule"><b>统一学习库是唯一阅读路径</b><span>旧目录只在首次迁移时探测，不再是运行时输入。</span></div>
+      <div class="rule"><b>导入 = 复制，不移动</b><span>原目录保持原样；导入失败不会留下半成品课程。</span></div>
+      <div class="rule"><b>旧版自动转成 Course Pack v1</b><span>补齐清单和来源字段，与生成课程完全同构。</span></div>
+      <div class="rule"><b>默认保留副本，不覆盖</b><span>同 id 冲突先提示；可保留副本或显式替换。</span></div>
+    </div>
+  </section>
+
+  <div class="footer">图中「AI 技术学习工作台」为当前旧版 10 课示例；导入后课程名、课数、文件数均以实际内容为准。</div>
+  <div class="legend"><span><i class="green"></i>完成 / 通过</span><span><i class="amber"></i>首次升级提示</span><span><i class="dash"></i>可跳过</span></div>
+</div>
+</body>
+</html>

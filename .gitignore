@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+npm-debug.log*
+pnpm-debug.log*
+.env
+.env.*
+*.tsbuildinfo
+coverage/

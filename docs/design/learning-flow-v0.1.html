@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>学习教程 · 产品交互动线 v0.1</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    width: 1600px; height: 1010px; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", sans-serif;
+    color: #142033;
+    background:
+      radial-gradient(circle at 6% 0%, rgba(47,107,255,.10), transparent 30%),
+      radial-gradient(circle at 100% 100%, rgba(11,155,138,.08), transparent 32%),
+      #F3F6FB;
+    -webkit-font-smoothing: antialiased;
+  }
+  .canvas {
+    position: relative; width: 1600px; height: 1010px;
+    background-image: radial-gradient(#D8E1EE 1px, transparent 1.2px);
+    background-size: 24px 24px;
+    background-position: 0 0;
+  }
+  .header { position: absolute; left: 32px; right: 32px; top: 28px; height: 112px; display: flex; justify-content: space-between; align-items: flex-start; }
+  .eyebrow { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: .16em; color: #6C85AD; text-transform: uppercase; margin-bottom: 8px; }
+  h1 { margin: 0; font-size: 42px; line-height: 50px; font-weight: 760; letter-spacing: -.02em; color: #101B2E; }
+  .subtitle { margin-top: 9px; font-size: 17px; line-height: 24px; color: #52617A; }
+  .subtitle b { color: #22324D; font-weight: 650; }
+  .header-right { display: flex; flex-direction: column; align-items: flex-end; gap: 12px; padding-top: 4px; }
+  .decided { display: flex; gap: 8px; }
+  .decided span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; line-height: 16px; font-weight: 650; color: #1F5E49; background: #E8F6EF; border: 1px solid #C4E6D6; padding: 6px 11px; border-radius: 999px; }
+  .decided span::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #20A06D; display: inline-block; }
+  .draft-badge { font-size: 12px; color: #79869D; display: flex; align-items: center; gap: 8px; }
+  .draft-badge i { width: 22px; height: 1px; background: #BCC8DA; display: inline-block; }
+  .flow { position: absolute; left: 32px; top: 176px; width: 1536px; height: 452px; display: grid; grid-template-columns: 290px 214px 204px 232px 212px 234px; gap: 30px; }
+  .col { height: 452px; z-index: 2; }
+  .entry-col { display: flex; flex-direction: column; gap: 14px; }
+  .entry-card { height: 219px; padding: 18px 18px 16px; }
+  .card { position: relative; background: #FFFFFF; border: 1px solid #DCE4F0; border-radius: 18px; box-shadow: 0 10px 24px rgba(23,42,77,.065); padding: 20px 17px 18px; display: flex; flex-direction: column; }
+  .entry-card.plugin { border-top: 3px solid #3F75FF; }
+  .entry-card.main { border-top: 3px solid #0B9B8A; }
+  .entry-top { display: flex; align-items: center; gap: 7px; margin-bottom: 10px; }
+  .entry-badge { width: 23px; height: 23px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 750; color: #fff; background: #3F75FF; }
+  .main .entry-badge { background: #0B9B8A; }
+  .entry-kind { font-size: 13px; font-weight: 700; color: #30435E; }
+  .tiny-tag { margin-left: auto; font-size: 10px; line-height: 15px; padding: 3px 7px; border-radius: 999px; font-weight: 650; }
+  .tiny-tag.blue { color: #2F61CB; background: #EDF3FF; border: 1px solid #D8E5FF; }
+  .tiny-tag.teal { color: #0A766A; background: #E8F8F5; border: 1px solid #C9ECE7; }
+  .entry-title { font-size: 18px; line-height: 25px; font-weight: 750; letter-spacing: -.01em; color: #172740; margin-bottom: 3px; }
+  .entry-desc { font-size: 12px; line-height: 18px; color: #718098; }
+  .mock-input { margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 6px; border: 1px solid #D5DFEE; background: #F8FAFD; border-radius: 11px; padding: 8px 9px 8px 11px; font-size: 12px; font-weight: 600; color: #344763; }
+  .mock-btn { flex: none; background: #2F6BFF; color: #fff; font-size: 11px; font-weight: 700; padding: 5px 8px; border-radius: 7px; }
+  .micro { margin-top: 9px; font-size: 11.5px; line-height: 17px; color: #7B879B; }
+  .micro b { color: #435774; font-weight: 650; }
+  .chat-bubble { margin-top: 11px; background: #F4FBF9; border: 1px solid #CDECE5; border-radius: 4px 12px 12px 12px; padding: 9px 11px; font-size: 12.5px; font-weight: 650; color: #155D56; }
+  .step-card { padding: 20px 16px 17px; }
+  .step-card::before { content: ""; position: absolute; left: 22px; right: 22px; top: 0; height: 3px; border-radius: 0 0 4px 4px; background: #DCE6F6; }
+  .step-1::before { background: #7DA4FF; }
+  .step-2 { background: #FFFCF5; border-color: #E8D3AA; box-shadow: 0 12px 27px rgba(171,118,22,.10); }
+  .step-2::before { background: #D9952D; }
+  .step-3::before { background: #8DBFC9; }
+  .step-4::before { background: #8BC7A5; }
+  .step-5::before { background: #8098E8; }
+  .step-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 9px; }
+  .step-no { font-size: 11px; line-height: 16px; font-weight: 750; letter-spacing: .13em; color: #7890B0; }
+  .tag { font-size: 10px; line-height: 15px; padding: 3px 7px; border-radius: 999px; font-weight: 650; white-space: nowrap; }
+  .tag.ai { color: #3C66C9; background: #EEF4FF; }
+  .tag.decide { color: #9A5D0C; background: #FCEFD6; border: 1px solid #F0D7A7; }
+  .tag.live { color: #107A6E; background: #E8F7F4; }
+  .tag.done { color: #1C7D51; background: #E8F6EE; }
+  .tag.new { color: #4C5DB5; background: #EEF0FF; }
+  h3 { margin: 0 0 16px; font-size: 20px; line-height: 27px; font-weight: 760; letter-spacing: -.01em; color: #172740; }
+  .step-2 h3 { color: #68460F; }
+  .outline-box { background: #F7F9FD; border: 1px solid #E1E8F4; border-radius: 12px; padding: 11px 11px 9px; }
+  .outline-course { font-size: 14px; line-height: 20px; font-weight: 750; color: #203657; }
+  .outline-meta { font-size: 10.5px; line-height: 16px; color: #7B8AA1; margin-top: 2px; }
+  .outline-divider { height: 1px; background: #E5EBF5; margin: 8px 0; }
+  .outline-row { display: flex; gap: 7px; align-items: baseline; font-size: 11.5px; line-height: 21px; color: #3D506B; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .outline-row span { font-size: 9px; font-weight: 700; color: #91A1B8; flex: none; }
+  .draft-tag { display: inline-flex; align-items: center; gap: 5px; margin-top: 7px; font-size: 10px; line-height: 15px; color: #8190A5; }
+  .draft-tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #B4C0D0; }
+  .foot-note { margin-top: auto; padding-top: 14px; font-size: 11.5px; line-height: 17px; color: #7A879B; }
+  .foot-note b { color: #485B77; font-weight: 650; }
+  .confirm-copy { font-size: 12px; line-height: 19px; color: #7A5A28; margin: -3px 0 12px; }
+  .editable { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 15px; }
+  .editable span { font-size: 10.5px; line-height: 16px; color: #80612C; background: #FFF8E9; border: 1px solid #F0DFC1; padding: 4px 7px; border-radius: 7px; }
+  .btn-primary { display: flex; align-items: center; justify-content: center; height: 37px; border-radius: 10px; color: #fff; background: #2563EB; font-size: 12.5px; font-weight: 700; box-shadow: 0 5px 12px rgba(37,99,235,.20); margin-bottom: 8px; }
+  .btn-light { display: flex; align-items: center; justify-content: center; height: 34px; border-radius: 10px; color: #74521F; background: #FFFDF8; border: 1px solid #E6D6B8; font-size: 12px; font-weight: 650; }
+  .step-2 .foot-note { color: #9A7D51; }
+  .progress-row { display: flex; align-items: center; gap: 7px; min-height: 32px; border-bottom: 1px dashed #E3E9F2; font-size: 11.5px; color: #374A65; white-space: nowrap; }
+  .progress-row:last-of-type { border-bottom: 0; }
+  .pnum { font-size: 9.5px; color: #9BA9BC; width: 17px; flex: none; font-weight: 650; }
+  .ptext { overflow: hidden; text-overflow: ellipsis; }
+  .status { margin-left: auto; font-size: 12px; font-weight: 700; flex: none; }
+  .status.ok { color: #1CA46B; }
+  .status.run { color: #2F6BFF; }
+  .status.wait { color: #CCD5E1; }
+  .bar-wrap { margin-top: 10px; }
+  .bar-label { display: flex; justify-content: space-between; font-size: 10.5px; color: #8A98AC; margin-bottom: 5px; }
+  .bar { height: 6px; border-radius: 99px; background: #E8EDF5; overflow: hidden; }
+  .bar i { display: block; width: 33%; height: 100%; background: #6B96F8; border-radius: 99px; }
+  .small-note { font-size: 11px; line-height: 17px; color: #7D8BA0; margin-top: 10px; }
+  .small-note b { color: #455A77; font-weight: 650; }
+  .check-row { display: flex; align-items: flex-start; gap: 7px; font-size: 11.5px; line-height: 18px; color: #334860; margin: 0 0 8px; }
+  .check-row .ck { width: 15px; height: 15px; border-radius: 50%; background: #E4F5EC; color: #1C9A63; font-size: 10px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; flex: none; margin-top: 1px; }
+  .ok-stamp { margin-top: auto; align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; line-height: 16px; color: #197D50; background: #E9F7EE; border: 1px solid #C6E9D5; border-radius: 999px; padding: 6px 10px; font-weight: 650; }
+  .lib-mini { background: #F7F9FD; border: 1px solid #E1E8F4; border-radius: 12px; padding: 10px 10px 9px; }
+  .mini-eyebrow { font-size: 9.5px; line-height: 15px; font-weight: 700; letter-spacing: .08em; color: #8A99AF; margin-bottom: 5px; }
+  .lib-course { display: flex; align-items: center; gap: 7px; font-size: 12px; line-height: 18px; font-weight: 700; color: #2A4062; }
+  .book-dot { width: 23px; height: 23px; border-radius: 7px; background: #EAF0FF; color: #3C6BDB; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; flex: none; }
+  .lib-course small { margin-left: auto; font-size: 9.5px; font-weight: 600; color: #8A98AC; }
+  .mini-arrow { text-align: center; color: #A8B5C7; font-size: 18px; line-height: 20px; margin: 5px 0; }
+  .reader-mini { background: #17233C; border-radius: 12px; padding: 11px 11px 10px; color: #fff; }
+  .reader-title { font-size: 13px; font-weight: 700; line-height: 18px; margin-bottom: 2px; }
+  .reader-sub { font-size: 10px; color: #A8B6D5; margin-bottom: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chips span { font-size: 9.5px; line-height: 15px; padding: 3px 6px; border-radius: 5px; background: rgba(255,255,255,.10); color: #DCE6FF; }
+  .step-5 .foot-note { padding-top: 11px; }
+  .arrow-layer { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+  .loop-label { position: absolute; z-index: 4; left: 523px; top: 673px; display: inline-flex; align-items: center; gap: 6px; background: #FFFFFF; border: 1px solid #E8D3AA; color: #9A6B20; border-radius: 999px; padding: 5px 12px; font-size: 11px; line-height: 16px; font-weight: 650; box-shadow: 0 4px 10px rgba(136,96,24,.07); white-space: nowrap; }
+  .loop-label b { font-weight: 750; }
+  .core { position: absolute; left: 32px; top: 716px; width: 1536px; height: 108px; background: #101C35; border-radius: 18px; padding: 20px 26px; display: flex; align-items: center; gap: 34px; box-shadow: 0 14px 28px rgba(15,27,55,.16); z-index: 4; }
+  .core-lead { width: 176px; flex: none; }
+  .core-eyebrow { font-size: 10px; line-height: 14px; letter-spacing: .16em; color: #7E97C5; font-weight: 750; margin-bottom: 4px; }
+  .core-title { font-size: 21px; line-height: 27px; font-weight: 750; color: #fff; }
+  .core-sub { font-size: 11px; line-height: 17px; color: #9EB0D1; margin-top: 2px; }
+  .core-items { flex: 1; display: grid; grid-template-columns: 1.15fr 1.1fr 1.25fr; gap: 28px; }
+  .core-item { border-left: 1px solid rgba(154,177,218,.26); padding-left: 18px; }
+  .core-item b { display: block; font-size: 13.5px; line-height: 20px; color: #F2F6FF; font-weight: 700; margin-bottom: 3px; }
+  .core-item span { display: block; font-size: 11px; line-height: 17px; color: #9EAFCB; }
+  .open { position: absolute; left: 32px; top: 854px; width: 1536px; display: flex; align-items: center; gap: 14px; z-index: 4; }
+  .open-tag { flex: none; display: inline-flex; align-items: center; gap: 7px; color: #C17A16; font-size: 12px; font-weight: 750; letter-spacing: .02em; padding: 8px 12px; border: 1px dashed #D9AA5A; border-radius: 999px; background: #FFF8EA; }
+  .open-tag::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #E2A23C; }
+  .open-chips { display: flex; flex-wrap: nowrap; gap: 8px; }
+  .open-chips span { white-space: nowrap; background: #FFFFFF; border: 1px dashed #D5DFEA; border-radius: 9px; padding: 8px 11px; font-size: 11px; line-height: 17px; color: #63728A; }
+  .open-chips b { color: #435672; font-weight: 650; }
+  .footer-note { position: absolute; left: 34px; top: 940px; color: #8B98AA; font-size: 11px; line-height: 18px; }
+  .footer-note b { color: #63738B; font-weight: 650; }
+  .legend { position: absolute; right: 35px; top: 942px; display: flex; gap: 19px; align-items: center; font-size: 11px; color: #8895A8; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 23px; height: 0; border-top: 2px solid #A3B1C5; }
+  .legend .dash { border-top: 1.5px dashed #D2A659; }
+  .legend .amber { width: 9px; height: 9px; border: none; border-radius: 50%; background: #E6B45B; }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <header class="header">
+    <div>
+      <div class="eyebrow">Learning Tutor · Product Interaction Flow</div>
+      <h1>学习教程 · 产品交互动线</h1>
+      <div class="subtitle"><b>两条入口</b> → 同一套课程作者流程 → <b>学习库</b> → <b>学习工作台</b></div>
+    </div>
+    <div class="header-right">
+      <div class="decided">
+        <span>双入口</span><span>大纲确认</span><span>编程优先</span><span>统一学习库</span>
+      </div>
+      <div class="draft-badge"><i></i>方案讨论稿 v0.1 · 尚未开发</div>
+    </div>
+  </header>
+
+  <svg class="arrow-layer" width="1600" height="1010" viewBox="0 0 1600 1010" fill="none" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <marker id="arrow" viewBox="0 0 10 10" refX="8.3" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#98A8BE" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      </marker>
+      <marker id="arrow-loop" viewBox="0 0 10 10" refX="8.3" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M 1 1.5 L 8.5 5 L 1 8.5" stroke="#C99A4B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+      </marker>
+    </defs>
+    <!-- entry cards merge into step 1 -->
+    <path d="M 322 285.5 H 338" stroke="#AEBACD" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M 322 518.5 H 338" stroke="#AEBACD" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M 338 285.5 V 518.5" stroke="#AEBACD" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M 338 402 H 349" stroke="#AEBACD" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arrow)"/>
+    <!-- stage arrows -->
+    <path d="M 566 402 H 592" stroke="#AEBACD" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arrow)"/>
+    <path d="M 800 402 H 826" stroke="#AEBACD" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arrow)"/>
+    <path d="M 1062 402 H 1088" stroke="#AEBACD" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arrow)"/>
+    <path d="M 1304 402 H 1330" stroke="#AEBACD" stroke-width="2.2" stroke-linecap="round" marker-end="url(#arrow)"/>
+    <!-- modify / confirm loop: step 2 bottom back to step 1 bottom -->
+    <path d="M 698 628 V 657 C 698 672 686 679 668 679 H 517 C 484 679 459 665 459 633" stroke="#D2A95F" stroke-width="2" stroke-linecap="round" stroke-dasharray="5 6" marker-end="url(#arrow-loop)"/>
+  </svg>
+
+  <main class="flow">
+    <div class="col entry-col">
+      <section class="card entry-card plugin">
+        <div class="entry-top">
+          <span class="entry-badge">A</span><span class="entry-kind">插件入口</span><span class="tiny-tag blue">全宽页面</span>
+        </div>
+        <div class="entry-title">左侧导航「学习教程」</div>
+        <div class="entry-desc">点开 → 学习库首页</div>
+        <div class="mock-input"><span>我想学 Rust 所有权</span><span class="mock-btn">出大纲 →</span></div>
+        <div class="micro">已有课程 <b>→ 直接进入学习工作台</b></div>
+      </section>
+      <section class="card entry-card main">
+        <div class="entry-top">
+          <span class="entry-badge">B</span><span class="entry-kind">主会话入口</span><span class="tiny-tag teal">Agent tools</span>
+        </div>
+        <div class="entry-title">在对话里直接说</div>
+        <div class="chat-bubble">“我想学 Rust 所有权”</div>
+        <div class="micro">Agent 读「课程作者」skill / 提示词，调用 <b>learning_* 工具</b> → 同一套操作</div>
+      </section>
+    </div>
+
+    <section class="col card step-card step-1">
+      <div class="step-top"><span class="step-no">STEP 1</span><span class="tag ai">AI 生成</span></div>
+      <h3>生成大纲草稿</h3>
+      <div class="outline-box">
+        <div class="outline-course">Rust 所有权</div>
+        <div class="outline-meta">6 课 · 面向有 Python 基础</div>
+        <div class="outline-divider"></div>
+        <div class="outline-row"><span>01</span>为什么需要所有权</div>
+        <div class="outline-row"><span>02</span>Move 与 Copy</div>
+        <div class="outline-row"><span>03</span>借用规则</div>
+        <div class="outline-row"><span>04</span>生命周期入门</div>
+        <div class="outline-row"><span>05</span>实战：迷你字符串</div>
+        <div class="draft-tag">草稿 · 尚未写正文</div>
+      </div>
+      <div class="foot-note">这里只产出<b>标题、目标、课表</b>；不生成讲义。</div>
+    </section>
+
+    <section class="col card step-card step-2">
+      <div class="step-top"><span class="step-no" style="color:#AA7C36">STEP 2</span><span class="tag decide">等你确认</span></div>
+      <h3>确认大纲</h3>
+      <div class="confirm-copy">看目标、课数、顺序和难度；不满意就先改。</div>
+      <div class="editable"><span>改课数</span><span>换顺序</span><span>调节难度</span><span>补充范围</span></div>
+      <div class="btn-primary">确认并开始 →</div>
+      <div class="btn-light">调整大纲</div>
+      <div class="foot-note">硬门槛：<b>确认后才开始写正文</b></div>
+    </section>
+
+    <section class="col card step-card step-3">
+      <div class="step-top"><span class="step-no">STEP 3</span><span class="tag live">生成中</span></div>
+      <h3>逐课生成</h3>
+      <div class="progress-row"><span class="pnum">01</span><span class="ptext">为什么需要所有权</span><span class="status ok">✓</span></div>
+      <div class="progress-row"><span class="pnum">02</span><span class="ptext">Move 与 Copy</span><span class="status run">●</span></div>
+      <div class="progress-row"><span class="pnum">03</span><span class="ptext">借用规则</span><span class="status wait">○</span></div>
+      <div class="progress-row"><span class="pnum">04</span><span class="ptext">生命周期入门</span><span class="status wait">○</span></div>
+      <div class="progress-row"><span class="pnum">05</span><span class="ptext">实战：迷你字符串</span><span class="status wait">○</span></div>
+      <div class="bar-wrap">
+        <div class="bar-label"><span>课程进度</span><span>1 / 6 课完成</span></div>
+        <div class="bar"><i></i></div>
+      </div>
+      <div class="small-note"><b>写作 → 自检 → 下一课</b><br>失败可重试；已写好的课不丢。</div>
+      <div class="foot-note">逐课进行，不要求一次写完。</div>
+    </section>
+
+    <section class="col card step-card step-4">
+      <div class="step-top"><span class="step-no">STEP 4</span><span class="tag done">发布前</span></div>
+      <h3>校验并入库</h3>
+      <div class="check-row"><span class="ck">✓</span><span><b>course.json</b> 符合协议</span></div>
+      <div class="check-row"><span class="ck">✓</span><span>文件引用完整</span></div>
+      <div class="check-row"><span class="ck">✓</span><span>每课有目标 / 代码 / 检查点</span></div>
+      <div class="check-row"><span class="ck">✓</span><span>没有空课或缺失文件</span></div>
+      <div class="ok-stamp">✓ 校验通过，进入学习库</div>
+      <div class="foot-note">全部通过才发布；失败回退到对应课补齐。</div>
+    </section>
+
+    <section class="col card step-card step-5">
+      <div class="step-top"><span class="step-no">STEP 5</span><span class="tag new">可学习</span></div>
+      <h3>开始学习</h3>
+      <div class="lib-mini">
+        <div class="mini-eyebrow">学习库</div>
+        <div class="lib-course"><span class="book-dot">↗</span><span>Rust 所有权</span><small>6 课</small></div>
+      </div>
+      <div class="mini-arrow">↓</div>
+      <div class="reader-mini">
+        <div class="reader-title">学习工作台</div>
+        <div class="reader-sub">全宽页面 · 沿用现有 Stitch 设计</div>
+        <div class="chips"><span>课程总览</span><span>讲义</span><span>参考代码</span><span>AI 助教</span></div>
+      </div>
+      <div class="foot-note">学习库和主会话始终在同一套数据上。</div>
+    </section>
+  </main>
+
+  <div class="loop-label">↺ <b>调整大纲</b> → 回到 STEP 1</div>
+
+  <section class="core">
+    <div class="core-lead">
+      <div class="core-eyebrow">ONE CORE</div>
+      <div class="core-title">一套内核</div>
+      <div class="core-sub">两条入口不是两套逻辑</div>
+    </div>
+    <div class="core-items">
+      <div class="core-item"><b>Course Pack v1</b><span>course.json + Markdown + 可选参考代码</span></div>
+      <div class="core-item"><b>课程作者提示词</b><span>大纲提示词 / 单课写作提示词 · 带版本</span></div>
+      <div class="core-item"><b>Host 服务 + tools</b><span>插件 UI 与主会话调用同一套操作</span></div>
+    </div>
+  </section>
+
+  <section class="open">
+    <div class="open-tag">待你拍板</div>
+    <div class="open-chips">
+      <span>插件入口生成载体：<b>独立课程设计会话 / 插件内向导</b></span>
+      <span>确认后：<b>全量生成 / 先第 1 课</b></span>
+      <span>主会话权限：<b>仅生成入库 / 也可打开与重写</b></span>
+      <span>学习库：<b>~/Documents/DeepSeek Learning ?</b></span>
+    </div>
+  </section>
+
+  <div class="footer-note">图中示例以「我想学 Rust 所有权」为例；课程内容仅作交互示意，非最终文案。</div>
+  <div class="legend">
+    <span><i></i>主流程</span>
+    <span><i class="dash"></i>调整回环</span>
+    <span><i class="amber"></i>需用户确认 / 待定</span>
+  </div>
+</div>
+</body>
+</html>

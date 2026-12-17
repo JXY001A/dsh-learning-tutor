@@ -1,0 +1,34 @@
+# Roadmap
+
+> This is a direction note, not a release commitment. The current shipped behavior is still the reader prototype in [README.md](README.md).
+
+## Now — 0.1.0 prototype
+
+- Full-width left-sidebar learning workspace + optional right-sidebar tab.
+- Curriculum overview, chapter TOC, Markdown lessons, Python reference code, split view.
+- Selection toolbar and real-session AI tutor drawer (`useChat` / `useInput` / `inputActions`).
+- Fixed local source: numbered `01_`…`10_` folders under `~/Desktop/learn-embedding`.
+
+## Next — under discussion
+
+The next product shape is being refined; the following decisions are already agreed:
+
+- **Two entrances, one authoring core**: a goal box in the plugin and natural-language requests in the main session use the same course-author prompt, rules, and Host operations.
+- **Outline first**: AI drafts the outline; the user confirms or edits it before lesson writing starts.
+- **Coding first**: start with programming courses; keep the content protocol extensible to other subjects.
+- **Unified learning library**: the hard-coded Desktop path is replaced by one managed library. Legacy courses are copied/converted into it, not treated as a runtime input path.
+
+Design discussion drafts:
+
+- [Overall interaction flow v0.1](docs/design/learning-flow-v0.1.png)
+- [Library, history courses, and import v0.1](docs/design/library-import-v0.1.png)
+
+Not implemented yet, and not promised for a specific version:
+
+- Course generation prompt pack and outline confirmation UI.
+- Main-session authoring tools and a shared Host course service.
+- Unified library, `course.json` protocol, validation, and migration/import flow.
+- Regenerating lessons, editing generated courses, learning progress, quizzes.
+- Non-programming subjects, cloud sync, sharing.
+
+See [docs/design/README.md](docs/design/README.md) for the state of the design artifacts.
