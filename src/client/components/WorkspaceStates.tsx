@@ -1,4 +1,5 @@
 import { useT } from '@/client/i18n/context'
+import type { LibraryLoadError } from '@/client/types'
 
 export function LoadingState() {
   const t = useT()
@@ -20,16 +21,16 @@ export function LoadingState() {
   )
 }
 
-export function ErrorState(props: { message: string; onRetry: () => void }) {
+export function ErrorState(props: { error: LibraryLoadError; onRetry: () => void }) {
   const t = useT()
   return (
     <div className="lr-scroll lr-stateScroll">
       <div className="lr-state" role="alert">
         <div className="lr-stateTitle">{t('error.load')}</div>
-        <div className="lr-stateText">{t('error.hint')}</div>
+        <div className="lr-stateText">{t('error.hint.' + props.error.kind)}</div>
         <details className="lr-errorDetail">
           <summary>{t('error.detail')}</summary>
-          <code className="lr-errorMessage">{props.message}</code>
+          <code className="lr-errorMessage">{props.error.message}</code>
         </details>
         <button type="button" className="lr-primaryBtn" onClick={props.onRetry}>{t('error.retry')}</button>
       </div>

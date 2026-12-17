@@ -16,7 +16,7 @@ export const ZH = {
   "loading": "正在读取课程…",
   "error.load": "读取课程失败",
   "error.retry": "重试",
-  "error.hint": "请确认学习库目录可读，然后重试。",
+  "error.hint": "读取学习库失败。请查看技术详情后重试。",
   "error.detail": "技术详情",
   "empty.title": "学习库还是空的",
   "empty.body": "还没有课程。可以导入旧版课程，或按 Course Pack v1 把课程放进学习库的 courses 目录。",
@@ -97,6 +97,14 @@ export const ZH = {
   "import.importing": "正在导入…",
   "import.failed": "导入失败：{message}",
   "import.success": "已导入课程：{title}",
+  "error.hint.auth": "请求未通过认证（401/403）。请刷新页面后重试；如果仍失败，请重新启用插件行或重启 DSH。",
+  "error.hint.route": "Host 路由不存在（404）。客户端可能比 Host 新：请重新启用插件行或重启 DSH，让 Host 加载当前构建。",
+  "error.hint.profile": "Host 无法确认当前 DSH profile，因此拒绝猜测学习库目录。请查看技术详情。",
+  "error.hint.filesystem": "Host 无法读取学习库目录：请检查目录权限与磁盘状态。",
+  "error.hint.server": "Host 读取学习库时发生内部错误。请查看技术详情后重试。",
+  "error.hint.network": "无法连接到学习教程的 Host 服务。请确认 DSH 仍在运行，然后重新加载页面。",
+  "error.hint.parse": "Host 返回的学习库数据格式异常。客户端与 Host 构建可能不一致。",
+  "error.hint.unknown": "读取学习库失败。请查看技术详情后重试。",
 }
 
 export const EN = {
@@ -116,7 +124,7 @@ export const EN = {
   "loading": "Loading lessons…",
   "error.load": "Could not load the lessons",
   "error.retry": "Retry",
-  "error.hint": "Check that the library directory is readable, then retry.",
+  "error.hint": "Could not load the library. See the technical details and retry.",
   "error.detail": "Technical details",
   "empty.title": "The library is empty",
   "empty.body": "No courses yet. Import a legacy course, or put a Course Pack v1 under the library courses directory.",
@@ -198,6 +206,14 @@ export const EN = {
   "import.importing": "Importing…",
   "import.failed": "Import failed: {message}",
   "import.success": "Imported course: {title}",
+  "error.hint.auth": "The request was not authorized (401/403). Reload the page and try again; if it still fails, re-enable the plugin row or restart DSH.",
+  "error.hint.route": "The Host route does not exist (404). The client may be newer than the Host: re-enable the plugin row or restart DSH so the Host loads the current build.",
+  "error.hint.profile": "The Host cannot confirm the current DSH profile and refuses to guess the library directory. See the technical details.",
+  "error.hint.filesystem": "The Host cannot read the library directory. Check its permissions and disk state.",
+  "error.hint.server": "The Host hit an internal error while reading the library. See the technical details and retry.",
+  "error.hint.network": "Cannot reach the learning tutor Host service. Confirm DSH is running and reload the page.",
+  "error.hint.parse": "The Host returned an unexpected library payload. The client and Host builds may not match.",
+  "error.hint.unknown": "Could not load the library. See the technical details and retry.",
 }
 
 export type TranslationKey = keyof typeof ZH

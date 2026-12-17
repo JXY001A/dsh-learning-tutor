@@ -18,7 +18,7 @@ import { ErrorState, LoadingState } from '@/client/components/WorkspaceStates'
 import { useT } from '@/client/i18n/context'
 import { copyText } from '@/client/lib/clipboard'
 import { cx } from '@/client/lib/cx'
-import { loadLibrary } from '@/client/lib/lessons'
+import { loadLibrary, toLoadError } from '@/client/lib/lessons'
 import { collectHeadings, tocFromHeadings } from '@/client/lib/markdown'
 import { collectTutorThread, type TutorThread } from '@/client/lib/tutor'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
@@ -103,7 +103,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       data => store.getState().loadSuccess(data),
       (error: unknown) => {
         if (error instanceof Error && error.name === 'AbortError') return
-        store.getState().loadFailure(error instanceof Error ? error.message : String(error))
+        store.getState().loadFailure(toLoadError(error))
       },
     )
     return () => controller.abort()
@@ -477,7 +477,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   if (load.status === 'loading') {
     body = <LoadingState />
   } else if (load.status === 'error') {
-    body = <ErrorState message={load.message} onRetry={() => store.getState().refresh()} />
+    body = <ErrorState error={load.error} onRetry={() => store.getState().refresh()} />
   } else if (isCatalog) {
     body = <Catalog snapshot={load.data} onOpenLesson={openLesson} />
   } else if (lesson !== null && actualView === 'code') {

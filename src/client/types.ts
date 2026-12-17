@@ -33,10 +33,28 @@ export interface Notice {
   tone: NoticeTone
 }
 
+export type LoadErrorKind =
+  | 'auth'
+  | 'route'
+  | 'profile'
+  | 'filesystem'
+  | 'server'
+  | 'network'
+  | 'parse'
+  | 'unknown'
+
+/** A classified library-load failure; message is the technical detail. */
+export interface LibraryLoadError {
+  kind: LoadErrorKind
+  message: string
+  status?: number
+  code?: string
+}
+
 export type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; data: import('@/shared/types').LibrarySnapshot; refreshing: boolean }
-  | { status: 'error'; message: string }
+  | { status: 'error'; error: LibraryLoadError }
 
 export interface ChatNode {
   kind?: string

@@ -2,6 +2,10 @@
 
 ## Unreleased — M0 unified library
 
+- Classified library-load failures into auth / route / profile / filesystem / server / network / parse, with accurate per-category hints and sanitized technical detail (HTTP status + code + message).
+- Real Desktop validation found and fixed the stale-Host case after an in-place build (old `/lessons.json` 401, new `/library.json` 404 while an old Host stayed loaded). Reloading the plugin row (or restarting DSH) applies the build; the 404 hint now explains this. The Desktop path resolves `~/.dsh/data/learning-tutor/desktop` via `ctx.profileContext` and shows the empty state.
+- Tests now 12 files / 64 tests.
+
 - Added Course Pack v1 (`course.json`) validation and bounded file loading: safe lesson IDs, relative paths, examples, `dependsOn`, `deliverables`, `technicalContext` and `provenance`.
 - Replaced the fixed Desktop reader source with `$DSH_HOME/data/learning-tutor/<profileName>/courses/` (override: `DSH_LEARNING_TUTOR_LIBRARY_DIR`); a broken course is isolated as a warning.
 - Added authenticated library, library-version, legacy-preview routes and an owner-confirmed POST copy-import route. Legacy imports go through staging and never modify the source directory.

@@ -1,5 +1,6 @@
 import { IMPORT_PREVIEW_ROUTE, IMPORT_ROUTE, LIBRARY_ROUTE } from '@/shared/constants'
 import type { LegacyImportResult, LegacyPreviewResult, LibrarySnapshot } from '@/shared/types'
+import type { LibraryLoadError, LoadErrorKind } from '@/client/types'
 
 interface DshTransportGlobal {
   __DSH_TRANSPORT__?: { streamBaseUrl?: string }
@@ -32,17 +33,58 @@ export function libraryUrl(): string {
   return routeUrl(LIBRARY_ROUTE)
 }
 
-async function errorDetail(response: Response): Promise<string> {
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError'
+}
+
+/** A library-load failure that already knows its user-actionable category. */
+export class LibraryRequestError extends Error {
+  readonly kind: LoadErrorKind
+  readonly status?: number
+  readonly code?: string
+
+  constructor(message: string, kind: LoadErrorKind, status?: number, code?: string) {
+    super(message)
+    this.name = 'LibraryRequestError'
+    this.kind = kind
+    this.status = status
+    this.code = code
+  }
+}
+
+async function readErrorBody(response: Response): Promise<{ code?: string; message?: string }> {
   try {
     const payload: unknown = await response.json()
-    if (payload && typeof payload === 'object' && 'message' in payload) {
-      const message = (payload as { message?: unknown }).message
-      if (typeof message === 'string' && message !== '') return ': ' + message
+    if (payload !== null && typeof payload === 'object') {
+      const record = payload as { code?: unknown; error?: unknown; message?: unknown }
+      const code = typeof record.code === 'string'
+        ? record.code
+        : typeof record.error === 'string' ? record.error : undefined
+      return {
+        ...(code === undefined ? {} : { code }),
+        ...(typeof record.message === 'string' ? { message: record.message } : {}),
+      }
     }
   } catch {
-    // The status is enough when the body is not the Host's JSON shape.
+    // Not every route's error is JSON (for example a bare 404 from the web server).
   }
-  return ''
+  return {}
+}
+
+function errorKindFor(status: number, code?: string): LoadErrorKind {
+  if (status === 401 || status === 403) return 'auth'
+  if (status === 404) return 'route'
+  if (code === 'library-profile-unresolved' || code === 'library-profile-invalid' || code === 'library-home-invalid') return 'profile'
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'ENOTDIR') return 'filesystem'
+  return status >= 500 ? 'server' : 'unknown'
+}
+
+function errorDetailText(status: number, detail: { code?: string; message?: string }): string {
+  return ['HTTP ' + status, detail.code, detail.message].filter((part): part is string => typeof part === 'string' && part !== '').join(' · ')
 }
 
 async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
@@ -53,7 +95,8 @@ async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
     ...init,
   })
   if (!response.ok) {
-    throw new Error('HTTP ' + response.status + (await errorDetail(response)))
+    const detail = await readErrorBody(response)
+    throw new Error(errorDetailText(response.status, detail))
   }
   return response.json() as Promise<T>
 }
@@ -64,11 +107,52 @@ function isLibrarySnapshot(value: unknown): value is LibrarySnapshot {
     && Array.isArray((value as { courses?: unknown }).courses)
 }
 
-/** Fetch and validate the unified library snapshot. */
+/** Fetch and validate the unified library snapshot, classifying known failures. */
 export async function loadLibrary(signal?: AbortSignal): Promise<LibrarySnapshot> {
-  const data = await fetchJson<unknown>(libraryUrl(), { signal })
-  if (!isLibrarySnapshot(data)) throw new Error('Unexpected library payload')
+  let response: Response
+  try {
+    response = await fetch(libraryUrl(), {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { accept: 'application/json' },
+      signal,
+    })
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    throw new LibraryRequestError('fetch failed: ' + messageOf(error), 'network')
+  }
+  if (!response.ok) {
+    const detail = await readErrorBody(response)
+    throw new LibraryRequestError(
+      errorDetailText(response.status, detail),
+      errorKindFor(response.status, detail.code),
+      response.status,
+      detail.code,
+    )
+  }
+  let data: unknown
+  try {
+    data = await response.json()
+  } catch (error) {
+    throw new LibraryRequestError('invalid JSON: ' + messageOf(error), 'parse', response.status)
+  }
+  if (!isLibrarySnapshot(data)) {
+    throw new LibraryRequestError('unexpected library payload', 'parse', response.status)
+  }
   return data
+}
+
+/** Turn any thrown library-load error into the state the error panel renders. */
+export function toLoadError(error: unknown): LibraryLoadError {
+  if (error instanceof LibraryRequestError) {
+    return {
+      kind: error.kind,
+      message: error.message,
+      ...(error.status === undefined ? {} : { status: error.status }),
+      ...(error.code === undefined ? {} : { code: error.code }),
+    }
+  }
+  return { kind: 'unknown', message: messageOf(error) }
 }
 
 /** Read the legacy import preview (no write happens here). */

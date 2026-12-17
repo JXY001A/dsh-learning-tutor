@@ -1,6 +1,7 @@
 import { createStore } from 'zustand/vanilla'
 import type { LibrarySnapshot } from '@/shared/types'
 import type {
+  LibraryLoadError,
   LoadState,
   Notice,
   NoticeTone,
@@ -29,7 +30,7 @@ export interface WorkspaceState {
   refresh: () => void
   beginLoad: () => void
   loadSuccess: (data: LibrarySnapshot) => void
-  loadFailure: (message: string) => void
+  loadFailure: (error: LibraryLoadError) => void
   openLesson: (id: string) => void
   showCatalog: () => void
   changeView: (next: ReadingView) => void
@@ -76,7 +77,7 @@ export function createWorkspaceStore(initial: Partial<Pick<WorkspaceState, 'spli
         : { status: 'loading' },
     })),
     loadSuccess: (data) => set({ load: { status: 'ready', data, refreshing: false } }),
-    loadFailure: (message) => set({ load: { status: 'error', message } }),
+    loadFailure: (error) => set({ load: { status: 'error', error } }),
     openLesson: (id) => set(state => ({
       lessonId: id,
       view: 'readme',

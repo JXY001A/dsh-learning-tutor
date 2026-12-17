@@ -6,6 +6,7 @@
  * place: imports copy into an isolated staging directory and rename on success.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { homedir } from 'node:os'
 import {
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
@@ -57,6 +58,21 @@ const BODY_LIMIT_BYTES = 16 * 1024
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+function errorCodeOf(error: unknown, fallback: string): string {
+  const code = error !== null && typeof error === 'object' ? (error as { code?: unknown }).code : undefined
+  return typeof code === 'string' && code !== '' ? code : fallback
+}
+
+/** Keep a bounded diagnostic and replace the local home path with ~. */
+function diagnosticOf(error: unknown): string {
+  const home = homedir()
+  return messageOf(error).split(home).join('~').slice(0, 500)
+}
+
+function failure(error: unknown, fallback: string): { error: string; code: string; message: string } {
+  return { error: fallback, code: errorCodeOf(error, fallback), message: diagnosticOf(error) }
 }
 
 function jsonResponse(status: number, value: unknown): Response {
@@ -111,7 +127,7 @@ export function apply(ctx: HostContext): void {
           try {
             return jsonResponse(200, await readLibrary(libraryRoot()))
           } catch (error) {
-            return jsonResponse(500, { error: 'library-unavailable', message: messageOf(error) })
+            return jsonResponse(500, failure(error, 'library-unavailable'))
           }
         },
       }),
@@ -123,7 +139,7 @@ export function apply(ctx: HostContext): void {
           try {
             return jsonResponse(200, { version: await libraryVersion(libraryRoot()) })
           } catch (error) {
-            return jsonResponse(500, { error: 'library-unavailable', message: messageOf(error) })
+            return jsonResponse(500, failure(error, 'library-unavailable'))
           }
         },
       }),
@@ -135,7 +151,7 @@ export function apply(ctx: HostContext): void {
           try {
             return jsonResponse(200, await previewLegacyImport(resolveLessonsDir(), libraryRoot()))
           } catch (error) {
-            return jsonResponse(500, { error: 'import-preview-unavailable', message: messageOf(error) })
+            return jsonResponse(500, failure(error, 'import-preview-unavailable'))
           }
         },
       }),
@@ -175,7 +191,7 @@ export function apply(ctx: HostContext): void {
           } catch (error) {
             const status = error instanceof LegacyPreviewStaleError ? 409 : 500
             const code = error instanceof LegacyPreviewStaleError ? 'preview-stale' : 'import-failed'
-            sendJson(res, status, { error: code, message: messageOf(error) })
+            sendJson(res, status, { error: code, code: errorCodeOf(error, code), message: diagnosticOf(error) })
           }
         },
       }),
