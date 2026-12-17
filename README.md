@@ -79,7 +79,9 @@ pnpm build
 export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 ```
 
-旧版 `01_`…`10_` 编号目录不再是阅读运行时数据源：首页「导入旧版课程」先显示预览（课数、参考文件数、警告），确认后**复制**为 `legacy-import` 来源的 Course Pack；重复导入会分配新的课程 ID 作为副本。`DSH_LEARNING_TUTOR_LESSONS_DIR` 可指向旧目录做本地检查。旧版目录结构为每课 `README.md` + 同层顶层 `.py` 文件。
+旧版 `01_`…`10_` 编号目录不再是阅读运行时数据源：首页「导入旧版课程」先显示预览（课数、参考文件数、警告），确认后**复制**为 `legacy-import` 来源的 Course Pack；重复导入会分配新的课程 ID 作为副本。预览返回内容指纹 `previewToken`，确认必须带回；来源变化时会拒绝导入并要求重新预览。`DSH_LEARNING_TUTOR_LESSONS_DIR` 可指向旧目录做本地检查。旧版目录结构为每课 `README.md` + 同层顶层 `.py` 文件。
+
+`dependsOn` 只能依赖 `lessons` 数组中排在前面的课时。读取时某个 `examples` 文件缺失只会产生 warning 并保留该课其他内容；导入与发布走 strict 校验。课程包限制 200 课、300 个引用文件、单文件 1 MiB、合计 20 MiB。
 
 ## 使用方式
 
@@ -104,7 +106,7 @@ pnpm check          # typecheck + lint + test + build + package check
 ```
 
 - `pnpm dev` 只做监听构建，不启动替代的 Web 服务器；页面仍由已安装的 DSH 提供，客户端变更通过 DSH 的 HMR 或刷新页面生效。
-- Host 学习库目录默认 `$DSH_HOME/data/learning-tutor/<profileName>/`，可用 `DSH_LEARNING_TUTOR_LIBRARY_DIR=/absolute/path/to/library` 覆盖；旧版目录用 `DSH_LEARNING_TUTOR_LESSONS_DIR` 覆盖。测试分别使用 `tests/fixtures/library` 与 `tests/fixtures/sample-course`，不依赖个人 Desktop。
+- Host 学习库目录优先由 Host 的 `ctx.profileContext`（`name` / `home`）解析为 `<home>/data/learning-tutor/<name>/`；仅在两者同时存在时回退 `DSH_HOME` + `DSH_PROFILE`，**没有默认 profile**，无法确认时拒绝而不是写共享 default。开发/测试用 `DSH_LEARNING_TUTOR_LIBRARY_DIR=/absolute/path/to/library` 覆盖；旧版目录用 `DSH_LEARNING_TUTOR_LESSONS_DIR` 覆盖。测试分别使用 `tests/fixtures/library` 与 `tests/fixtures/sample-course`，不依赖个人 Desktop。
 - 构建后的 `dist/client.js` 先由 Vite 输出为 CommonJS 包，再由仓库自己的 Rollup banner/footer 包进 DSH 的 `window.__ModuleLoader__.load({ id, factory })`。React、React DOM 和 JSX runtime 使用 DSH 共享基线，其余依赖全部打包；外部请求只允许这四个基线 id。
 - CSS 以 `?inline` 文本随 bundle 注入，KaTeX 的 woff2 字体与 Material Symbols SVG 都在构建时内联，没有远程资源。
 - `dist/` 是生成目录，已在 `.gitignore` 中忽略。发布到 npm 或通过 git 安装时，`prepare` 会构建；本地目录安装前请先运行 `pnpm build`。

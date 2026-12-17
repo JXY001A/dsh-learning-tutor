@@ -1,4 +1,4 @@
-import { access, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { access, cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -44,7 +44,9 @@ describe('legacy course import', () => {
     const sourceReadme = await readFile(join(fixtureLegacy, '01_hello', 'README.md'), 'utf8')
     const sourceCode = await readFile(join(fixtureLegacy, '01_hello', 'hello.py'), 'utf8')
     const now = new Date('2026-12-17T06:00:00.000Z')
-    const result = await importLegacyCourse({ legacyRoot: fixtureLegacy, libraryRoot, now })
+    const preview = await previewLegacyImport(fixtureLegacy, libraryRoot)
+    if (!preview.available) throw new Error('preview missing')
+    const result = await importLegacyCourse({ legacyRoot: fixtureLegacy, libraryRoot, now, previewToken: preview.preview.previewToken })
     expect(result).toEqual({ courseId: 'sample-course', title: 'sample-course' })
 
     const snapshot = await readLibrary(libraryRoot)
@@ -73,13 +75,15 @@ describe('legacy course import', () => {
 
   it('flags an existing course and imports a numbered copy on the second confirmation', async () => {
     const libraryRoot = await emptyLibrary()
-    await importLegacyCourse({ legacyRoot: fixtureLegacy, libraryRoot })
+    const firstPreview = await previewLegacyImport(fixtureLegacy, libraryRoot)
+    if (!firstPreview.available) throw new Error('preview missing')
+    await importLegacyCourse({ legacyRoot: fixtureLegacy, libraryRoot, previewToken: firstPreview.preview.previewToken })
     const second = await previewLegacyImport(fixtureLegacy, libraryRoot)
     expect(second.available).toBe(true)
     if (!second.available) return
     expect(second.preview.alreadyImported).toBe(true)
     expect(second.preview.targetId).toBe('sample-course-2')
-    const copy = await importLegacyCourse({ legacyRoot: fixtureLegacy, libraryRoot })
+    const copy = await importLegacyCourse({ legacyRoot: fixtureLegacy, libraryRoot, previewToken: second.preview.previewToken })
     expect(copy.courseId).toBe('sample-course-2')
     expect((await readLibrary(libraryRoot)).courses.map(course => course.id)).toEqual(['sample-course', 'sample-course-2'])
   })
@@ -88,7 +92,30 @@ describe('legacy course import', () => {
     const libraryRoot = await emptyLibrary()
     const missing = join(libraryRoot, 'no-legacy-here')
     await expect(previewLegacyImport(missing, libraryRoot)).resolves.toEqual({ available: false })
-    await expect(importLegacyCourse({ legacyRoot: missing, libraryRoot })).rejects.toThrow()
+    await expect(importLegacyCourse({ legacyRoot: missing, libraryRoot, previewToken: 'unused' })).rejects.toThrow()
     expect((await readLibrary(libraryRoot)).courses).toEqual([])
   })
-})
+
+  it('requires a fresh preview when the legacy source changes after preview', async () => {
+    const libraryRoot = await emptyLibrary()
+    const legacyRoot = await mkdtemp(join(tmpdir(), 'dsh-lt-legacy-src-'))
+    tempRoots.push(legacyRoot)
+    await cp(fixtureLegacy, legacyRoot, { recursive: true })
+    const first = await previewLegacyImport(legacyRoot, libraryRoot)
+    if (!first.available) throw new Error('preview missing')
+    const readme = join(legacyRoot, '01_hello', 'README.md')
+    await writeFile(readme, (await readFile(readme, 'utf8')) + '\n新增一行。\n')
+    await expect(importLegacyCourse({
+      legacyRoot,
+      libraryRoot,
+      previewToken: first.preview.previewToken,
+    })).rejects.toMatchObject({ code: 'preview-stale' })
+    expect((await readLibrary(libraryRoot)).courses).toEqual([])
+
+    const again = await previewLegacyImport(legacyRoot, libraryRoot)
+    if (!again.available) throw new Error('preview missing after change')
+    expect(again.preview.previewToken).not.toBe(first.preview.previewToken)
+    const imported = await importLegacyCourse({ legacyRoot, libraryRoot, previewToken: again.preview.previewToken })
+    expect(imported.courseId).toBe(again.preview.targetId)
+  })
+});

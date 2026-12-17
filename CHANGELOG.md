@@ -6,7 +6,9 @@
 - Replaced the fixed Desktop reader source with `$DSH_HOME/data/learning-tutor/<profileName>/courses/` (override: `DSH_LEARNING_TUTOR_LIBRARY_DIR`); a broken course is isolated as a warning.
 - Added authenticated library, library-version, legacy-preview routes and an owner-confirmed POST copy-import route. Legacy imports go through staging and never modify the source directory.
 - Reader now reads variable-length, multi-language courses; the catalog became a minimal library home with an explicit legacy import preview.
-- Added 19 new tests (45 total) covering validation, isolation, versioning, import, routes and library-home UI regressions.
+- Added 30 new tests (56 total) covering validation, isolation, versioning, import, routes, library-home UI regressions and dictionary parity.
+- Round-2 hardening: library root now uses Host `ctx.profileContext` (no shared `default` profile, validated profile name, env fallback only with both variables); `dependsOn` must point to an earlier lesson; daily reading tolerates a missing example file while strict import still fails; preview tokens reject changed legacy sources; limits of 300 referenced files and 20 MiB per course; coherent embedding fixture.
+- Fixed two issues found in the real-host pass: the mixed-locale Chinese dictionary entries and the notes-only lesson back button that was blocked by the view guard.
 
 ## 0.2.0 — 2026-12-17
 

@@ -13,8 +13,9 @@ import {
   LIBRARY_VERSION_ROUTE,
   PACKAGE_NAME,
 } from '../shared/constants.js'
-import { importLegacyCourse, previewLegacyImport } from './import-legacy.js'
-import { libraryVersion, readLibrary, resolveLibraryRoot } from './library.js'
+import { importLegacyCourse, LegacyPreviewStaleError, previewLegacyImport } from './import-legacy.js'
+import { libraryVersion, readLibrary, resolveLibraryRoot, type ProfileLocation } from './library.js'
+import { resolveLessonsDir } from './lessons.js'
 
 export { collectLessons, resolveLessonsDir, titleOf, summaryOf } from './lessons.js'
 export { libraryVersion, readLibrary, resolveLibraryRoot } from './library.js'
@@ -24,7 +25,7 @@ export { importLegacyCourse, previewLegacyImport } from './import-legacy.js'
 export const name = PACKAGE_NAME
 
 /** The browser-side webserver service is the only required Host service. */
-export const inject = ['webServer']
+export const inject = ['webServer', 'profileContext']
 
 /** Current snapshot route (kept under this export name for existing callers). */
 export const ROUTE = LIBRARY_ROUTE
@@ -48,6 +49,8 @@ interface HostWebServer {
 interface HostContext {
   effect: (callback: () => void | (() => void), label?: string) => () => void
   webServer: HostWebServer
+  /** Launcher-owned profile facts (name and DSH home) from ctx.profileContext. */
+  profileContext?: ProfileLocation
 }
 
 const BODY_LIMIT_BYTES = 16 * 1024
@@ -97,6 +100,7 @@ function isOwnerPeer(peer: HostPeer | undefined): boolean {
 
 /** Cordis entry: register the authenticated library and import routes. */
 export function apply(ctx: HostContext): void {
+  const libraryRoot = (): string => resolveLibraryRoot(ctx.profileContext)
   ctx.effect(() => {
     const disposers = [
       ctx.webServer.register({
@@ -105,7 +109,7 @@ export function apply(ctx: HostContext): void {
         auth: 'required',
         async resource() {
           try {
-            return jsonResponse(200, await readLibrary())
+            return jsonResponse(200, await readLibrary(libraryRoot()))
           } catch (error) {
             return jsonResponse(500, { error: 'library-unavailable', message: messageOf(error) })
           }
@@ -117,7 +121,7 @@ export function apply(ctx: HostContext): void {
         auth: 'required',
         async resource() {
           try {
-            return jsonResponse(200, { version: await libraryVersion(resolveLibraryRoot()) })
+            return jsonResponse(200, { version: await libraryVersion(libraryRoot()) })
           } catch (error) {
             return jsonResponse(500, { error: 'library-unavailable', message: messageOf(error) })
           }
@@ -129,7 +133,7 @@ export function apply(ctx: HostContext): void {
         auth: 'required',
         async resource() {
           try {
-            return jsonResponse(200, await previewLegacyImport())
+            return jsonResponse(200, await previewLegacyImport(resolveLessonsDir(), libraryRoot()))
           } catch (error) {
             return jsonResponse(500, { error: 'import-preview-unavailable', message: messageOf(error) })
           }
@@ -156,15 +160,22 @@ export function apply(ctx: HostContext): void {
             sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
             return
           }
-          if (typeof body !== 'object' || body === null || (body as { confirm?: unknown }).confirm !== true) {
+          const record = typeof body === 'object' && body !== null ? body as { confirm?: unknown; previewToken?: unknown } : null
+          if (record === null || record.confirm !== true) {
             sendJson(res, 400, { error: 'confirmation-required', message: 'Set confirm: true after reviewing the import preview.' })
             return
           }
+          if (typeof record.previewToken !== 'string' || record.previewToken === '') {
+            sendJson(res, 400, { error: 'preview-token-required', message: 'Import needs the previewToken returned by the import preview.' })
+            return
+          }
           try {
-            const imported = await importLegacyCourse()
-            sendJson(res, 200, { imported, library: await readLibrary() })
+            const imported = await importLegacyCourse({ libraryRoot: libraryRoot(), previewToken: record.previewToken })
+            sendJson(res, 200, { imported, library: await readLibrary(libraryRoot()) })
           } catch (error) {
-            sendJson(res, 500, { error: 'import-failed', message: messageOf(error) })
+            const status = error instanceof LegacyPreviewStaleError ? 409 : 500
+            const code = error instanceof LegacyPreviewStaleError ? 'preview-stale' : 'import-failed'
+            sendJson(res, status, { error: code, message: messageOf(error) })
           }
         },
       }),

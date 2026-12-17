@@ -95,7 +95,7 @@ describe('LessonReader in a DOM', () => {
     const inputActions = { insertQuote: vi.fn(() => true), submit: vi.fn() }
     await renderOpenedLesson({ useInput, inputActions })
 
-    const paragraph = screen.getByText('这一课用一个最小脚本认识课程的结构：讲义、参考代码和一个可核对的运行结果。')
+    const paragraph = screen.getByText((_, element) => element?.tagName === 'P' && (element.textContent ?? '').includes('建立词表和形状为 (4, 3) 的向量矩阵 E'))
     const range = document.createRange()
     range.selectNodeContents(paragraph)
     const selection = window.getSelection()
@@ -109,9 +109,9 @@ describe('LessonReader in a DOM', () => {
     await waitFor(() => expect(inputActions.insertQuote).toHaveBeenCalledTimes(1))
     const [prompt, summary] = inputActions.insertQuote.mock.calls[0] as unknown as [string, { title: string }]
     expect(prompt).toContain(TUTOR_MARKER)
-    expect(prompt).toContain('这一课用一个最小脚本认识课程的结构')
+    expect(prompt).toContain('建立词表和形状为 (4, 3) 的向量矩阵 E')
     expect(prompt).toContain(t('ask.instruction'))
-    expect(summary.title).toBe('第 1 课｜你好，学习教程')
+    expect(summary.title).toBe('第 1 课｜建立词表与向量矩阵')
     expect(inputActions.submit).toHaveBeenCalledTimes(1)
     expect(await screen.findByRole('dialog', { name: t('ai.title') })).toBeTruthy()
   })
@@ -156,7 +156,7 @@ describe('LessonReader in a DOM', () => {
     fireEvent.click(screen.getByRole('button', { name: t('import.action') }))
     expect(await screen.findByText(t('import.title'))).toBeTruthy()
     expect(screen.getByText(t('import.counts', { lessons: 3, code: 2 }))).toBeTruthy()
-    expect(screen.getAllByText('第 1 课｜你好，学习教程').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('第 1 课｜建立词表与向量矩阵').length).toBeGreaterThan(0)
 
     fireEvent.click(screen.getByRole('button', { name: t('import.confirm') }))
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(

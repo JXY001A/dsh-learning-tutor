@@ -133,6 +133,8 @@ export interface LegacyPreview {
   codeCount: number
   lessons: Array<{ id: string; number: string; title: string; summary: string; codeCount: number }>
   warnings: string[]
+  /** Content fingerprint that a confirming import must present back. */
+  previewToken: string
 }
 
 export type LegacyPreviewResult =

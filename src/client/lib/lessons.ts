@@ -79,11 +79,11 @@ export async function loadLegacyPreview(): Promise<LegacyPreviewResult> {
 }
 
 /** Confirm copying the previewed legacy course into the library. */
-export async function importLegacy(): Promise<{ imported: LegacyImportResult; library: LibrarySnapshot }> {
+export async function importLegacy(previewToken: string): Promise<{ imported: LegacyImportResult; library: LibrarySnapshot }> {
   const data = await fetchJson<unknown>(routeUrl(IMPORT_ROUTE), {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ confirm: true }),
+    body: JSON.stringify({ confirm: true, previewToken }),
   })
   if (data === null || typeof data !== 'object' || !isLibrarySnapshot((data as { library?: unknown }).library)) {
     throw new Error('Unexpected import response')

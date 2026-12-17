@@ -84,7 +84,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const lessons = courses.flatMap(course => course.lessons)
   const lesson = lessonId === null ? null : (lessons.find(item => item.key === lessonId) ?? null)
   const courseLessons = lesson === null ? [] : (courses.find(course => course.id === lesson.courseId)?.lessons ?? [])
-  const actualView: ViewMode = lesson === null ? 'catalog' : lesson.code.length === 0 && view !== 'readme' ? 'readme' : view
+  const actualView: ViewMode = lesson === null ? 'catalog' : lesson.code.length === 0 && (view === 'code' || view === 'split') ? 'readme' : view
   const isCatalog = actualView === 'catalog'
 
   const toc = useMemo(

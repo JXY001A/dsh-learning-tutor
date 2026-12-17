@@ -44,7 +44,7 @@ export function LegacyImport() {
     const preview = phase.preview
     setPhase({ kind: 'preview', preview, importing: true, error: null })
     try {
-      const result = await importLegacy()
+      const result = await importLegacy(preview.previewToken)
       store.getState().loadSuccess(result.library)
       store.getState().showNotice(t('import.success', { title: result.imported.title }), 'success')
       setPhase({ kind: 'idle' })

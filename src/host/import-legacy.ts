@@ -5,7 +5,7 @@
  * staging directory inside the library and renames it into courses/<id>
  * only after the generated pack validates.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { access, mkdir, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type {
@@ -126,6 +126,7 @@ export async function previewLegacyImport(
       codeCount: lesson.code.length,
     })),
     warnings: snapshot.warnings.map(warning => warning.id + ': ' + warning.message),
+    previewToken: legacyFingerprint(snapshot),
   }
   return { available: true, preview }
 }
@@ -134,14 +135,36 @@ export interface LegacyImportOptions {
   legacyRoot?: string
   libraryRoot?: string
   now?: Date
+  /** Fingerprint returned by previewLegacyImport; a changed source requires a new preview. */
+  previewToken: string
+}
+
+export class LegacyPreviewStaleError extends Error {
+  readonly code = 'preview-stale'
+  constructor() {
+    super('legacy source changed after the preview; preview it again before importing')
+    this.name = 'LegacyPreviewStaleError'
+  }
+}
+
+/** Content-based preview fingerprint, independent of file mtimes. */
+function legacyFingerprint(snapshot: Awaited<ReturnType<typeof collectLessons>>): string {
+  const hash = createHash('sha1').update('legacy-preview-v1\0')
+  for (const lesson of snapshot.lessons) {
+    hash.update('lesson\0' + lesson.id + '\0' + lesson.title + '\0' + lesson.readme + '\0')
+    for (const file of lesson.code) hash.update('file\0' + file.name + '\0' + file.content + '\0')
+  }
+  for (const warning of snapshot.warnings) hash.update('warning\0' + warning.id + '\0' + warning.message + '\0')
+  return hash.digest('hex').slice(0, 16)
 }
 
 /** Copy a recognised legacy course into the library as Course Pack v1. */
-export async function importLegacyCourse(options: LegacyImportOptions = {}): Promise<LegacyImportResult> {
+export async function importLegacyCourse(options: LegacyImportOptions): Promise<LegacyImportResult> {
   const legacyRoot = options.legacyRoot ?? resolveLessonsDir()
   const libraryRoot = options.libraryRoot ?? resolveLibraryRoot()
   const snapshot = await collectLessons(legacyRoot)
   if (snapshot.lessons.length === 0) throw new Error('no legacy lessons were found')
+  if (legacyFingerprint(snapshot) !== options.previewToken) throw new LegacyPreviewStaleError()
   const targetId = await uniqueCourseId(libraryRoot, slugify(basename(legacyRoot) || 'legacy-course'))
   const manifest = buildLegacyManifest(snapshot, legacyRoot, targetId, options.now ?? new Date())
   const stagingParent = join(libraryRoot, '.import-staging')
@@ -160,7 +183,7 @@ export async function importLegacyCourse(options: LegacyImportOptions = {}): Pro
       }
     }
     await writeFile(join(staging, 'course.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8')
-    const loaded = await loadLibraryCourse(staging, targetId)
+    const loaded = await loadLibraryCourse(staging, targetId, { strict: true })
     if (loaded.course === null) {
       throw new Error('imported pack failed validation: ' + loaded.issues.map(item => item.path + ': ' + item.message).join('; '))
     }

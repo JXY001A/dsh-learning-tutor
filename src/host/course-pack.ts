@@ -32,6 +32,8 @@ export interface CoursePackValidation {
 export const COURSE_PACK_SCHEMA_VERSION = 1
 export const COURSE_ID_MAX_LENGTH = 64
 export const COURSE_FILE_MAX_BYTES = 1024 * 1024
+export const COURSE_FILE_COUNT_MAX = 300
+export const COURSE_TOTAL_FILE_MAX_BYTES = 20 * 1024 * 1024
 const LESSON_COUNT_MAX = 200
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const ORIGINS: readonly CourseOrigin[] = ['generated', 'legacy-import', 'external-import']
@@ -193,8 +195,13 @@ export function validateCoursePack(raw: unknown): CoursePackValidation {
       seen.add(dependency)
       if (dependency === lesson.id) issue(issues, 'lessons[' + index + '].dependsOn', 'a lesson cannot depend on itself')
       else if (!lessonIds.has(dependency)) issue(issues, 'lessons[' + index + '].dependsOn', 'unknown lesson "' + dependency + '"')
+      else if (lessons.findIndex(candidate => candidate.id === dependency) >= index) {
+        issue(issues, 'lessons[' + index + '].dependsOn', 'must refer to a lesson that appears earlier in the lessons array:"' + dependency + '"')
+      }
     }
   }
+  const totalFiles = lessons.reduce((count, lesson) => count + 1 + lesson.examples.length, 0)
+  if (totalFiles > COURSE_FILE_COUNT_MAX) issue(issues, 'lessons', 'must reference at most ' + COURSE_FILE_COUNT_MAX + ' files (content + examples)')
   const visit = new Map<string, 'visiting' | 'done'>()
   const reportCycle = (lessonId: string, trail: string[]): void => {
     issue(issues, 'lessons.dependsOn', 'dependency cycle: ' + trail.concat(lessonId).join(' -> '))
@@ -251,39 +258,65 @@ async function readTextInside(baseDir: string, relativePath: string): Promise<st
 
 export interface LoadedCourse {
   course: LibraryCourse | null
+  /** Problems that make the course unreadable. */
   issues: CoursePackIssue[]
+  /** Tolerated problems: the lesson stays readable without the missing reference file. */
+  warnings: CoursePackIssue[]
+}
+
+export interface LoadCourseOptions {
+  /** Import/publish keep strict: a missing example makes the whole pack fail. */
+  strict?: boolean
 }
 
 /** Validate one courses/<id>/ directory and read every file the manifest names. */
-export async function loadLibraryCourse(courseDirectory: string, directoryName: string): Promise<LoadedCourse> {
+export async function loadLibraryCourse(
+  courseDirectory: string,
+  directoryName: string,
+  options: LoadCourseOptions = {},
+): Promise<LoadedCourse> {
   const issues: CoursePackIssue[] = []
+  const warnings: CoursePackIssue[] = []
+  const strict = options.strict === true
   let raw: unknown
   try {
     const text = (await readFile(join(courseDirectory, 'course.json'), 'utf8')).replace(/^\uFEFF/, '')
     raw = JSON.parse(text)
   } catch (error) {
-    return { course: null, issues: [{ path: 'course.json', message: messageOf(error) }] }
+    return { course: null, issues: [{ path: 'course.json', message: messageOf(error) }], warnings }
   }
   const validation = validateCoursePack(raw)
-  if (validation.manifest === null) return { course: null, issues: validation.issues }
+  if (validation.manifest === null) return { course: null, issues: validation.issues, warnings }
   const manifest = validation.manifest
   if (manifest.id !== directoryName) {
     issue(issues, 'id', 'course id "' + manifest.id + '" must match its directory name "' + directoryName + '"')
-    return { course: null, issues }
+    return { course: null, issues, warnings }
   }
 
   const lessons: LibraryLesson[] = []
+  let totalBytes = 0
+  const accountBytes = (text: string): void => {
+    totalBytes += Buffer.byteLength(text, 'utf8')
+    if (totalBytes > COURSE_TOTAL_FILE_MAX_BYTES) {
+      issue(issues, 'lessons', 'course files exceed ' + COURSE_TOTAL_FILE_MAX_BYTES + ' bytes in total')
+    }
+  }
   for (let index = 0; index < manifest.lessons.length; index++) {
     const spec = manifest.lessons[index] as CoursePackLesson
     const lessonDirectory = join(courseDirectory, 'lessons', spec.id)
     try {
       const readme = await readTextInside(lessonDirectory, spec.content)
+      accountBytes(readme)
       const code: LessonCodeFile[] = []
       for (const example of spec.examples) {
         try {
-          code.push({ name: example, content: await readTextInside(lessonDirectory, example) })
+          const content = await readTextInside(lessonDirectory, example)
+          accountBytes(content)
+          code.push({ name: example, content })
         } catch (error) {
-          issue(issues, 'lessons/' + spec.id + '/' + example, messageOf(error))
+          const problem = { path: 'lessons/' + spec.id + '/' + example, message: messageOf(error) }
+          if (strict) issues.push(problem)
+          else warnings.push(problem)
         }
       }
       if (issues.length === 0) {
@@ -304,7 +337,7 @@ export async function loadLibraryCourse(courseDirectory: string, directoryName: 
       issue(issues, 'lessons/' + spec.id + '/' + spec.content, messageOf(error))
     }
   }
-  if (issues.length > 0) return { course: null, issues }
+  if (issues.length > 0) return { course: null, issues, warnings }
   return {
     course: {
       id: manifest.id,
@@ -317,5 +350,6 @@ export async function loadLibraryCourse(courseDirectory: string, directoryName: 
       lessons,
     },
     issues: [],
+    warnings,
   }
 }

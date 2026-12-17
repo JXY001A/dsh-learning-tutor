@@ -18,6 +18,8 @@ const fixtureLibrary = fileURLToPath(new URL('../fixtures/library', import.meta.
 const fixtureLegacy = fileURLToPath(new URL('../fixtures/sample-course', import.meta.url))
 const previousLibrary = process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR
 const previousLegacy = process.env.DSH_LEARNING_TUTOR_LESSONS_DIR
+const previousHome = process.env.DSH_HOME
+const previousProfile = process.env.DSH_PROFILE
 
 interface TestRoute {
   kind: string
@@ -35,6 +37,10 @@ function restoreEnv(): void {
   else process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = previousLibrary
   if (previousLegacy === undefined) delete process.env.DSH_LEARNING_TUTOR_LESSONS_DIR
   else process.env.DSH_LEARNING_TUTOR_LESSONS_DIR = previousLegacy
+  if (previousHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = previousHome
+  if (previousProfile === undefined) delete process.env.DSH_PROFILE
+  else process.env.DSH_PROFILE = previousProfile
 }
 
 afterEach(async () => {
@@ -159,23 +165,41 @@ describe('Host routes', () => {
 
     const previewResponse = await route(IMPORT_PREVIEW_ROUTE).resource!(new Request('http://127.0.0.1' + IMPORT_PREVIEW_ROUTE))
     expect(previewResponse.status).toBe(200)
-    const previewPayload = await previewResponse.json() as { available: boolean; preview?: { lessonCount: number } }
+    const previewPayload = await previewResponse.json() as { available: boolean; preview?: { lessonCount: number; previewToken: string } }
     expect(previewPayload.available).toBe(true)
     expect(previewPayload.preview?.lessonCount).toBe(3)
+    if (previewPayload.preview === undefined) throw new Error('preview payload missing')
+    const previewToken = previewPayload.preview.previewToken
+    expect(previewToken).toMatch(/^[0-9a-f]{16}$/)
 
     const handler = route(IMPORT_ROUTE).handler!
     const missingConfirmation = await callHandler(handler, JSON.stringify({}), { principal: { kind: 'owner' } })
     expect(missingConfirmation.status).toBe(400)
     expect(missingConfirmation.json).toMatchObject({ error: 'confirmation-required' })
 
-    const notOwner = await callHandler(handler, JSON.stringify({ confirm: true }), { principal: { kind: 'other' } })
+    const notOwner = await callHandler(handler, JSON.stringify({ confirm: true, previewToken }), { principal: { kind: 'other' } })
     expect(notOwner.status).toBe(403)
 
-    const imported = await callHandler(handler, JSON.stringify({ confirm: true }), { principal: { kind: 'owner' } })
+    const missingToken = await callHandler(handler, JSON.stringify({ confirm: true }), { principal: { kind: 'owner' } })
+    expect(missingToken.status).toBe(400)
+    expect(missingToken.json).toMatchObject({ error: 'preview-token-required' })
+
+    const imported = await callHandler(handler, JSON.stringify({ confirm: true, previewToken }), { principal: { kind: 'owner' } })
     expect(imported.status).toBe(200)
     expect(imported.json).toMatchObject({ imported: { courseId: 'sample-course' } })
     const library = await readLibrary(libraryRoot)
     expect(library.courses.map(course => course.id)).toEqual(['sample-course'])
     expect(library.courses[0]?.lessons).toHaveLength(3)
   })
-})
+
+  it('refuses an unresolved profile instead of writing to a shared default library', async () => {
+    delete process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR
+    delete process.env.DSH_HOME
+    delete process.env.DSH_PROFILE
+    install()
+    const response = await route(LIBRARY_ROUTE).resource!(new Request('http://127.0.0.1' + LIBRARY_ROUTE))
+    expect(response.status).toBe(500)
+    const payload = await response.json() as { error: string }
+    expect(payload.error).toBe('library-unavailable')
+  })
+});

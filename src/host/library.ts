@@ -8,8 +8,7 @@
  */
 import { createHash } from 'node:crypto'
 import { readdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import type { LibrarySnapshot, LibraryWarning } from '../shared/types.js'
 import { loadLibraryCourse } from './course-pack.js'
 import { displayPath } from './lessons.js'
@@ -21,13 +20,54 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The default unified library root, per the D1 decision. */
-export function resolveLibraryRoot(env: NodeJS.ProcessEnv = process.env): string {
+/** Facts the DSH profile launcher gives the Host (ctx.profileContext). */
+export interface ProfileLocation {
+  name?: string
+  home?: string
+}
+
+export class LibraryLocationError extends Error {
+  readonly code: 'library-profile-unresolved' | 'library-profile-invalid' | 'library-home-invalid'
+  constructor(code: LibraryLocationError['code'], message: string) {
+    super(message)
+    this.name = 'LibraryLocationError'
+    this.code = code
+  }
+}
+
+const PROFILE_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+function profileHome(profile: ProfileLocation | undefined, env: NodeJS.ProcessEnv): { name: string; home: string } {
+  const name = (profile?.name ?? env.DSH_PROFILE ?? '').trim()
+  const home = (profile?.home ?? env.DSH_HOME ?? '').trim()
+  if (name === '' || home === '') {
+    throw new LibraryLocationError(
+      'library-profile-unresolved',
+      'DSH profile facts are unavailable (ctx.profileContext, DSH_PROFILE and DSH_HOME); refusing to guess a shared default library',
+    )
+  }
+  if (name === '.' || name === '..' || !PROFILE_NAME_RE.test(name) || name.includes('..')) {
+    throw new LibraryLocationError('library-profile-invalid', 'DSH profile name cannot be used as a library directory segment: ' + JSON.stringify(name))
+  }
+  if (!isAbsolute(home)) {
+    throw new LibraryLocationError('library-home-invalid', 'DSH home must be an absolute path')
+  }
+  return { name, home }
+}
+
+/**
+ * Resolve the default unified library root (D1).
+ *
+ * Prefer the Host-provided ctx.profileContext. Only fall back to the launcher
+ * environment when both DSH_PROFILE and DSH_HOME are present. There is no
+ * shared "default" profile: unknown profile facts are a hard error.
+ * DSH_LEARNING_TUTOR_LIBRARY_DIR remains the explicit development/test override.
+ */
+export function resolveLibraryRoot(profileContext?: ProfileLocation, env: NodeJS.ProcessEnv = process.env): string {
   const override = env[LIBRARY_DIR_ENV]?.trim()
   if (override !== undefined && override !== '') return override
-  const home = env.DSH_HOME?.trim() || join(homedir(), '.dsh')
-  const profile = env.DSH_PROFILE?.trim() || 'default'
-  return join(home, 'data', 'learning-tutor', profile)
+  const profile = profileHome(profileContext, env)
+  return join(profile.home, 'data', 'learning-tutor', profile.name)
 }
 
 /** Content fingerprint from path, size and mtime only (no file contents). */
@@ -82,6 +122,15 @@ export async function readLibrary(root: string = resolveLibraryRoot()): Promise<
     const loaded = await loadLibraryCourse(join(coursesDirectory, entry.name), entry.name)
     if (loaded.course !== null) {
       courses.push(loaded.course)
+      for (const warning of loaded.warnings) {
+        const lessonMatch = /^lessons\/([^/]+)\//.exec(warning.path)
+        warnings.push({
+          scope: 'lesson',
+          courseId: entry.name,
+          ...(lessonMatch === null ? {} : { lessonId: lessonMatch[1] }),
+          message: warning.path + ': ' + warning.message,
+        })
+      }
     } else {
       for (const problem of loaded.issues) {
         warnings.push({ scope: 'course', courseId: entry.name, message: problem.path + ': ' + problem.message })
