@@ -1,0 +1,103 @@
+{
+  "run": {
+    "label": "M1.1 acceptance — post-fix Course Author preset run",
+    "date": "2026-12-17",
+    "timezone": "Asia/Shanghai",
+    "draftId": "draft-55a22c8abd5b",
+    "sessionId": "session-fe89dc10-0f6b-4e88-b7dd-8043c8167bbb",
+    "agentPreset": "course-author",
+    "agentPresetSelectedEvent": "course-author",
+    "model": {
+      "configModel": "deepseek-flash",
+      "uiLabel": "DeepSeek-V4.1-Flash Low"
+    },
+    "promptVersion": "course-author-m1.1-v1",
+    "sourceLog": "DSH session event log (session.v4.jsonl.zstd) — assistant/message data.usage; draft.json timing fields; no token estimate used."
+  },
+  "draftTimings": {
+    "outlineGenerateMs": 14789,
+    "firstLessonGenerateMs": 58091,
+    "firstReadableMs": 185081,
+    "definitions": {
+      "outlineGenerateMs": "draft.createdAt → outline saved (draft.updatedAt at outline save)",
+      "firstLessonGenerateMs": "owner confirmation/continuation requestedAt → first lesson savedAt",
+      "firstReadableMs": "draft.createdAt → first lesson savedAt"
+    }
+  },
+  "sessionTiming": {
+    "turn1Start": "2026-12-17T09:00:08.252Z",
+    "turn1End": "2026-12-17T09:00:38.869Z",
+    "turn1DurationMs": 30617,
+    "turn2Start": "2026-12-17T09:02:27.095Z",
+    "turn2End": "2026-12-17T09:03:29.935Z",
+    "turn2DurationMs": 62840,
+    "promptToOutlineSavedMs": 26641,
+    "promptToFirstLessonSavedMs": 196933,
+    "waitBetweenOutlineResponseAndConfirmationMs": 108226,
+    "note": "Wall times come from turn events; promptToFirstLessonSavedMs includes the human/UI pause between turns."
+  },
+  "tokenUsage": {
+    "source": "assistant/message data.usage records in the DSH session log",
+    "records": 8,
+    "turn1": {
+      "inputTokens": 15391,
+      "outputTokens": 4277,
+      "cacheReadTokens": 41856,
+      "cacheWriteTokens": 0,
+      "totalTokens": 61524
+    },
+    "turn2": {
+      "inputTokens": 4520,
+      "outputTokens": 14863,
+      "cacheReadTokens": 98176,
+      "cacheWriteTokens": 0,
+      "totalTokens": 117559
+    },
+    "total": {
+      "inputTokens": 19911,
+      "outputTokens": 19140,
+      "cacheReadTokens": 140032,
+      "cacheWriteTokens": 0,
+      "totalTokens": 179083
+    },
+    "note": "These are DSH-reported fields (input/output/cacheRead/cacheWrite/total), not estimates. Separate session-title LLM requests are not included."
+  },
+  "actualToolCalls": [
+    "skill",
+    "course_create_draft",
+    "course_save_outline",
+    "course_get_draft",
+    "course_claim_first_lesson",
+    "course_write_first_lesson"
+  ],
+  "skillLoad": {
+    "calls": 1,
+    "error": false
+  },
+  "visibleToolNames": [
+    "ask_user_question",
+    "course_claim_first_lesson",
+    "course_create_draft",
+    "course_get_draft",
+    "course_save_outline",
+    "course_write_first_lesson",
+    "cua_run_code",
+    "enter_worktree",
+    "exit_worktree",
+    "load_workspace_dependencies",
+    "session_event_read",
+    "session_event_search",
+    "session_event_trace",
+    "session_search",
+    "session_trace",
+    "skill",
+    "web_fetch",
+    "web_search"
+  ],
+  "artifacts": {
+    "firstLessonMarkdownBytes": 11800,
+    "firstLessonExampleBytes": 574,
+    "handoffBytes": 4956,
+    "outlineLessons": 3
+  }
+}

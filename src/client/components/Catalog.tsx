@@ -1,4 +1,5 @@
 import { Icon } from '@/client/components/Icon'
+import { AuthorDrafts } from '@/client/components/AuthorDrafts'
 import { LegacyImport } from '@/client/components/LegacyImport'
 import { useT } from '@/client/i18n/context'
 import type { LibraryCourse, LibrarySnapshot } from '@/shared/types'
@@ -32,6 +33,7 @@ export function Catalog(props: { snapshot: LibrarySnapshot; onOpenLesson: (key: 
           <span className="lr-overviewCount">{t('catalog.courseCount', { count: courses.length })}</span>
         </div>
         <div className="lr-overviewSource">{t('catalog.source', { source: props.snapshot.source })}</div>
+        <AuthorDrafts snapshot={props.snapshot} onOpenLesson={props.onOpenLesson} />
         <LegacyImport />
         {warnings.length === 0 ? null : (
           <details className="lr-warnings">

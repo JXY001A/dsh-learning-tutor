@@ -1,0 +1,130 @@
+{
+  "schemaVersion": 1,
+  "draftId": "draft-55a22c8abd5b",
+  "profileName": "desktop",
+  "sessionId": "session-fe89dc10-0f6b-4e88-b7dd-8043c8167bbb",
+  "requestId": "call_00_ameYp20NRn7RSUnL0H5c9503",
+  "revision": 1,
+  "confirmedRevision": 1,
+  "status": "first_lesson_review",
+  "goal": "用 3 节 Python + NumPy 实践课理解 Embedding 的基本原理，并能亲手实现一个简单的词向量查表功能。",
+  "learnerBackground": "前端工程师，熟悉 JavaScript 和 TypeScript；有一点 Python 基础；数学基础比较薄弱。想通过代码和具体例子理解 Embedding，而非做数学推导。",
+  "constraints": "共 3 节课；使用 Python 与 NumPy；零基础友好地补充必要数学；最终成果是能运行的简单词向量查表功能。聚焦 Embedding 推理与查表，不涉及模型训练。",
+  "outline": {
+    "title": "从查表到语义：用 Python 和 NumPy 动手理解 Embedding",
+    "goal": "用 3 节 Python + NumPy 实践课理解 Embedding 的基本原理，并能亲手实现一个简单的词向量查表功能。",
+    "audience": "熟悉 JavaScript/TypeScript、有一点 Python 基础、数学基础较薄弱，希望用代码理解 Embedding 的前端工程师。",
+    "learnerBackground": "知道变量、函数、数组/对象等编程概念；能用 Python 写简单脚本，但不熟悉 NumPy 和多维数组；没有系统的线性代数基础。",
+    "assumptions": [
+      "每课约需 40–50 分钟，三课合计约 135 分钟；以短小、可立即验证的练习为主。",
+      "学习者能在本地终端运行 Python 脚本并已安装 NumPy，使用代码编辑器和命令行即可完成全部练习。",
+      "使用固定的小词表与手工构造的微型向量矩阵，不下载模型、数据集或预训练权重，也不要求联网运行。",
+      "点积、长度和余弦相似度按需解释，不要求预先学习线性代数或微积分。",
+      "词向量查表指按 token ID 从 Embedding 矩阵取出对应向量；课程不包含词向量训练、分词器实现或接入大模型。"
+    ],
+    "prerequisites": [
+      "能读懂并修改基本的 Python 变量、字典、列表、循环和函数。",
+      "能在终端运行 Python 脚本；NumPy 和线性代数不要求预先掌握。"
+    ],
+    "outcomes": [
+      "能用自己的话解释 token、token ID、词表、向量、维度与 Embedding 矩阵之间的关系，并区分词与 ID。",
+      "能用 NumPy 正确创建矩阵、检查 shape、按 ID 取出单行或多行，并预测结果形状。",
+      "能手算并编程计算点积、向量长度与余弦相似度，解释结果为何衡量方向相似性，并处理零向量和维度不一致。",
+      "能实现一个可复用的 mini 词向量查表器：支持单词与批量查询、明确的未知词策略，并按余弦相似度返回最近邻。"
+    ],
+    "teachingStrategy": "以最终可运行的查表器为目标，每课只推进一个主要能力，并用一个可观察的小成品收尾。先从学习者熟悉的 JavaScript/TypeScript 字典或数组映射切入，再落实到 NumPy 的形状与索引；数学只在有用时引入，用具体数字、手算与预测输出降低门槛。采用“先预测、再运行、最后解释”的示例驱动方式，配以错误案例和小步练习；始终把查表机制与语义、训练机制分开，避免让微型矩阵的随机数值被误解为真实语义。",
+    "technicalEnvironment": "Python 3 + NumPy，标准库仅使用内置类型与必要的错误检查；用终端运行单个 .py 文件，代码在本地执行。无需深度学习框架、GPU、网络、预训练模型或第三方数据集；不锁定 Python 或 NumPy 的具体小版本。",
+    "finalOutcome": "完成一个可导入、可运行的小型 Python 模块：用词表把单词映射为 ID，再按 ID 从固定 Embedding 矩阵查表；支持单个词与词列表查询，将未知词明确映射到 <unk> 行，并能按余弦相似度找出某个词的最近邻。无模型训练，核心产物是亲手实现的查表功能。",
+    "lessons": [
+      {
+        "id": "id-to-vector",
+        "title": "Embedding 是一张带形状的字典：用 NumPy 取出一行向量",
+        "objective": "解释 token ID 与 Embedding 向量的关系，并能用 NumPy 创建一个小矩阵、读取其 shape，再按 token ID 正确取出一个向量。",
+        "keyConcepts": [
+          "token 与 token ID",
+          "词表 vocabulary",
+          "向量与维度",
+          "Embedding 矩阵（行数 = 词表大小，列数 = 向量维度）",
+          "NumPy ndarray 的 shape、索引与切片",
+          "查表 = 用整数 ID 取矩阵的一行；不需要扫描整张表"
+        ],
+        "practice": "根据给定词表 {'cat': 0, 'dog': 1, 'apple': 2} 手工构造一个 3×4 的微型 Embedding 矩阵。先用纸笔或注释预测 cat 与 apple 的向量及各自的 shape，再运行 NumPy 代码验证；最后找出 dog 对应的行，并观察查询不存在的 token 时字典会发生什么。",
+        "checkpoint": "不看答案能说明为什么是“先得到 ID，再查第几行”，能写代码拿出 cat 的 4 个数字，并准确区分单个向量的 shape (4,) 与整个矩阵的 shape (3, 4)；知道 KeyError 说明词不在自定义词表中，留待下一阶段统一处理未知词。",
+        "dependsOn": [],
+        "estimatedMinutes": 40
+      },
+      {
+        "id": "cosine-similarity",
+        "title": "向量如何表示“接近”：手算并编程计算余弦相似度",
+        "objective": "理解点积、向量长度与余弦相似度的含义，能用 NumPy 实现相似度函数，并从一组微型向量中找出与查询向量方向最接近的候选。",
+        "keyConcepts": [
+          "点积：对应位置相乘再求和",
+          "向量长度（L2 范数）",
+          "余弦相似度 = 点积 ÷ 两个向量长度之积",
+          "数值接近 1、0、-1 的方向意义",
+          "零向量没有定义好的方向、维度不同不能比较",
+          "玩具向量仅用于演示计算，不等同于真实语义训练结果"
+        ],
+        "practice": "先对两个 2 维小向量 [1, 0] 与 [1, 1] 手算点积、长度和余弦相似度，再实现 cosine_similarity(a, b)：检查维度一致，遇到零向量给出明确错误。用该函数对一组 4×3 的微型词向量（可复用第一课的小表）逐个计算查询词的相似度并排序，同时预测哪一行与自己最相似。",
+        "checkpoint": "能用自己的话解释为什么余弦相似度要除以两个长度，能正确报告手算结果约为 0.707，并让代码在同一组数据上得到相同结果；候选排序中查询向量自身得分为 1，能解释零向量或维度不匹配为何要报错，而不是悄悄返回数字。",
+        "dependsOn": [
+          "id-to-vector"
+        ],
+        "estimatedMinutes": 45
+      },
+      {
+        "id": "mini-lookup",
+        "title": "组装 mini 词向量查表器：单词、批量查询与未知词",
+        "objective": "把词表映射、矩阵索引与余弦相似度组合成一个可复用的小模块，支持单词查表、批量查表、明确的未知词回退，并返回某个词的最近邻。",
+        "keyConcepts": [
+          "从 token 到 ID、从 ID 到行的两段映射",
+          "向量维度 D 与批量查询形状 (N, D)",
+          "未知词与 <unk> 回退策略",
+          "明确的错误边界：词表或矩阵不一致、缺少 <unk>、无候选邻居",
+          "将查表、输入检查与相似度排序分工组合"
+        ],
+        "practice": "实现 embedding_lookup.py：输入词表、Embedding 矩阵和单词，返回对应的 NumPy 向量；输入词列表时返回形状为 (N, D) 的矩阵；不认识的词一律取词表中的 <unk> 行。再组合第二课的 cosine_similarity 实现 nearest(word, k)，排除单词自身后返回最接近的 k 个邻居。最后用已学单词、混合批量、未知词和自定义小矩阵逐项验证。",
+        "checkpoint": "可运行脚本或独立函数自查：已知词的返回值等于矩阵原行；批量 2 个词的 shape 为 (2, D)；不认识的词与 <unk> 的向量完全相同；nearest 的结果不包含查询词本身且按相似度从高到低排列。能解释这些行为分别由词表映射、NumPy 形状或排序中的哪一步负责，并说明这个查表器不会训练或自动修正向量。",
+        "dependsOn": [
+          "cosine-similarity"
+        ],
+        "estimatedMinutes": 50
+      }
+    ],
+    "totalEstimatedMinutes": 135
+  },
+  "sources": [],
+  "firstLesson": {
+    "lessonId": "id-to-vector",
+    "title": "Embedding 是一张带形状的字典：用 NumPy 取出一行向量",
+    "revision": 1,
+    "readmePath": "lessons/id-to-vector/README.md",
+    "examples": [
+      "examples/first_lookup.py"
+    ],
+    "handoffPath": "lessons/id-to-vector/handoff.json",
+    "savedAt": "2026-12-17T09:03:25.185Z",
+    "validation": {
+      "structural": true,
+      "content": true,
+      "issues": []
+    }
+  },
+  "timings": {
+    "outlineGenerateMs": 14789,
+    "firstLessonGenerateMs": 58091,
+    "firstReadableMs": 185081
+  },
+  "metrics": {
+    "firstLessonAttempts": 1,
+    "retryCount": 0,
+    "modelCalls": null,
+    "tokens": null,
+    "tokenNote": "Not exposed by DSH 0.3.0-rc.3 tool context; not estimated."
+  },
+  "continuation": null,
+  "generation": null,
+  "lastError": null,
+  "createdAt": "2026-12-17T09:00:20.104Z",
+  "updatedAt": "2026-12-17T09:03:25.193Z"
+}

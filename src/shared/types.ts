@@ -119,6 +119,10 @@ export interface LibrarySnapshot {
   version: string
   courses: LibraryCourse[]
   warnings: LibraryWarning[]
+  /** M1 authoring drafts; kept out of `courses` until a future publish step. */
+  drafts?: CourseDraftView[]
+  /** Lesson-1 previews shaped like LibraryCourse so the existing Reader can open them. */
+  draftCourses?: LibraryCourse[]
 }
 
 /** Admission preview of the old numbered desktop course directory. */
@@ -145,4 +149,103 @@ export type LegacyPreviewResult =
 export interface LegacyImportResult {
   courseId: string
   title: string
+}
+
+/** M1.1 course-authoring draft states. */
+export type CourseDraftStatus =
+  | 'outline_draft'
+  | 'outline_confirmed'
+  | 'generating_first_lesson'
+  | 'first_lesson_review'
+  | 'needs_retry'
+  | 'needs_revision'
+
+export interface CourseOutlineLesson {
+  id: string
+  title: string
+  objective: string
+  keyConcepts: string[]
+  practice: string
+  checkpoint: string
+  dependsOn: string[]
+  estimatedMinutes: number
+}
+
+export interface CourseOutline {
+  title: string
+  goal: string
+  audience: string
+  learnerBackground: string
+  assumptions: string[]
+  prerequisites: string[]
+  outcomes: string[]
+  teachingStrategy: string
+  technicalEnvironment: string
+  finalOutcome?: string
+  lessons: CourseOutlineLesson[]
+  totalEstimatedMinutes: number
+}
+
+/** A source actually consulted by the author, not a fabricated citation. */
+export interface CourseSource {
+  title?: string
+  url: string
+  version?: string
+  checkedAt: string
+  note?: string
+}
+
+export interface LessonExampleFile {
+  path: string
+  content: string
+}
+
+/** A compact continuity record that the next lesson can receive without the full text. */
+export interface LessonHandoff {
+  lessonId: string
+  title: string
+  taught: string[]
+  terms: Array<{ term: string; meaning: string }>
+  functions: Array<{ name: string; signature: string; purpose: string }>
+  variables: Array<{ name: string; meaning: string }>
+  exampleFiles: string[]
+  exercises: string[]
+  reusableForNext: string[]
+  nextPrerequisites: string[]
+  generatedAt: string
+}
+
+export interface CourseDraftTimings {
+  outlineGenerateMs: number | null
+  firstLessonGenerateMs: number | null
+  firstReadableMs: number | null
+}
+
+export interface CourseDraftMetrics {
+  firstLessonAttempts: number
+  retryCount: number
+  modelCalls: number | null
+  tokens: number | null
+  tokenNote: string
+}
+
+/** The small, stable view the existing library home and draft UI consume. */
+export interface CourseDraftView {
+  draftId: string
+  title: string
+  goal: string
+  status: CourseDraftStatus
+  revision: number
+  confirmedRevision: number | null
+  createdAt: string
+  updatedAt: string
+  outline: CourseOutline | null
+  firstLesson: { lessonId: string; title: string } | null
+  previewLessonKey: string | null
+  canContinue: boolean
+  continuation: { state: 'requested' | 'failed' | 'idle'; message?: string } | null
+  lastError: string | null
+  sources: CourseSource[]
+  timings: CourseDraftTimings
+  metrics: CourseDraftMetrics
 }

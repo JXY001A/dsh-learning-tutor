@@ -1,0 +1,109 @@
+{
+  "lessonId": "id-to-vector",
+  "title": "Embedding 是一张带形状的字典：用 NumPy 取出一行向量",
+  "taught": [
+    "区分 token、token ID、词表与向量的角色；ID 表示行地址而非语义分数",
+    "说明向量与维度的含义，以及 Embedding 矩阵“一行一个 token 向量”的布局",
+    "用 np.array 从嵌套列表创建 ndarray，读取 shape 为 (行数, 列数)",
+    "用“词表取 ID，再按从 0 开始的整数 ID 索引矩阵”查出一行向量",
+    "区分整个矩阵形状 (R, D) 与单个向量形状 (D,)，并知道嵌套列表要保留为行结构",
+    "词表与矩阵的行顺序必须一致；新增或交换行时必须同步维护映射",
+    "识别常见错误：对矩阵使用字符串键会得到 IndexError，词表缺少 token 会得到 KeyError，行号越界会得到 IndexError",
+    "示例中的数值是教学用手工玩具向量，不能当作真实语义或训练结果"
+  ],
+  "terms": [
+    {
+      "term": "token",
+      "meaning": "模型处理文本时使用的一个基本单位。本课把完整单词当作 token，真实模型也可能使用子词或标点。"
+    },
+    {
+      "term": "词表（vocabulary）",
+      "meaning": "保存 token 到 token ID 映射的字典；本课词表是手工定义的。"
+    },
+    {
+      "term": "token ID",
+      "meaning": "词表给 token 分配的整数，在本课中用作 Embedding 矩阵的行索引，不是相似度或大小分数。"
+    },
+    {
+      "term": "向量（vector）",
+      "meaning": "一列有顺序、固定长度的数字；本课每个词用 4 维向量表示。"
+    },
+    {
+      "term": "维度（dimension）",
+      "meaning": "一个向量包含的数字个数。本课词向量的维度是 4。"
+    },
+    {
+      "term": "Embedding 矩阵",
+      "meaning": "行对应词表条目、列对应向量维度的二维数字表；本课是手工构造的 3×4 玩具矩阵。"
+    },
+    {
+      "term": "ndarray",
+      "meaning": "NumPy 的 N 维数组对象；本课的 embedding_matrix 和 cat_vector 都是 ndarray。"
+    },
+    {
+      "term": "shape",
+      "meaning": "ndarray 描述每个轴长度的元组；矩阵 (3, 4) 表示 3 行 4 列，一维向量 (4,) 表示一个轴上有 4 个数字。"
+    },
+    {
+      "term": "行索引（index）",
+      "meaning": "按位置定位矩阵行的整数；从 0 开始，所以 ID 2 对应第 3 行。"
+    },
+    {
+      "term": "KeyError",
+      "meaning": "字典中不存在所查键时抛出的异常；本课 vocabulary['bird'] 会抛出 KeyError: 'bird'。"
+    },
+    {
+      "term": "IndexError",
+      "meaning": "索引无效或越界时的异常；本课对矩阵使用字符串索引或使用超出范围的行号可能触发它。"
+    }
+  ],
+  "functions": [
+    {
+      "name": "np.array",
+      "signature": "np.array(object)",
+      "purpose": "将嵌套的 Python 列表转换为 ndarray；外层列表的每一项作为一行。"
+    },
+    {
+      "name": "ndarray.tolist",
+      "signature": "array.tolist()",
+      "purpose": "把数组转为普通 Python 列表的嵌套结构，本课仅用于把向量打印得更易读。"
+    }
+  ],
+  "variables": [
+    {
+      "name": "vocabulary",
+      "meaning": "token 到整数行 ID 的字典：{'cat': 0, 'dog': 1, 'apple': 2}。"
+    },
+    {
+      "name": "embedding_matrix",
+      "meaning": "手工构造的 3×4 玩具 Embedding 矩阵；第 0 行对应 cat，第 1 行对应 dog，第 2 行对应 apple。"
+    },
+    {
+      "name": "cat_id",
+      "meaning": "vocabulary['cat'] 的结果 0，是接下来用于矩阵行索引的整数。"
+    },
+    {
+      "name": "cat_vector",
+      "meaning": "embedding_matrix[cat_id] 的结果；主示例中数值为 [0.2, -0.4, 0.7, 0.1]，shape 为 (4,) 的 ndarray。"
+    }
+  ],
+  "exampleFiles": [
+    "examples/first_lookup.py"
+  ],
+  "exercises": [
+    "独立构造并注释预测一个 3×4 的玩具矩阵，验证 cat、apple、dog 均取到词表对应的行且向量形状均为 (4,)",
+    "运行 vocabulary['bird'] 并识别 KeyError，说明失败发生在词表阶段而非矩阵索引阶段"
+  ],
+  "reusableForNext": [
+    "词表 vocabulary 与 embedding_matrix 的对应约定及从 0 开始的行索引方法",
+    "主示例的 3×4 矩阵（cat、dog、apple 三行）可作为下一课余弦相似度练习的候选向量",
+    "对 (R, D) 矩阵与 (D,) 单个向量的形状直觉，以及先验证维度再比较的意识"
+  ],
+  "nextPrerequisites": [
+    "能把 token 经词表映射为 ID，再从矩阵取出对应向量",
+    "能说明 Embedding 矩阵的行数、列数与单个向量维度的区别",
+    "能把向量理解为有顺序的固定长度数字列表，并能用 NumPy 取得一行",
+    "本课未教授点积、范数、余弦相似度、批量查表或未知词回退；这些留待后续课程"
+  ],
+  "generatedAt": "2026-12-17T09:03:25.184Z"
+}

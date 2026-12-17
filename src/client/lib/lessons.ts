@@ -1,5 +1,16 @@
-import { IMPORT_PREVIEW_ROUTE, IMPORT_ROUTE, LIBRARY_ROUTE } from '@/shared/constants'
-import type { LegacyImportResult, LegacyPreviewResult, LibrarySnapshot } from '@/shared/types'
+import {
+  AUTHOR_CONFIRM_ROUTE,
+  AUTHOR_CONTINUE_ROUTE,
+  IMPORT_PREVIEW_ROUTE,
+  IMPORT_ROUTE,
+  LIBRARY_ROUTE,
+} from '@/shared/constants'
+import type {
+  CourseDraftView,
+  LegacyImportResult,
+  LegacyPreviewResult,
+  LibrarySnapshot,
+} from '@/shared/types'
 import type { LibraryLoadError, LoadErrorKind } from '@/client/types'
 
 interface DshTransportGlobal {
@@ -173,4 +184,36 @@ export async function importLegacy(previewToken: string): Promise<{ imported: Le
     throw new Error('Unexpected import response')
   }
   return data as { imported: LegacyImportResult; library: LibrarySnapshot }
+}
+
+export interface AuthorActionResponse {
+  draft: CourseDraftView
+  library: LibrarySnapshot
+  started: boolean
+  continuationError?: string
+}
+
+async function authorAction(route: string, draftId: string, revision: number): Promise<AuthorActionResponse> {
+  const data = await fetchJson<unknown>(routeUrl(route), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ draftId, revision }),
+  })
+  if (data === null || typeof data !== 'object'
+    || !isLibrarySnapshot((data as { library?: unknown }).library)
+    || (data as { draft?: unknown }).draft === null
+    || typeof (data as { draft?: unknown }).draft !== 'object') {
+    throw new Error('Unexpected authoring response')
+  }
+  return data as AuthorActionResponse
+}
+
+/** Owner-only UI action: confirm the reviewed outline revision and request continuation. */
+export function confirmDraftOutline(draftId: string, revision: number): Promise<AuthorActionResponse> {
+  return authorAction(AUTHOR_CONFIRM_ROUTE, draftId, revision)
+}
+
+/** Owner-only UI action: retry/continue first-lesson generation for the confirmed revision. */
+export function continueFirstLesson(draftId: string, revision: number): Promise<AuthorActionResponse> {
+  return authorAction(AUTHOR_CONTINUE_ROUTE, draftId, revision)
 }

@@ -80,7 +80,9 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const scrollPositions = useRef<Record<string, number>>({})
   const submitLock = useRef(false)
 
-  const courses = load.status === 'ready' ? load.data.courses : []
+  const courses = load.status === 'ready'
+    ? [...load.data.courses, ...(load.data.draftCourses ?? [])]
+    : []
   const lessons = courses.flatMap(course => course.lessons)
   const lesson = lessonId === null ? null : (lessons.find(item => item.key === lessonId) ?? null)
   const courseLessons = lesson === null ? [] : (courses.find(course => course.id === lesson.courseId)?.lessons ?? [])

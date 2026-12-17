@@ -1,0 +1,100 @@
+{
+  "lessonId": "01-words-to-ids",
+  "title": "先把词变成编号：词表与 Token ID",
+  "taught": [
+    "文本先经“转小写 → 按空白切分”变成 token 列表",
+    "从小语料构建固定词表：<unk> 固定为 ID 0，其余 token 按字母顺序编号",
+    "token 到 ID 与 ID 到 token 的双向映射",
+    "encode() 把 token 映射为 ID，遇到 OOV 时使用 <unk> 的 ID，且不修改词表",
+    "ID 序列长度等于 token 数量；用长度、范围和 unknown 断言自检",
+    "token ID 是类别标签或行号，大小不表示语义、重要性或距离"
+  ],
+  "terms": [
+    {
+      "term": "token",
+      "meaning": "处理文本时采用的一个单位；本课中是把文本转小写后按空白切分得到的词。"
+    },
+    {
+      "term": "tokenize()",
+      "meaning": "把文本转小写并按空白切分为 token 列表的函数。"
+    },
+    {
+      "term": "词表（vocabulary）",
+      "meaning": "为每个不同 token 分配唯一整数 ID 的映射，本课还包含特殊 token <unk>。"
+    },
+    {
+      "term": "token ID",
+      "meaning": "词表分配给 token 的整数编号；在本课和后续查表中作为类别标签或行号，不是可比较大小的数值。"
+    },
+    {
+      "term": "OOV（Out-Of-Vocabulary，未登录词）",
+      "meaning": "出现在输入中但不在固定词表里的 token。"
+    },
+    {
+      "term": "<unk>",
+      "meaning": "表示未知词的特殊 token；本课固定其 ID 为 0，所有 OOV 都映射到它。"
+    },
+    {
+      "term": "ID 序列",
+      "meaning": "对句子调用 encode() 后得到的整数列表；长度等于 token 数量。"
+    }
+  ],
+  "functions": [
+    {
+      "name": "tokenize",
+      "signature": "tokenize(text: str) -> list[str]",
+      "purpose": "把文本转小写并按空白切分为 token 列表。"
+    },
+    {
+      "name": "build_vocab",
+      "signature": "build_vocab(corpus: list[str]) -> dict[str, int]",
+      "purpose": "从语料提取不同的 token，建立以 <unk> 为 ID 0、其余按字母顺序编号的词表。"
+    },
+    {
+      "name": "encode",
+      "signature": "encode(text: str, vocab: dict[str, int]) -> list[int]",
+      "purpose": "把文本编码为 ID 序列；词表外的 token 使用 <unk> 的 ID。"
+    }
+  ],
+  "variables": [
+    {
+      "name": "corpus",
+      "meaning": "包含 3 条英文短句的 list[str]，用于构建词表。"
+    },
+    {
+      "name": "vocab",
+      "meaning": "dict[str, int]，token → ID；本课语料下 V=6，内容为 {'<unk>': 0, 'a': 1, 'bird': 2, 'cat': 3, 'dog': 4, 'sees': 5}。"
+    },
+    {
+      "name": "id_to_token",
+      "meaning": "dict[int, str]，ID → token 的反向映射。"
+    },
+    {
+      "name": "ids",
+      "meaning": "encode() 返回的 list[int]，即句子的 token ID 序列。"
+    },
+    {
+      "name": "V",
+      "meaning": "词表大小 len(vocab)=6，合法 ID 范围是 0 到 V-1。"
+    }
+  ],
+  "exampleFiles": [
+    "examples/vocab_basics.py"
+  ],
+  "exercises": [
+    "独立实现 tokenize、build_vocab、encode 与反向映射；编码 'a robot sees a bird' 和 'A DOG sees a cat'，验证长度为 5、ID 范围合法，并能还原其中的 token。"
+  ],
+  "reusableForNext": [
+    "build_vocab(corpus) 生成的 vocab（V=6，<unk> 的 ID 为 0）",
+    "encode(text, vocab) 生成的 list[int] ID 序列",
+    "id_to_token 反向映射",
+    "tokenize() 的大小写与空白处理约定",
+    "ID 范围检查方式 0 <= i < len(vocab)"
+  ],
+  "nextPrerequisites": [
+    "知道 V = len(vocab)，所有 ID 都在 0..V-1，且 ID 可直接用作后续矩阵的行索引。",
+    "能把一句话编码为 ID 序列，并知道同一 ID 在不同句子中对应词表中的同一个 token。",
+    "理解 ID 只是行号而非语义；尚未把 ID 转成向量。"
+  ],
+  "generatedAt": "2026-12-17T08:49:32.633Z"
+}

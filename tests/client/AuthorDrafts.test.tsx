@@ -1,0 +1,136 @@
+// @vitest-environment jsdom
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { LessonReader } from '@/client/components/LessonReader'
+import { ZH } from '@/client/i18n/dictionaries'
+import type { Translate } from '@/client/types'
+import {
+  AUTHOR_CONFIRM_ROUTE, AUTHOR_CONTINUE_ROUTE, IMPORT_PREVIEW_ROUTE, IMPORT_ROUTE, LIBRARY_ROUTE,
+} from '@/shared/constants'
+import { claimFirstLesson, confirmOutline, createDraft, readDraft, readLibraryWithDrafts, requestFirstLessonContinuation, saveOutline, writeFirstLesson, type AuthorSessionController } from '../../src/host/author.js'
+
+const t: Translate = (key, params) => (ZH[key as keyof typeof ZH] ?? key).replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name] ?? `{${name}}`))
+const roots: string[] = []
+
+beforeAll(() => {
+  class ResizeObserverStub { observe() {} unobserve() {} disconnect() {} }
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+  Element.prototype.scrollIntoView = vi.fn()
+  window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as typeof window.matchMedia
+})
+
+afterEach(async () => {
+  cleanup()
+  vi.unstubAllGlobals()
+  for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
+})
+
+const content = [
+  '# 为什么需要 Embedding？',
+  '',
+  '学完这一课，你将能够说明 Embedding 为什么能表示语义。',
+  '',
+  '## 先看一个例子',
+  '',
+  '计算机不能直接把“猫”和“狗”两个字符串相乘。我们可以把词变成数字向量，再用向量方向近似语义接近。',
+  '下面是一个最小的二维坐标例子：',
+  '',
+  '```python',
+  'points = {"猫": [0.9, 0.8], "狗": [0.85, 0.75]}',
+  'print(points["猫"])',
+  '```',
+  '',
+  '## 练习',
+  '',
+  '把四个词放到二维坐标里，并解释哪两个词应该更近，为什么。先自己尝试，再打开答案。',
+  '',
+  '<details><summary>参考答案</summary>',
+  '猫和狗可以更近，因为它们经常出现在相似语境中。这里的坐标是玩具例子，不是真实训练结果。',
+  '</details>',
+  '',
+  '## 检查点',
+  '',
+  '不看上文，回答：为什么不能直接用字符串做语义计算？预期输出是“因为字符串没有可比较的连续表示”。',
+  '',
+  '## 常见错误',
+  '',
+  '把向量长度当成唯一的相似度标准是常见错误；比较方向时通常看余弦相似度。不要把玩具坐标当成训练好的真实 Embedding，真正有用的向量通常来自大规模数据上的训练。下一课我们会把词放进词表和矩阵，看看每一行住着什么。',
+].join('\n')
+
+const handoff = {
+  lessonId: 'first', title: '为什么需要 Embedding？',
+  taught: ['Embedding 把词变成向量'],
+  terms: [{ term: 'Embedding', meaning: '用数字向量表示符号' }],
+  functions: [], variables: [{ name: 'points', meaning: '词到坐标的映射' }],
+  exampleFiles: ['examples/points.py'], exercises: ['把四个词放到二维坐标'], reusableForNext: ['向量方向近似语义接近'], nextPrerequisites: ['能解释 Embedding 的作用'],
+}
+
+function outline(goal = '从零理解 Embedding 并实现一个查表函数') {
+  return {
+    title: 'Embedding 入门', goal, audience: '有 Python 基础的前端工程师', learnerBackground: '熟悉 JavaScript，有一点 Python 基础',
+    assumptions: ['数学推导控制在直觉层面'], prerequisites: ['Python 基本语法'], outcomes: ['解释 Embedding 的用途', '实现查表函数'],
+    teachingStrategy: '示例驱动 + 代码实践', technicalEnvironment: 'Python 3.11 + NumPy 2.x', finalOutcome: '实现 lookup(ids)',
+    lessons: [{ id: 'first', title: '为什么需要 Embedding？', objective: '用例子说明向量表示', keyConcepts: ['Embedding', '向量'], practice: '把四个词放到二维坐标', checkpoint: '能解释向量为什么能表示语义', dependsOn: [], estimatedMinutes: 20 }],
+  }
+}
+
+function ok(value: unknown) {
+  return { ok: true, status: 200, json: async () => value }
+}
+
+describe('course draft UI', () => {
+  it('shows the draft, confirms through the owner UI, continues in the bound session, then opens the first lesson in the existing Reader', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-lt-author-ui-'))
+    roots.push(root)
+    const draft = await createDraft(root, { goal: '理解 Embedding', profileName: 'test', sessionId: 'bound-session' })
+    await saveOutline(root, { draftId: draft.draftId, expectedRevision: 0, outline: outline() })
+    let snapshot = await readLibraryWithDrafts(root)
+    let promptCalls = 0
+    let promptRequestId = ''
+    const controller: AuthorSessionController = { async prompt(request) { promptCalls += 1; promptRequestId = request.requestId; return { accepted: true } } }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = init?.method ?? 'GET'
+      if (url.endsWith(LIBRARY_ROUTE) && method === 'GET') return ok(snapshot)
+      if (method === 'POST' && (url.endsWith(AUTHOR_CONFIRM_ROUTE) || url.endsWith(AUTHOR_CONTINUE_ROUTE))) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { draftId: string; revision: number }
+        if (url.endsWith(AUTHOR_CONFIRM_ROUTE)) await confirmOutline(root, body.draftId, body.revision)
+        const continuation = await requestFirstLessonContinuation(root, body.draftId, body.revision, controller, { retry: url.endsWith(AUTHOR_CONTINUE_ROUTE) })
+        snapshot = await readLibraryWithDrafts(root)
+        return ok({ draft: snapshot.drafts?.[0], library: snapshot, started: continuation.started, ...(continuation.error === undefined ? {} : { continuationError: continuation.error }) })
+      }
+      if (url.endsWith(IMPORT_PREVIEW_ROUTE)) return ok({ available: false })
+      if (url.endsWith(IMPORT_ROUTE)) throw new Error('unexpected import')
+      throw new Error('unexpected fetch: ' + url)
+    }))
+
+    render(<LessonReader t={t} />)
+    const confirmButton = await screen.findByRole('button', { name: t('draft.confirm') })
+    expect(screen.getByText(t('draft.status.outline_draft'))).toBeTruthy()
+    fireEvent.click(confirmButton)
+    await waitFor(() => expect(promptCalls).toBe(1))
+    expect(await screen.findByText(t('draft.status.generating_first_lesson'))).toBeTruthy()
+    expect(screen.getByRole('button', { name: t('draft.retry') })).toBeTruthy()
+
+    const draftNow = (await readDraft(root, draft.draftId)).draft
+    const claimed = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: draftNow.revision, requestId: promptRequestId })
+    await writeFirstLesson(root, {
+      draftId: draft.draftId, expectedRevision: draftNow.revision, attemptId: claimed.attemptId,
+      lessonId: 'first', content, handoff,
+      examples: [{ path: 'examples/points.py', content: 'points = {"猫": [0.9, 0.8]}\n' }],
+    })
+    snapshot = await readLibraryWithDrafts(root)
+    fireEvent.click(screen.getByRole('button', { name: t('action.refresh') }))
+    const previewButton = await screen.findByRole('button', { name: t('draft.readFirstLesson') })
+    expect(screen.getByText(t('draft.qualityPassed'))).toBeTruthy()
+    fireEvent.click(previewButton)
+    expect(await screen.findByRole('heading', { name: '为什么需要 Embedding？', level: 1 })).toBeTruthy()
+    const codeTab = screen.getByRole('tab', { name: t('view.code') })
+    fireEvent.mouseDown(codeTab, { button: 0, ctrlKey: false })
+    expect(await screen.findByText(/points\s*=/)).toBeTruthy()
+  })
+})

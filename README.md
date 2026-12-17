@@ -4,7 +4,7 @@
 
 在 DSH 左侧导航点「学习教程」，打开全宽学习页；课程讲义、参考代码、分屏对照、划选提问和 AI 助教都在同一页完成。也可以把它当作右侧边栏标签使用，边聊天边读。
 
-> **当前状态：0.2.0 + M0 统一学习库。** 0.2.0 把原来的单文件 `client.js` 拆成了 TypeScript + React + Vite 6 的源码项目；M0 加入 Course Pack v1、按 profile 分目录的统一学习库、旧版课程预览与复制导入、动态 Reader 与最小学习库首页。AI 课程生成尚未实现，见 [ROADMAP.md](ROADMAP.md)。
+> **当前状态：0.2.0 + M0 统一学习库 + M1.1 课程作者首课预览。** 主会话输入学习目标后，Course Author Skill 生成课程大纲草稿；用户在插件 UI 确认后，Host 会请求原会话继续生成第一课，并可在现有 Reader 中预览。M1.1 只生成第一课，尚未支持完整多课生成或最终保存到学习库。
 
 ![课程总览与全宽学习工作台](docs/images/overview.jpg)
 
@@ -29,6 +29,7 @@
 - **左侧一级入口**：`学习教程` 与「插件」「自动化任务」「上下文洞察」并列；点击后占据主区域，保留左侧导航。右侧栏原标签页继续可用。
 - **学习库首页（M0）**：展示每个课程的目标、来源、课时与参考文件数量；课程下直接列课时。
 - **统一学习库（M0）**：读取 `DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；课程与课时的稳定 ID、可变课时数、任意语言参考代码。
+- **课程作者首课预览（M1.1）**：主会话加载 `course-author` Skill；对应 `course-author` Agent preset 也可在新建会话时选择。Host 提供 `course_*` 工具，把大纲和第一课写入 `<library>/.drafts/`。学习库首页展示草稿、完整大纲、确认按钮、生成状态和第一课预览入口；草稿不会写入 `courses/`。
 - **旧版导入（M0）**：学习库首页的「导入旧版课程」先展示预览，确认后才能复制为 Course Pack；不会修改原目录。
 - **阅读工作台**：52px 顶栏、可折叠章节目录、Markdown 讲义、参考代码、可拖动分屏对照。
 - **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把引用与问题送入当前 DSH 会话。
@@ -85,6 +86,27 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 
 `dependsOn` 只能依赖 `lessons` 数组中排在前面的课时。读取时某个 `examples` 文件缺失只会产生 warning 并保留该课其他内容；导入与发布走 strict 校验。课程包限制 200 课、300 个引用文件、单文件 1 MiB、合计 20 MiB。
 
+### 课程作者（M1.1 首课预览）
+
+主会话输入类似“请为我设计一门 3 节 Python/NumPy Embedding 实践教程”的目标即可。模型可自动加载 `course-author` Skill，调用 `course_create_draft` → `course_save_outline`；这次回合只保存大纲并提示用户去插件页面查看。
+
+```text
+<library>/.drafts/<draftId>/
+  draft.json               # revision、确认状态、时间、metrics 的唯一事实来源
+  outline.json             # 供查看的大纲快照
+  sources.json
+  lessons/<lessonId>/
+    README.md
+    examples/…
+    handoff.json           # 第一课已教内容、术语、函数、变量、练习与下一课前提
+```
+
+用户在学习库草稿卡点击「确认大纲」后，owner-only 的 `POST /dsh-learning-tutor/author/confirm` 会记录 `confirmedRevision`，再通过 DSH 的 `sessionController.prompt` 给绑定会话排队一条带 `draftId`、`revision`、`requestId` 的续作消息。收到消息的 Agent 依次调用 `course_get_draft` → `course_claim_first_lesson` → `course_write_first_lesson`。生成失败可点「继续生成」再请求；旧 revision 或旧 attempt 的迟到提交会被 Host 拒绝。
+
+第一课只通过 M0 校验与 M1.1 最低内容检查后，才以 `preview-<draftId>` 的只读预览课程出现在学习库首页；它不会进入正式 `courses/`。代码仅做静态/结构校验，**不会自动运行**；Token 使用数据不能从工具上下文取得（字段为 null），本轮验收的会话日志数字见 [M1.1 实施报告](docs/M1.1_IMPLEMENTATION_REPORT.md)。
+
+课程作者专用 preset 由 `cordis.patch.yml` 的 `preset-course-author` 行装配，使用课程作者 persona、Skill 工具、提问工具、官方文档查询与压缩插件；它未挂载标准模式的 Shell / 文件编辑插件。DSH 共享工具（例如 `cua_run_code`）仍可能出现在工具表里，Host 的 owner 校验、revision 校验和 path 边界才是最终写入边界。
+
 ## 使用方式
 
 1. 点击左侧导航的 **学习教程**。
@@ -125,13 +147,15 @@ src/
     library.ts             统一学习库根目录、扫描与版本指纹
     import-legacy.ts       旧版目录识别、预览、复制导入
     lessons.ts             旧版编号目录读取器（仅导入预览时使用）
+    author.ts              M1.1 草稿状态机、校验、文件结构与首课预览视图
+    course-author.ts       course_* 工具与 runtime Skill 注册
   shared/
     constants.ts           包名、路由、slot id、助教标记
     types.ts               LibrarySnapshot / Course Pack 等共享类型
   client/
     main.ts                __ModuleLoader__ 的 apply / inject 导出
     apply.ts               locale、样式、左侧栏、main 与右侧栏注册
-    components/            Topbar / Catalog / LessonMarkdown / CodePanel / TutorDrawer...
+    components/            Topbar / Catalog / AuthorDrafts / LessonMarkdown / CodePanel / TutorDrawer...
     store/                 Zustand workspace store 与 context
     lib/                   Markdown、tutor prompt、clipboard、selection 工具
     i18n/                  注册用的中英文字典与 React context
@@ -145,9 +169,11 @@ scripts/
   check-package.mjs        manifest 与构建产物契约检查
   clean.mjs               清理 dist
   dev.mjs                 Host + Client 监听构建
+skills/course-author/      Course Author Skill（独立、带版本标识的提示词）
 docs/
   design/                 产品交互动线讨论稿
   images/                 README 截图
+  m1.1-acceptance/        真实验收生成的课程、截图和运行元数据
   PRODUCT_PLAN_FOR_REVIEW.md
 package.json               exports、dsh manifest、脚本与依赖
 vite.config.ts             Vite 6 / DSH module loader 包装
@@ -171,13 +197,13 @@ icon.svg                   插件图标
 
 - 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。
 - 旧版目录（默认 `~/Desktop/learn-embedding`）只在用户点「导入旧版课程」时读取并预览；导入是复制，不修改原目录。
-- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，以及 POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`）。浏览器半边不访问其它数据源、不联网。
+- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），以及 M1.1 的 owner-only POST `/dsh-learning-tutor/author/confirm` 与 `/dsh-learning-tutor/author/continue`。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
 - AI 面板不建立独立会话，也不调用额外模型；它读取当前会话已有消息，并通过现有输入动作让助教在当前会话回答。
 - 插件发出的提问带可见标记 `【学习教程助教】`；AI 抽屉只展示带该标记的提问及其后连续的助手正文。在主聊天里直接发送的消息不会进入该抽屉。
 
 ## 行为说明与限制
 
-- 当前版本不是课程生成器：没有 AI 生成、课程作者 Agent、Mermaid 渲染、学习进度、外部 ZIP 导入或正式课程编辑/删除。
+- M1.1 只做首课预览：只有已确认大纲的第一课，没有后续课生成、最终保存到学习库、Mermaid 渲染、自动执行代码、进度统计、已发布课程编辑或外部 ZIP 导入。离开页面后草稿会保留；重新加载可读取。确认后的自动续作依赖绑定的原会话还能接受 prompt；若失败可点「继续生成」重试。
 - 学习库只读取已校验的 Course Pack v1；单门课程损坏会被隔离为警告，其余课程仍可阅读。
 - 发问前检查 DSH 输入状态：必须处于可输入状态、无草稿、无附件；否则提示，不覆盖用户草稿。引用通过 DSH 原有输入动作发送，有提交锁避免重复发送。
 - 若宿主未提供 `useChat` / `useInput` 标准能力，AI 面板会退化为空 / 不可发送状态。
@@ -196,7 +222,7 @@ icon.svg                   插件图标
 - **编程优先**：先做编程课程；后续再扩展到其它主题。
 - **统一学习库**：不再读死某个桌面目录；旧版课程与新生成课程都进统一学习库，历史课程通过迁移 / 导入流程进入。
 
-具体交互见 [ROADMAP.md](ROADMAP.md) 与 [`docs/design/`](docs/design/) 的两张讨论稿。完整的目标、决策、协议草案、风险与待审计问题见 [docs/PRODUCT_PLAN_FOR_REVIEW.md](docs/PRODUCT_PLAN_FOR_REVIEW.md)。M0 统一学习库已实现；课程生成 / 课程作者 Agent 仍未实现。
+具体交互见 [ROADMAP.md](ROADMAP.md) 与 [`docs/design/`](docs/design/) 的两张讨论稿。完整的目标、决策、协议草案、风险与待审计问题见 [docs/PRODUCT_PLAN_FOR_REVIEW.md](docs/PRODUCT_PLAN_FOR_REVIEW.md)。M0 统一学习库与 M1.1 首课预览已实现；完整多课生成和最终保存到学习库仍未实现。
 
 ## License
 
@@ -208,4 +234,4 @@ icon.svg                   插件图标
 
 **dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. 0.2.0 moves it to a standard TypeScript + React + Vite 6 project with Radix UI primitives, a Zustand workspace store, Material Symbols Outlined icons, and `react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX for notes and formulas. It reads Course Pack v1 courses from the profile-scoped unified library (`$DSH_HOME/data/learning-tutor/<profileName>/courses/`), supports variable lesson counts, multilingual reference files, a minimal library home and legacy copy-import preview, and turns selected text or code into quoted questions sent to the current DSH session.
 
-Course authoring prompts, guided generation, Mermaid, progress tracking and external ZIP import are planned and not implemented yet. Verify with `pnpm check`; package tests use only `tests/fixtures/library` and `tests/fixtures/sample-course`.
+M1.1 adds a `course-author` Skill and specialized Agent preset, owner-confirmed outline drafts, first-lesson generation with host validation, and preview through the existing Reader. Only the first lesson and in-memory drafts are supported; Mermaid, multi-lesson generation, final library save, progress tracking and external ZIP import remain future work. Verify with `pnpm check`; package tests use only fixtures.

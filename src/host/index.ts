@@ -8,6 +8,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { homedir } from 'node:os'
 import {
+  AUTHOR_CONFIRM_ROUTE,
+  AUTHOR_CONTINUE_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -15,7 +17,16 @@ import {
   PACKAGE_NAME,
 } from '../shared/constants.js'
 import { importLegacyCourse, LegacyPreviewStaleError, previewLegacyImport } from './import-legacy.js'
-import { libraryVersion, readLibrary, resolveLibraryRoot, type ProfileLocation } from './library.js'
+import {
+  AuthorError,
+  confirmOutline,
+  draftView,
+  readLibraryWithDrafts,
+  requestFirstLessonContinuation,
+  type AuthorSessionController,
+} from './author.js'
+import { registerCourseAuthor, type CourseAuthorRegistrationContext } from './course-author.js'
+import { libraryVersion, resolveLibraryRoot, type ProfileLocation } from './library.js'
 import { resolveLessonsDir } from './lessons.js'
 
 export { collectLessons, resolveLessonsDir, titleOf, summaryOf } from './lessons.js'
@@ -26,7 +37,7 @@ export { importLegacyCourse, previewLegacyImport } from './import-legacy.js'
 export const name = PACKAGE_NAME
 
 /** The browser-side webserver service is the only required Host service. */
-export const inject = ['webServer', 'profileContext']
+export const inject = ['webServer', 'profileContext', 'tools', 'skills', 'sessionController']
 
 /** Current snapshot route (kept under this export name for existing callers). */
 export const ROUTE = LIBRARY_ROUTE
@@ -52,6 +63,10 @@ interface HostContext {
   webServer: HostWebServer
   /** Launcher-owned profile facts (name and DSH home) from ctx.profileContext. */
   profileContext?: ProfileLocation
+  /** DSH's native registries used by the M1.1 course author. */
+  tools?: CourseAuthorRegistrationContext['tools']
+  skills?: CourseAuthorRegistrationContext['skills']
+  sessionController?: AuthorSessionController
 }
 
 const BODY_LIMIT_BYTES = 16 * 1024
@@ -114,9 +129,16 @@ function isOwnerPeer(peer: HostPeer | undefined): boolean {
   return peer?.principal?.kind === 'owner'
 }
 
+function bodyRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null
+}
+
 /** Cordis entry: register the authenticated library and import routes. */
 export function apply(ctx: HostContext): void {
   const libraryRoot = (): string => resolveLibraryRoot(ctx.profileContext)
+  const profileName = (): string => ctx.profileContext?.name ?? process.env.DSH_PROFILE ?? 'override'
   ctx.effect(() => {
     const disposers = [
       ctx.webServer.register({
@@ -125,7 +147,7 @@ export function apply(ctx: HostContext): void {
         auth: 'required',
         async resource() {
           try {
-            return jsonResponse(200, await readLibrary(libraryRoot()))
+            return jsonResponse(200, await readLibraryWithDrafts(libraryRoot()))
           } catch (error) {
             return jsonResponse(500, failure(error, 'library-unavailable'))
           }
@@ -187,11 +209,102 @@ export function apply(ctx: HostContext): void {
           }
           try {
             const imported = await importLegacyCourse({ libraryRoot: libraryRoot(), previewToken: record.previewToken })
-            sendJson(res, 200, { imported, library: await readLibrary(libraryRoot()) })
+            sendJson(res, 200, { imported, library: await readLibraryWithDrafts(libraryRoot()) })
           } catch (error) {
             const status = error instanceof LegacyPreviewStaleError ? 409 : 500
             const code = error instanceof LegacyPreviewStaleError ? 'preview-stale' : 'import-failed'
             sendJson(res, status, { error: code, code: errorCodeOf(error, code), message: diagnosticOf(error) })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_CONFIRM_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may confirm a course outline.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null || typeof body.draftId !== 'string' || typeof body.revision !== 'number' || !Number.isInteger(body.revision)) {
+            sendJson(res, 400, { error: 'invalid-request', message: 'draftId and an integer revision are required.' })
+            return
+          }
+          try {
+            await confirmOutline(libraryRoot(), body.draftId, body.revision)
+            const continuation = await requestFirstLessonContinuation(
+              libraryRoot(), body.draftId, body.revision, ctx.sessionController,
+            )
+            const library = await readLibraryWithDrafts(libraryRoot())
+            sendJson(res, 200, {
+              draft: draftView(continuation.draft),
+              library,
+              started: continuation.started,
+              ...(continuation.error === undefined ? {} : { continuationError: continuation.error }),
+            })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'outline-confirm-failed')
+            sendJson(res, status, {
+              error: code,
+              code,
+              message: diagnosticOf(error),
+              ...(error instanceof AuthorError && error.issues.length > 0 ? { issues: error.issues } : {}),
+            })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_CONTINUE_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may continue first-lesson generation.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null || typeof body.draftId !== 'string' || typeof body.revision !== 'number' || !Number.isInteger(body.revision)) {
+            sendJson(res, 400, { error: 'invalid-request', message: 'draftId and an integer revision are required.' })
+            return
+          }
+          try {
+            const continuation = await requestFirstLessonContinuation(
+              libraryRoot(), body.draftId, body.revision, ctx.sessionController, { retry: true },
+            )
+            sendJson(res, 200, {
+              draft: draftView(continuation.draft),
+              library: await readLibraryWithDrafts(libraryRoot()),
+              started: continuation.started,
+              ...(continuation.error === undefined ? {} : { continuationError: continuation.error }),
+            })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'first-lesson-continue-failed')
+            sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
           }
         },
       }),
@@ -206,4 +319,12 @@ export function apply(ctx: HostContext): void {
       }
     }
   }, 'dsh-learning-tutor: library routes')
+
+  if (ctx.tools !== undefined && ctx.skills !== undefined) {
+    const authorContext: CourseAuthorRegistrationContext = { tools: ctx.tools, skills: ctx.skills }
+    ctx.effect(
+      () => registerCourseAuthor(authorContext, { libraryRoot, profileName }),
+      'dsh-learning-tutor: course author skill and tools',
+    )
+  }
 }

@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
+  AUTHOR_CONFIRM_ROUTE,
+  AUTHOR_CONTINUE_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -13,6 +15,7 @@ import {
 } from '../../src/shared/constants.js'
 import { apply } from '../../src/host/index.js'
 import { readLibrary } from '../../src/host/library.js'
+import { createDraft, saveOutline, type AuthorSessionController } from '../../src/host/author.js'
 
 const fixtureLibrary = fileURLToPath(new URL('../fixtures/library', import.meta.url))
 const fixtureLegacy = fileURLToPath(new URL('../fixtures/sample-course', import.meta.url))
@@ -56,7 +59,7 @@ async function makeTempRoot(): Promise<string> {
   return root
 }
 
-function install(): TestRoute[] {
+function install(extra: Record<string, unknown> = {}): TestRoute[] {
   routes = []
   apply({
     effect: (callback: () => void | (() => void)) => {
@@ -73,6 +76,7 @@ function install(): TestRoute[] {
         }
       },
     },
+    ...extra,
   } as Parameters<typeof apply>[0])
   return routes
 }
@@ -110,7 +114,14 @@ describe('Host routes', () => {
   it('registers exact authenticated library, version, preview and import routes', () => {
     install()
     expect(routes.map(candidate => candidate.path).sort()).toEqual(
-      [LIBRARY_ROUTE, LIBRARY_VERSION_ROUTE, IMPORT_PREVIEW_ROUTE, IMPORT_ROUTE].sort(),
+      [
+        LIBRARY_ROUTE,
+        LIBRARY_VERSION_ROUTE,
+        IMPORT_PREVIEW_ROUTE,
+        IMPORT_ROUTE,
+        AUTHOR_CONFIRM_ROUTE,
+        AUTHOR_CONTINUE_ROUTE,
+      ].sort(),
     )
     for (const candidate of routes) {
       expect(candidate.kind).toBe('exact')
@@ -120,6 +131,8 @@ describe('Host routes', () => {
     expect(route(LIBRARY_ROUTE).handler).toBeUndefined()
     expect(route(IMPORT_ROUTE).handler).toBeTypeOf('function')
     expect(route(IMPORT_ROUTE).resource).toBeUndefined()
+    expect(route(AUTHOR_CONFIRM_ROUTE).handler).toBeTypeOf('function')
+    expect(route(AUTHOR_CONTINUE_ROUTE).handler).toBeTypeOf('function')
   })
 
   it('returns the unified library snapshot with no-store JSON headers', async () => {
@@ -203,3 +216,78 @@ describe('Host routes', () => {
     expect(payload.error).toBe('library-unavailable')
   })
 });
+
+describe('M1.1 author routes', () => {
+  it('registers the Course Author Skill and all five course tools through the Host registries', () => {
+    const skills: Array<{ name: string; source: string; content?: string }> = []
+    const toolNames: string[] = []
+    install({
+      skills: { register: (skill: { name: string; source: string; content?: string }) => { skills.push(skill); return () => undefined } },
+      tools: { register: (tool: { name: string }) => { toolNames.push(tool.name); return () => undefined } },
+    })
+    expect(skills.map(skill => skill.name)).toEqual(['course-author'])
+    expect(skills[0]?.source).toBe('runtime')
+    expect(skills[0]?.content).toContain('# Course Author')
+    expect(toolNames).toEqual([
+      'course_create_draft',
+      'course_get_draft',
+      'course_save_outline',
+      'course_claim_first_lesson',
+      'course_write_first_lesson',
+    ])
+  })
+
+  it('requires the owner for outline confirmation and sends one continuation prompt to the bound session', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    let promptCalls = 0
+    const promptState: { last: { sessionId: string; text: string } | null } = { last: null }
+    const sessionController: AuthorSessionController = {
+      async prompt(request) {
+        promptCalls += 1
+        promptState.last = { sessionId: request.sessionId, text: request.content[0]?.text ?? '' }
+        return { accepted: true }
+      },
+    }
+    install({ sessionController })
+    const draft = await createDraft(root, { goal: '学习 Embedding', profileName: 'test-profile', sessionId: 'bound-session' })
+    const outline = {
+      title: 'Embedding 入门',
+      goal: '理解 Embedding 并做出一个查表例子',
+      audience: '有 Python 基础的学习者',
+      learnerBackground: '了解 Python 列表',
+      assumptions: [],
+      prerequisites: ['Python 基础'],
+      outcomes: ['解释 Embedding 的用途', '实现一个查表函数'],
+      teachingStrategy: '示例驱动',
+      technicalEnvironment: 'Python 3.11 + NumPy',
+      lessons: [
+        { id: 'first', title: '先看一个向量', objective: '理解向量', keyConcepts: ['向量'], practice: '写一个坐标', checkpoint: '能解释坐标', dependsOn: [], estimatedMinutes: 15 },
+        { id: 'second', title: '做查表', objective: '实现查表', keyConcepts: ['索引'], practice: '实现 lookup', checkpoint: '返回形状正确', dependsOn: ['first'], estimatedMinutes: 20 },
+      ],
+    }
+    const saved = await saveOutline(root, { draftId: draft.draftId, expectedRevision: 0, outline })
+    const handler = route(AUTHOR_CONFIRM_ROUTE).handler!
+
+    const notOwner = await callHandler(handler, JSON.stringify({ draftId: draft.draftId, revision: saved.revision }), { principal: { kind: 'other' } })
+    expect(notOwner.status).toBe(403)
+    expect(promptCalls).toBe(0)
+
+    const owner = await callHandler(handler, JSON.stringify({ draftId: draft.draftId, revision: saved.revision }), { principal: { kind: 'owner' } })
+    expect(owner.status).toBe(200)
+    expect(owner.json).toMatchObject({ started: true, draft: { status: 'generating_first_lesson', confirmedRevision: 1 } })
+    expect(promptCalls).toBe(1)
+    expect(promptState.last?.sessionId).toBe('bound-session')
+    expect(promptState.last?.text).toContain(draft.draftId)
+    expect(promptState.last?.text).toContain('revision: 1')
+
+    const repeated = await callHandler(handler, JSON.stringify({ draftId: draft.draftId, revision: saved.revision }), { principal: { kind: 'owner' } })
+    expect(repeated.status).toBe(200)
+    expect(repeated.json).toMatchObject({ started: false })
+    expect(promptCalls).toBe(1)
+
+    const conflict = await callHandler(handler, JSON.stringify({ draftId: draft.draftId, revision: saved.revision + 1 }), { principal: { kind: 'owner' } })
+    expect(conflict.status).toBe(409)
+    expect(conflict.json).toMatchObject({ code: 'revision-conflict' })
+  })
+})

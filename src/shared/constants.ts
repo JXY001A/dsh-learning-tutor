@@ -16,6 +16,15 @@ export const IMPORT_PREVIEW_ROUTE = '/dsh-learning-tutor/import/preview'
 /** Authenticated POST endpoint that copies the previewed legacy course into the library. */
 export const IMPORT_ROUTE = '/dsh-learning-tutor/import'
 
+/** Authenticated POST endpoints for owner-only M1 course draft decisions. */
+export const AUTHOR_CONFIRM_ROUTE = '/dsh-learning-tutor/author/confirm'
+export const AUTHOR_CONTINUE_ROUTE = '/dsh-learning-tutor/author/continue'
+
+/** DSH-native authoring identities; the preset id is the session-visible value. */
+export const COURSE_AUTHOR_SKILL_NAME = 'course-author'
+export const COURSE_AUTHOR_PRESET_ID = 'course-author'
+export const COURSE_AUTHOR_PROMPT_VERSION = 'course-author-m1.1-v1'
+
 /** Legacy alias kept for callers that still name the snapshot route. */
 export const LESSONS_ROUTE = LIBRARY_ROUTE
 

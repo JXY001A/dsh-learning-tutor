@@ -22,6 +22,7 @@ assert.ok(packageJson.files.includes('dist'))
 assert.ok(packageJson.files.includes('cordis.patch.yml'))
 assert.ok(packageJson.files.includes('locale/*.json'))
 assert.ok(packageJson.files.includes('icon.svg'))
+assert.ok(packageJson.files.includes('skills'))
 
 for (const key of [
   'dist/host/index.js',
@@ -30,6 +31,7 @@ for (const key of [
   'dist/client.js.map',
   'cordis.patch.yml',
   'icon.svg',
+  'skills/course-author/SKILL.md',
   'locale/zh.json',
   'locale/en.json',
 ]) {
@@ -51,14 +53,27 @@ assert.ok(!emitted.some(entry => entry.startsWith('..')))
 // Patch shape: a plain array of one insert operation, only package-prefixed ids.
 const patchText = readFileSync(resolve(root, 'cordis.patch.yml'), 'utf8').trim()
 assert.ok(patchText.startsWith('- insert:'), 'patch is a plain insert array')
-const ids = [...patchText.matchAll(/^\s+- id:\s+['"]?([^'"\s]+)['"]?\s*$/gm)].map(match => match[1])
+const ids = [...patchText.matchAll(/^ {4}- id:\s+['"]?([^'"\s]+)['"]?\s*$/gm)].map(match => match[1])
 assert.ok(ids.length >= 1, 'at least one inserted id')
-for (const id of ids) assert.ok(id.startsWith(`${packageJson.name}:`), `inserted id must be package-prefixed: ${id}`)
-const names = [...patchText.matchAll(/^\s+name:\s+['"]?([^'"\s]+)['"]?\s*$/gm)].map(match => match[1])
+for (const id of ids) {
+  assert.ok(
+    id.startsWith(`${packageJson.name}:`) || /^preset-[a-z0-9-]+$/.test(id),
+    `unexpected inserted id: ${id}`,
+  )
+}
+assert.ok(ids.includes(`${packageJson.name}:lesson-reader`), 'the Host plugin row must use the package-prefixed id')
+assert.ok(ids.includes('preset-course-author'), 'the Course Author preset row must be inserted')
+const names = [...patchText.matchAll(/^ {6}name:\s+['"]?([^'"\s]+)['"]?\s*$/gm)].map(match => match[1])
 assert.ok(names.length >= 1)
 for (const name of names) {
-  assert.ok(name === packageJson.name || name.startsWith(`${packageJson.name}/`), `module name must be this package: ${name}`)
+  assert.ok(
+    name === packageJson.name
+      || name.startsWith(`${packageJson.name}/`)
+      || name === '@deepseek-ai/dsh-agent-preset',
+    `unexpected module name: ${name}`,
+  )
 }
+assert.match(patchText, /id:\s+["']?preset-course-author["']?[\s\S]*?name:\s+["']?@deepseek-ai\/dsh-agent-preset/)
 for (const line of patchText.split('\n')) {
   if (line.trim() === '' || line.startsWith(' ')) continue
   assert.match(line, /^- insert:\s*$/, `unexpected top-level patch entry: ${line}`)
