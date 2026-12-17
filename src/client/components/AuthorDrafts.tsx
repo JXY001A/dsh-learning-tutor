@@ -71,7 +71,10 @@ function statusNote(t: ReturnType<typeof useT>, draft: CourseDraftView): { text:
     case 'generating_remaining':
       return { text: t('draft.generatingRemainingNote', { done, total, active }), tone: 'info' }
     case 'paused':
-      return { text: t('draft.pausedNote', { done, total }), tone: 'info' }
+      return {
+        text: draft.stopInfo?.cancelRequested === true ? t('draft.pausedCancelledNote', { done, total }) : t('draft.pausedNote', { done, total }),
+        tone: 'info',
+      }
     case 'needs_retry':
       return draft.phase === 'remaining_lessons' && done > 0
         ? { text: t('draft.remainingRetryNote', { done, total }), tone: 'error' }

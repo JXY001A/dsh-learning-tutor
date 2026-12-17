@@ -30,6 +30,8 @@ export interface SessionsSnapshot {
 
 export interface SessionsService {
   retain: (sessionId: string, spec: { source: string; facets: { conversation: true } }) => SessionReference
+  /** Host client service creates an independent ordinary DSH session for a preset. */
+  create?: (options: { agentPreset?: string }) => Promise<string>
 }
 
 export interface UiSessionService {

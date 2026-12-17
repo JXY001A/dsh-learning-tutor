@@ -311,6 +311,8 @@ export interface CourseDraftView {
   phase: CourseDraftPhase | null
   publishedCourseId: string | null
   publishedAt: string | null
+  /** Outcome of the last owner Stop; distinguishes a cancelled plugin-owned request from a paused shared session. */
+  stopInfo: { cancelRequested: boolean; cancelError: string | null; at: string } | null
   continuation: { state: 'requested' | 'failed' | 'idle'; message?: string } | null
   lastError: string | null
   sources: CourseSource[]

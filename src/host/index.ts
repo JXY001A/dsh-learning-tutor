@@ -548,7 +548,7 @@ export function apply(ctx: HostContext): void {
             return
           }
           try {
-            const draft = await stopDraftGeneration(libraryRoot(), body.draftId, body.revision)
+            const draft = await stopDraftGeneration(libraryRoot(), body.draftId, body.revision, ctx.sessionController)
             sendJson(res, 200, {
               draft: draftView(draft),
               library: await readLibraryWithDrafts(libraryRoot()),

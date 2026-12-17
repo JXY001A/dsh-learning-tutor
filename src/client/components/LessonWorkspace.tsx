@@ -51,6 +51,8 @@ interface LessonWorkspaceProps {
   useInput?: SnapshotHook<InputSnapshot>
   inputActions?: InputActions
   standalone?: boolean
+  onCourseChange?: (courseId: string | null) => void
+  tutorIssue?: string | null
 }
 
 export function LessonWorkspace(props: LessonWorkspaceProps) {
@@ -88,6 +90,17 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const courseLessons = lesson === null ? [] : (courses.find(course => course.id === lesson.courseId)?.lessons ?? [])
   const actualView: ViewMode = lesson === null ? 'catalog' : lesson.code.length === 0 && (view === 'code' || view === 'split') ? 'readme' : view
   const isCatalog = actualView === 'catalog'
+  const activeCourseId = lesson?.courseId ?? null
+  const onCourseChange = props.onCourseChange
+
+  useEffect(() => {
+    onCourseChange?.(activeCourseId)
+  }, [activeCourseId, onCourseChange])
+
+  const tutorIssue = props.tutorIssue ?? null
+  useEffect(() => {
+    if (tutorIssue !== null) store.getState().showNotice(tutorIssue, 'error')
+  }, [tutorIssue, store])
 
   const toc = useMemo(
     () => (lesson === null ? [] : tocFromHeadings(collectHeadings(lesson.readme, ARTICLE_ID_PREFIX))),
@@ -294,7 +307,10 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     const lineRange = info?.lineStart
       ? ` · L${info.lineStart}${info.lineEnd && info.lineEnd !== info.lineStart ? `–${info.lineEnd}` : ''}`
       : ''
-    const attribution = (heading === '' ? lessonNow.title : `${lessonNow.title} · ${heading}`) + lineRange
+    const courseNow = courses.find(candidate => candidate.id === lessonNow.courseId)
+    // Budgeted tutor context: course goal + current lesson/section/lines only. Never inject full lessons, code files or authoring history.
+    const courseContext = courseNow === undefined ? '' : `｜课程：${courseNow.title}｜课程目标：${courseNow.goal}`
+    const attribution = (heading === '' ? lessonNow.title : `${lessonNow.title} · ${heading}`) + lineRange + courseContext
     const contextBlock = info ? `【${attribution}】\n` : ''
     const quoteText = `${TUTOR_MARKER}\n${contextBlock}${text}\n\n${instruction}`
     const summary = {

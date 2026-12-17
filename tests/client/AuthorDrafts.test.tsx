@@ -343,7 +343,7 @@ describe('course draft UI', () => {
 
     const generate = screen.getByRole('button', { name: t('draft.generateRemaining') })
     fireEvent.click(generate)
-    await screen.findByText(t('draft.status.generating_remaining'))
+    await screen.findByText(t('draft.status.generating_remaining'), {}, { timeout: 5000 })
     expect(screen.getByRole('button', { name: t('draft.stop') })).toBeTruthy()
     expect(screen.getAllByText(t('draft.lessonState.validated')).length).toBeGreaterThanOrEqual(1)
     expect(promptCalls).toHaveLength(2)

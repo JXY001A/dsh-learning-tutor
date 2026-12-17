@@ -36,7 +36,9 @@ export const AUTHOR_STOP_ROUTE = '/dsh-learning-tutor/author/stop'
 /** DSH-native authoring identities; the preset id is the session-visible value. */
 export const COURSE_AUTHOR_SKILL_NAME = 'course-author'
 export const COURSE_AUTHOR_PRESET_ID = 'course-author'
-export const COURSE_AUTHOR_PROMPT_VERSION = 'course-author-m1.2-v3'
+/** Dedicated per-course learning assistant preset; never used for authoring. */
+export const LEARNING_TUTOR_PRESET_ID = 'learning-tutor'
+export const COURSE_AUTHOR_PROMPT_VERSION = 'course-author-m1.3-v4'
 
 /** Legacy alias kept for callers that still name the snapshot route. */
 export const LESSONS_ROUTE = LIBRARY_ROUTE

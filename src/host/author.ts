@@ -112,6 +112,10 @@ export interface StoredDraft {
   constraints: string
   outline: CourseOutline | null
   sources: CourseSource[]
+  /** True only when this draft's bound session was created by the plugin (safe exclusive cancel target). */
+  pluginOwnedSession?: boolean
+  /** Outcome of the last owner Stop action; null until stopped. */
+  lastStop?: { cancelRequested: boolean; cancelError: string | null; at: string } | null
   /** Owner feedback that forms the course-level teaching style contract for later lessons. */
   styleNotes: string[]
   /** Invalid submissions per lesson id for the current owner-requested run. */
@@ -177,6 +181,8 @@ export interface AuthorSessionController {
   }, signal: AbortSignal) => Promise<unknown>
   /** Create a fresh ordinary session; used only for an explicit owner rebind. */
   create?: (request: { agentPreset?: string }) => Promise<{ sessionId: string; agentPreset?: string }>
+  /** Cancel the active user turn of a live session. Only safe on sessions exclusively owned by the plugin. */
+  cancel?: (request: { sessionId: string }) => Promise<unknown> | unknown
 }
 
 const TOKEN_NOTE = 'Not exposed by DSH 0.3.0-rc.3 tool context; not estimated.'
@@ -252,6 +258,8 @@ function baseDraft(input: CreateDraftInput): StoredDraft {
     draftId: 'draft-' + randomUUID().replaceAll('-', '').slice(0, 12),
     profileName: input.profileName,
     sessionId: input.sessionId ?? null,
+    pluginOwnedSession: false,
+    lastStop: null,
     requestId: input.requestId ?? null,
     revision: 0,
     confirmedRevision: null,
@@ -324,6 +332,8 @@ export async function readDraft(root: string, draftId: string): Promise<ReadDraf
   if (draft.firstLesson === undefined) draft.firstLesson = draft.lessons.find(item => item.revision === draft.revision) ?? null
   if (draft.publication === undefined) draft.publication = null
   if (draft.sources === undefined) draft.sources = []
+  if (typeof draft.pluginOwnedSession !== 'boolean') draft.pluginOwnedSession = false
+  if (draft.lastStop === undefined) draft.lastStop = null
   if (!Array.isArray(draft.styleNotes)) draft.styleNotes = []
   if (!isRecord(draft.lessonFailures)) draft.lessonFailures = {}
   if (!isRecord(draft.lessonStartedAt)) draft.lessonStartedAt = {}
@@ -606,6 +616,7 @@ export async function requestFirstLessonContinuation(
   draft.continuation = { requestId, kind: 'first_lesson', state: 'requested', requestedAt: nowIso() }
   draft.lessonFailures = {}
   draft.lessonStartedAt = {}
+  draft.lastStop = null
   draft.lastError = null
   await writeDraft(root, draft)
   if (draft.sessionId === null || draft.sessionId === '') {
@@ -674,6 +685,7 @@ export async function rebindFirstLessonSession(
   }
   const previousSessionId = draft.sessionId
   draft.sessionId = created.sessionId
+  draft.pluginOwnedSession = true
   draft.generation = null
   draft.continuation = null
   draft.lastError = null
@@ -1108,6 +1120,7 @@ export async function requestRemainingContinuation(
   draft.continuation = { requestId, kind: 'remaining_lessons', state: 'requested', requestedAt: nowIso() }
   draft.lessonFailures = {}
   draft.lessonStartedAt = {}
+  draft.lastStop = null
   draft.lastError = null
   await writeDraft(root, draft)
   if (draft.sessionId === null || draft.sessionId === '') {
@@ -1175,6 +1188,7 @@ export async function rebindDraftSession(
   }
   const previousSessionId = draft.sessionId
   draft.sessionId = created.sessionId
+  draft.pluginOwnedSession = true
   draft.generation = null
   draft.continuation = null
   draft.lastError = null
@@ -1327,18 +1341,31 @@ export async function addStyleFeedback(root: string, draftId: string, revision: 
   return draft
 }
 
-/** Owner-only: stop the active run. Old requestId/attemptId become unusable immediately. */
-export async function stopDraftGeneration(root: string, draftId: string, revision: number): Promise<StoredDraft> {
+/** Owner-only: invalidate the run immediately and cancel only a plugin-owned dedicated session turn. */
+export async function stopDraftGeneration(root: string, draftId: string, revision: number, sessionController?: AuthorSessionController): Promise<StoredDraft> {
   const { draft } = await readDraft(root, draftId)
   if (revision !== draft.revision) throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${revision}`, { status: 409 })
   if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
   if (draft.status !== 'generating_first_lesson' && draft.status !== 'generating_remaining') {
     throw new AuthorError('invalid-state', `there is no active generation to stop while draft is ${draft.status}`, { status: 409 })
   }
+  let cancelRequested = false
+  let cancelError: string | null = null
+  if (draft.pluginOwnedSession === true && draft.sessionId !== null && typeof sessionController?.cancel === 'function') {
+    try {
+      await sessionController.cancel({ sessionId: draft.sessionId })
+      cancelRequested = true
+    } catch (error) {
+      cancelError = error instanceof Error ? error.message : String(error)
+    }
+  } else {
+    cancelError = draft.pluginOwnedSession === true ? 'session cancel API unavailable' : 'shared or externally created session is not exclusively owned by the plugin'
+  }
   draft.continuation = null
   draft.generation = null
   draft.status = 'paused'
   draft.lastError = null
+  draft.lastStop = { cancelRequested, cancelError, at: nowIso() }
   await writeDraft(root, draft)
   return draft
 }
@@ -1687,6 +1714,7 @@ export function draftView(draft: StoredDraft): CourseDraftView {
     phase: phaseOf(draft, ordered),
     publishedCourseId: draft.publication?.courseId ?? null,
     publishedAt: draft.publication?.publishedAt ?? null,
+    stopInfo: draft.lastStop === undefined || draft.lastStop === null ? null : { ...draft.lastStop },
     continuation: draft.continuation === null ? null : { state: draft.continuation.state, ...(draft.continuation.error === undefined ? {} : { message: draft.continuation.error }) },
     lastError: draft.lastError,
     sources: draft.sources,

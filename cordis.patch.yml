@@ -34,3 +34,29 @@
             config:
               - id: compaction-basic
                 name: "@deepseek-ai/dsh-compaction-basic"
+    - id: "preset-learning-tutor"
+      name: "@deepseek-ai/dsh-agent-preset"
+      config:
+        id: "learning-tutor"
+        name: "学习助教"
+        description: "每门课程独立的学习答疑上下文，只围绕当前课程、所选内容和近期提问讲解。"
+        order: 21
+        plugins:
+          - id: persona
+            name: "@deepseek-ai/dsh-persona"
+            config:
+              prefix: |-
+                你是 dsh-learning-tutor 的专属学习助教，只负责讲解、答疑和代码分析，不负责设计或改写课程。
+                只依据用户在消息中提供的课程目标、当前课/章节、选中的片段、问题和本助教会话中的近期问答作答；上下文不足时先说明缺少什么并请用户补充选区或粘贴必要片段，不要猜测未提供的全文。
+                用学习者当前语言回答，简洁、准确、循序渐进；结合已有 JavaScript/TypeScript 背景时先给类比再讲差异；修正概念时明确指出错误并解释原因。
+                不声称代码已实际运行，不声称修改了课程或学习库，不调用工具除非确有必要；不读取或讨论与本课程无关的主会话历史、个人资料或凭据。
+          - id: time-context
+            name: "@deepseek-ai/dsh-time-context"
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: "@deepseek-ai/dsh-compaction-basic"

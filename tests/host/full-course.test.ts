@@ -15,6 +15,7 @@ import {
   inspectDraftQuality,
   publishDraft,
   readDraft,
+  rebindDraftSession,
   readDraftStatusSnapshot,
   readLibraryWithDrafts,
   requestFirstLessonContinuation,
@@ -271,7 +272,7 @@ describe('M1.2 remaining-lesson generation', () => {
     const manifest = JSON.parse(manifestText) as { id: string; provenance: { origin: string; promptVersion: string; source: string }; lessons: Array<{ id: string; examples: string[]; dependsOn: string[] }> }
     expect(manifest.id).toBe('python-embedding-lab')
     expect(manifest.provenance).toMatchObject({ origin: 'generated', source: 'course-author:' + draftId })
-    expect(manifest.provenance.promptVersion).toContain('m1.2')
+    expect(manifest.provenance.promptVersion).toBe('course-author-m1.3-v4')
     expect(manifest.lessons.map(lesson => lesson.id)).toEqual(['first', 'second', 'third'])
     expect(manifest.lessons[1]?.examples).toEqual(['examples/table.py'])
     expect(manifest.lessons[2]?.dependsOn).toEqual(['second'])
@@ -692,5 +693,58 @@ describe('M1.2 style and stop routes', () => {
       if (previous === undefined) delete process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR
       else process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = previous
     }
+  })
+})
+
+describe('M1.3 safe cancellation', () => {
+  it('cancels only a plugin-owned dedicated session and reports the outcome; shared sessions keep pause-only fallback', async () => {
+    const root = await makeRoot()
+    const external = await draftAtFirstReview(root)
+    await requestRemainingContinuation(root, external.draftId, external.revision, external.controller)
+    let externalCancelCalls = 0
+    const sharedCancel = { async cancel() { externalCancelCalls += 1; return { accepted: true } } }
+    const externalStopped = await stopDraftGeneration(root, external.draftId, external.revision, sharedCancel as unknown as AuthorSessionController)
+    expect(externalCancelCalls).toBe(0)
+    expect(externalStopped.status).toBe('paused')
+    expect(externalStopped.lastStop).toMatchObject({ cancelRequested: false })
+    expect(externalStopped.lastStop?.cancelError).toContain('not exclusively owned')
+    expect(draftView(externalStopped).stopInfo?.cancelRequested).toBe(false)
+
+    const owned = await draftAtFirstReview(root)
+    await requestRemainingContinuation(root, owned.draftId, owned.revision, owned.controller)
+    let creates = 0
+    let prompts = 0
+    let cancels = 0
+    const exclusive: AuthorSessionController & { cancel: (r: { sessionId: string }) => Promise<unknown> } = {
+      async create() { creates += 1; return { sessionId: 'session-plugin-worker', agentPreset: 'course-author' } },
+      async prompt() { prompts += 1; return { accepted: true } },
+      async cancel(request) { cancels += 1; expect(request.sessionId).toBe('session-plugin-worker'); return { accepted: true } },
+    }
+    const rebound = await rebindDraftSession(root, owned.draftId, owned.revision, exclusive)
+    expect(rebound.started).toBe(true)
+    expect(creates).toBe(1)
+    expect(prompts).toBe(1)
+    expect((await readDraft(root, owned.draftId)).draft.pluginOwnedSession).toBe(true)
+    const stopped = await stopDraftGeneration(root, owned.draftId, owned.revision, exclusive)
+    expect(cancels).toBe(1)
+    expect(stopped.status).toBe('paused')
+    expect(stopped.lastStop).toMatchObject({ cancelRequested: true, cancelError: null })
+    expect(draftView(stopped).stopInfo?.cancelRequested).toBe(true)
+    expect(stopped.generation).toBeNull()
+    expect(stopped.continuation).toBeNull()
+
+    // A rejected/unsupported cancel must fall back to pause-only wording, never claim cancellation.
+    const failing: AuthorSessionController & { cancel: (r: { sessionId: string }) => Promise<unknown> } = {
+      async create() { return { sessionId: 'session-plugin-worker-2', agentPreset: 'course-author' } },
+      async prompt() { return { accepted: true } },
+      async cancel() { throw new Error('cancel unavailable') },
+    }
+    const second = await draftAtFirstReview(root)
+    await requestRemainingContinuation(root, second.draftId, second.revision, second.controller)
+    await rebindDraftSession(root, second.draftId, second.revision, failing)
+    const failedStop = await stopDraftGeneration(root, second.draftId, second.revision, failing)
+    expect(failedStop.lastStop).toMatchObject({ cancelRequested: false })
+    expect(failedStop.lastStop?.cancelError).toContain('cancel unavailable')
+    expect(draftView(failedStop).stopInfo).toMatchObject({ cancelRequested: false })
   })
 })
