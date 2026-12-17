@@ -8,6 +8,7 @@ import {
   AUTHOR_STATUS_ROUTE,
   AUTHOR_STOP_ROUTE,
   AUTHOR_STYLE_ROUTE,
+  DIAGNOSTICS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -46,6 +47,27 @@ function routeUrl(route: string): string {
     // Fall through to the absolute path; fetch resolves it against the page.
   }
   return route
+}
+
+export interface HostDiagnostics {
+  pluginVersion: string
+  hostBuildId: string
+  protocolVersion: string
+  profileKey: string
+  tutorPreset: string
+  runtime: string
+}
+
+/** Read Host version/build/profile facts for diagnostics and profile-scoped tutor session mapping. */
+export async function loadDiagnostics(signal?: AbortSignal): Promise<HostDiagnostics> {
+  const data = await fetchJson<unknown>(routeUrl(DIAGNOSTICS_ROUTE), { signal })
+  const record = data as Partial<HostDiagnostics> | null
+  if (record === null || typeof record !== 'object'
+    || typeof record.hostBuildId !== 'string' || typeof record.protocolVersion !== 'string'
+    || typeof record.profileKey !== 'string' || typeof record.pluginVersion !== 'string') {
+    throw new Error('Unexpected diagnostics payload')
+  }
+  return record as HostDiagnostics
 }
 
 /** The authenticated URL of the unified library snapshot. */

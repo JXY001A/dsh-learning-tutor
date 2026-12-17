@@ -32,6 +32,8 @@ export interface SessionsService {
   retain: (sessionId: string, spec: { source: string; facets: { conversation: true } }) => SessionReference
   /** Host client service creates an independent ordinary DSH session for a preset. */
   create?: (options: { agentPreset?: string }) => Promise<string>
+  /** Rename a session; available on DSH ClientSessions and bound to its instance. */
+  rename?: (sessionId: string, title: string) => Promise<unknown>
 }
 
 export interface UiSessionService {

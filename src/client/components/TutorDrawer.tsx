@@ -12,6 +12,7 @@ import type { LibraryLesson } from '@/shared/types'
 interface TutorDrawerProps {
   lesson: LibraryLesson | null
   phase: string
+  busy?: boolean
   thread: TutorThread
   onSubmit: () => void
   onLocate: () => void
@@ -164,12 +165,12 @@ export function TutorDrawer(props: TutorDrawerProps) {
               }}
             />
             <div className="lr-tutorComposerFoot">
-              <span className="lr-tutorHint">{t('ai.enterHint')}</span>
+              <span className="lr-tutorHint">{props.busy === true ? t('ai.creating') : t('ai.enterHint')}</span>
               <button
                 type="button"
                 className="lr-sendBtn"
                 onClick={props.onSubmit}
-                disabled={aiInput.trim() === '' || props.phase !== 'plain'}
+                disabled={aiInput.trim() === '' || props.phase !== 'plain' || props.busy === true}
                 aria-label={t('ai.send')}
                 title={t('ai.send')}
               >

@@ -32,6 +32,9 @@ export const AUTHOR_PUBLISH_ROUTE = '/dsh-learning-tutor/author/publish'
 /** Owner-only actions for natural-language style feedback and stopping an active run. */
 export const AUTHOR_STYLE_ROUTE = '/dsh-learning-tutor/author/style'
 export const AUTHOR_STOP_ROUTE = '/dsh-learning-tutor/author/stop'
+/** Authenticated same-origin build/protocol diagnostics (read-only, no course contents). */
+export const DIAGNOSTICS_ROUTE = '/dsh-learning-tutor/diagnostics'
+export const PLUGIN_VERSION = '0.2.0'
 
 /** DSH-native authoring identities; the preset id is the session-visible value. */
 export const COURSE_AUTHOR_SKILL_NAME = 'course-author'

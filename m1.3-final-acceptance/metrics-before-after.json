@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-17T21:30:00+08:00",
+  "model": "deepseek-flash",
+  "course": "从零理解 Embedding：用 NumPy 搭一个相似度检索器",
+  "m1_2RealBaseline": {
+    "source": "m1.2-real-acceptance generation-metrics.json (real DSH Desktop)",
+    "condition": "旧架构：在学习助教中直接向绑定 course-author 的主会话提问；表格/段落划选后的引用问题",
+    "firstTutorQuestion": {
+      "inputTokens": 141,
+      "cacheReadTokens": 131328,
+      "cacheWriteTokens": 0,
+      "outputTokens": 1072,
+      "totalTokens": 132541,
+      "requestInputContextTokens": 131469
+    }
+  },
+  "m1_3Final": {
+    "realRunCompleted": false,
+    "firstQuestion": null,
+    "followUp": null,
+    "switchToCodeQuestion": null,
+    "otherEntryQuestion": null,
+    "switchCourse": null,
+    "returnOriginalCourse": null,
+    "performanceTargetMet": null,
+    "firstInputReductionPercent": null,
+    "reason": "最终 Host/Client 构建已在真实 Desktop 生效；真实浏览/开课/展开空抽屉均未创建会话，首次点击引用提问创建了独立的 35 号会话（日志位于 desktop profile）。但该新会话日志仅含初始配置事件，未出现 user/message、assistant/message 或 usage；界面正常关闭/卡住于未作答，未取得任何 M1.3 真实回答或 Token。因此所有 M1.3 性能字段为 null，不估算、不把 null 当 0，也不以独立 sessionId 宣称达标。",
+    "observedSessionEvidence": {
+      "desktopProfileSessionCountBeforeBrowse": 34,
+      "afterOpenCourse": 34,
+      "afterOpenEmptyDrawer": 34,
+      "afterFirstClickAsk": 35,
+      "newSessionLogBytes": 339,
+      "newSessionLoggedTypes": ["session", "permission/preset", "sandbox/mode", "approval/policy"],
+      "userOrAssistantMessagesInNewSession": 0
+    }
+  },
+  "automatedChecks": {
+    "testFiles": 18,
+    "tests": 105,
+    "npmRunCheckPassed": true,
+    "localContextExamples": "CONTEXT_EXAMPLES.md (built by actual builder; not model responses)"
+  },
+  "notes": "字符预算与实际 Token 是不同量纲；M1.3 局部上下文总预算默认 22,000 字符（question 2,000 + selection 12,000 + auxiliary 5,000 上限及固定框架），未取得真实 tokenizer/usage 数据，不能换算为 token 或声称 <30,000。"
+}

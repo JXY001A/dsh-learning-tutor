@@ -15,6 +15,7 @@ import {
   AUTHOR_STATUS_ROUTE,
   AUTHOR_STOP_ROUTE,
   AUTHOR_STYLE_ROUTE,
+  DIAGNOSTICS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
@@ -135,6 +136,7 @@ describe('Host routes', () => {
         AUTHOR_STATUS_ROUTE,
         AUTHOR_STOP_ROUTE,
         AUTHOR_STYLE_ROUTE,
+        DIAGNOSTICS_ROUTE,
       ].sort(),
     )
     for (const candidate of routes) {

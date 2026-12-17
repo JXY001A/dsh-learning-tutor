@@ -1,11 +1,15 @@
+import { useState } from 'react'
 import * as Select from '@radix-ui/react-select'
 import * as Tabs from '@radix-ui/react-tabs'
 import { Icon } from '@/client/components/Icon'
 import { IconButton } from '@/client/components/IconButton'
 import { useT } from '@/client/i18n/context'
+import { loadDiagnostics, type HostDiagnostics } from '@/client/lib/lessons'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
 import type { LibraryLesson } from '@/shared/types'
 import type { ReadingView, ViewMode } from '@/client/types'
+import { PLUGIN_VERSION, DIAGNOSTICS_ROUTE } from '@/shared/constants'
+import { BUILD_ID, BUILD_PROTOCOL_VERSION } from '@/shared/build-info.generated'
 
 interface TopbarProps {
   lessons: LibraryLesson[]
@@ -29,6 +33,16 @@ export function Topbar(props: TopbarProps) {
   const t = useT()
   const store = useWorkspaceStore()
   const aiOpen = useWorkspace(state => state.aiOpen)
+  const [diagnostics, setDiagnostics] = useState<HostDiagnostics | null>(null)
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const toggleDiagnostics = () => {
+    const next = !diagnosticsOpen
+    setDiagnosticsOpen(next)
+    if (!next) return
+    setDiagnosticsError(null)
+    void loadDiagnostics().then(setDiagnostics, error => setDiagnosticsError(error instanceof Error ? error.message : String(error)))
+  }
   const isCatalog = props.view === 'catalog' || props.lesson === null
   const refresh = (
     <IconButton
@@ -58,8 +72,20 @@ export function Topbar(props: TopbarProps) {
             <Icon name="lock" size={13} />
             {t('source.readonly')}
           </span>
+          <button type="button" className="lr-textBtn lr-diagnosticsBtn" aria-label="构建诊断" title="查看 Host / Client 构建与协议版本" onClick={toggleDiagnostics}>构建诊断</button>
           {refresh}
         </div>
+        {diagnosticsOpen ? (
+          <div className="lr-diagnosticsPanel" role="dialog" aria-label="构建诊断" style={{ position: 'absolute', top: 52, right: 16, zIndex: 1000, maxWidth: 520, padding: '10px 14px', borderRadius: 8, border: '1px solid var(--lr-border)', background: 'var(--lr-surface)', boxShadow: '0 8px 24px rgba(0,0,0,.18)', fontSize: 12, lineHeight: '20px' }}>
+            <div><b>Plugin Version:</b> {diagnostics?.pluginVersion ?? PLUGIN_VERSION}</div>
+            <div><b>Client Build ID:</b> <code>{BUILD_ID}</code></div>
+            <div><b>Host Build ID:</b> <code>{diagnostics?.hostBuildId ?? '…'}</code></div>
+            <div><b>Protocol Version:</b> <code>{diagnostics?.protocolVersion ?? '…'}</code> (client expects <code>{BUILD_PROTOCOL_VERSION}</code>)</div>
+            <div><b>Host/Client 一致:</b> {diagnostics === null ? '…' : (diagnostics.hostBuildId === BUILD_ID && diagnostics.protocolVersion === BUILD_PROTOCOL_VERSION ? '是 ✓' : '否 — 请重新加载插件或刷新页面')}</div>
+            <div><b>Host route:</b> {DIAGNOSTICS_ROUTE} · <b>Profile key:</b> {diagnostics?.profileKey ?? '…'}</div>
+            {diagnosticsError === null ? null : <div role="alert">诊断读取失败：{diagnosticsError}</div>}
+          </div>
+        ) : null}
       </header>
     )
   }

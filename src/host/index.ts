@@ -6,6 +6,7 @@
  * place: imports copy into an isolated staging directory and rename on success.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createHash } from 'node:crypto'
 import { homedir } from 'node:os'
 import {
   AUTHOR_CONFIRM_ROUTE,
@@ -17,12 +18,15 @@ import {
   AUTHOR_STATUS_ROUTE,
   AUTHOR_STOP_ROUTE,
   AUTHOR_STYLE_ROUTE,
+  DIAGNOSTICS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
   LIBRARY_VERSION_ROUTE,
   PACKAGE_NAME,
+  PLUGIN_VERSION,
 } from '../shared/constants.js'
+import { BUILD_ID, BUILD_PROTOCOL_VERSION } from '../shared/build-info.generated.js'
 import { importLegacyCourse, LegacyPreviewStaleError, previewLegacyImport } from './import-legacy.js'
 import {
   AuthorError,
@@ -156,6 +160,28 @@ export function apply(ctx: HostContext): void {
   const profileName = (): string => ctx.profileContext?.name ?? process.env.DSH_PROFILE ?? 'override'
   ctx.effect(() => {
     const disposers = [
+      ctx.webServer.register({
+        kind: 'exact',
+        path: DIAGNOSTICS_ROUTE,
+        auth: 'required',
+        async resource() {
+          try {
+            const profile = profileName()
+            const home = ctx.profileContext?.home ?? process.env.DSH_HOME ?? ''
+            const profileKey = createHash('sha256').update(profile + '\0' + home).digest('hex').slice(0, 12)
+            return jsonResponse(200, {
+              pluginVersion: PLUGIN_VERSION,
+              hostBuildId: BUILD_ID,
+              protocolVersion: BUILD_PROTOCOL_VERSION,
+              profileKey,
+              tutorPreset: 'learning-tutor',
+              runtime: 'host',
+            })
+          } catch (error) {
+            return jsonResponse(500, failure(error, 'diagnostics-unavailable'))
+          }
+        },
+      }),
       ctx.webServer.register({
         kind: 'exact',
         path: LIBRARY_ROUTE,

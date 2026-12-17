@@ -697,12 +697,12 @@ describe('M1.2 style and stop routes', () => {
 })
 
 describe('M1.3 safe cancellation', () => {
-  it('cancels only a plugin-owned dedicated session and reports the outcome; shared sessions keep pause-only fallback', async () => {
+  it('cancels only an actively claimed plugin-owned session whose latest durable user turn carries this requestId', async () => {
     const root = await makeRoot()
     const external = await draftAtFirstReview(root)
     await requestRemainingContinuation(root, external.draftId, external.revision, external.controller)
     let externalCancelCalls = 0
-    const sharedCancel = { async cancel() { externalCancelCalls += 1; return { accepted: true } } }
+    const sharedCancel = { async cancel() { externalCancelCalls += 1; return { accepted: true } }, async events() { return { records: [] } } }
     const externalStopped = await stopDraftGeneration(root, external.draftId, external.revision, sharedCancel as unknown as AuthorSessionController)
     expect(externalCancelCalls).toBe(0)
     expect(externalStopped.status).toBe('paused')
@@ -715,17 +715,22 @@ describe('M1.3 safe cancellation', () => {
     let creates = 0
     let prompts = 0
     let cancels = 0
-    const exclusive: AuthorSessionController & { cancel: (r: { sessionId: string }) => Promise<unknown> } = {
+    let attributionReads = 0
+    let latestRpc = ''
+    const exclusive: AuthorSessionController = {
       async create() { creates += 1; return { sessionId: 'session-plugin-worker', agentPreset: 'course-author' } },
-      async prompt() { prompts += 1; return { accepted: true } },
+      async prompt(request) { prompts += 1; latestRpc = request.requestId; return { accepted: true } },
       async cancel(request) { cancels += 1; expect(request.sessionId).toBe('session-plugin-worker'); return { accepted: true } },
+      async events(request) { attributionReads += 1; expect(request.address.sessionId).toBe('session-plugin-worker'); return { records: [{ type: 'user/message', data: { source: { rpcId: latestRpc } } }, { type: 'assistant/message', data: {} }] } },
     }
     const rebound = await rebindDraftSession(root, owned.draftId, owned.revision, exclusive)
     expect(rebound.started).toBe(true)
     expect(creates).toBe(1)
     expect(prompts).toBe(1)
     expect((await readDraft(root, owned.draftId)).draft.pluginOwnedSession).toBe(true)
+    await claimNextLesson(root, { draftId: owned.draftId, expectedRevision: owned.revision, requestId: latestRpc })
     const stopped = await stopDraftGeneration(root, owned.draftId, owned.revision, exclusive)
+    expect(attributionReads).toBe(1)
     expect(cancels).toBe(1)
     expect(stopped.status).toBe('paused')
     expect(stopped.lastStop).toMatchObject({ cancelRequested: true, cancelError: null })
@@ -733,16 +738,39 @@ describe('M1.3 safe cancellation', () => {
     expect(stopped.generation).toBeNull()
     expect(stopped.continuation).toBeNull()
 
-    // A rejected/unsupported cancel must fall back to pause-only wording, never claim cancellation.
-    const failing: AuthorSessionController & { cancel: (r: { sessionId: string }) => Promise<unknown> } = {
-      async create() { return { sessionId: 'session-plugin-worker-2', agentPreset: 'course-author' } },
-      async prompt() { return { accepted: true } },
-      async cancel() { throw new Error('cancel unavailable') },
+    // The plugin-created visible session may be reused by the user for another task. A newer user turn must block cancel.
+    let secondRpc = ''
+    let secondCancels = 0
+    const takenOver: AuthorSessionController = {
+      async create() { return { sessionId: 'session-plugin-worker-taken', agentPreset: 'course-author' } },
+      async prompt(request) { secondRpc = request.requestId; return { accepted: true } },
+      async cancel() { secondCancels += 1; return { accepted: true } },
+      async events() { return { records: [{ type: 'user/message', data: { source: { rpcId: secondRpc } } }, { type: 'user/message', data: { source: { rpcId: 'user-other-task' } } }, { type: 'assistant/message', data: {} }] } },
     }
     const second = await draftAtFirstReview(root)
     await requestRemainingContinuation(root, second.draftId, second.revision, second.controller)
-    await rebindDraftSession(root, second.draftId, second.revision, failing)
-    const failedStop = await stopDraftGeneration(root, second.draftId, second.revision, failing)
+    await rebindDraftSession(root, second.draftId, second.revision, takenOver)
+    await claimNextLesson(root, { draftId: second.draftId, expectedRevision: second.revision, requestId: secondRpc })
+    const takenStopped = await stopDraftGeneration(root, second.draftId, second.revision, takenOver)
+    expect(secondCancels).toBe(0)
+    expect(takenStopped.lastStop).toMatchObject({ cancelRequested: false })
+    expect(takenStopped.lastStop?.cancelError).toContain('another task')
+    expect(draftView(takenStopped).stopInfo?.cancelRequested).toBe(false)
+    expect(takenStopped.status).toBe('paused')
+
+    // Missing attribution API or rejected cancel also falls back to pause-only wording.
+    let thirdRpc = ''
+    const failing: AuthorSessionController = {
+      async create() { return { sessionId: 'session-plugin-worker-2', agentPreset: 'course-author' } },
+      async prompt(request) { thirdRpc = request.requestId; return { accepted: true } },
+      async cancel() { throw new Error('cancel unavailable') },
+      async events() { return { records: [{ type: 'user/message', data: { source: { rpcId: thirdRpc } } }] } },
+    }
+    const third = await draftAtFirstReview(root)
+    await requestRemainingContinuation(root, third.draftId, third.revision, third.controller)
+    await rebindDraftSession(root, third.draftId, third.revision, failing)
+    await claimNextLesson(root, { draftId: third.draftId, expectedRevision: third.revision, requestId: thirdRpc })
+    const failedStop = await stopDraftGeneration(root, third.draftId, third.revision, failing)
     expect(failedStop.lastStop).toMatchObject({ cancelRequested: false })
     expect(failedStop.lastStop?.cancelError).toContain('cancel unavailable')
     expect(draftView(failedStop).stopInfo).toMatchObject({ cancelRequested: false })

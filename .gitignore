@@ -9,3 +9,5 @@ pnpm-debug.log*
 .env.*
 *.tsbuildinfo
 coverage/
+
+src/shared/build-info.generated.ts

@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react'
 import { BookIcon } from '@/client/components/Icon'
-import { LearningMainPage, LessonReader, LessonTitle } from '@/client/components/LessonReader'
+import { LearningMainPage, LearningTutorTab, LessonTitle } from '@/client/components/LessonReader'
 import type {
   ClientContext,
+  MainPageProps,
   MainPageSlotProps,
   SidebarRightTabController,
 } from '@/client/dsh'
@@ -81,7 +82,7 @@ function registerMainEntry(ctx: ClientContext, t: Translate): void {
 }
 
 function registerSidebar(ctx: ClientContext, t: Translate): void {
-  ctx.inject(['sidebarRightTabs', 'sidebarRight'], sidebarCtx => {
+  ctx.inject(['sidebarRightTabs', 'sidebarRight', 'sessions', 'uiSession'], sidebarCtx => {
     const controller: SidebarRightTabController | undefined = sidebarCtx.sidebarRight
     const tabs = sidebarCtx.sidebarRightTabs
     if (controller === undefined || tabs === undefined) return
@@ -104,7 +105,14 @@ function registerSidebar(ctx: ClientContext, t: Translate): void {
         name: 'sidebar.right.pane.tab',
         key: TAB_KIND,
         locale: NS,
-      }, LessonReader)))
+      }, (slotProps: { t?: Translate; useSessions?: MainPageProps['useSessions'] }) => {
+        const sessions = sidebarCtx.sessions
+        const uiSession = sidebarCtx.uiSession
+        if (sessions === undefined || uiSession === undefined) {
+          return <div role="alert" className="lr-draftActionError">学习助教需要 DSH 会话服务；当前入口不可用，未向主会话发送任何内容。</div>
+        }
+        return <LearningTutorTab t={slotProps.t ?? t} api={{ sessions, uiSession }} {...(slotProps.useSessions ? { useSessions: slotProps.useSessions } : {})} />
+      })))
       disposers.push(sidebarCtx.slots.inject('sidebar.right.pane.tab.title', () => sidebarCtx.slots.register({
         name: 'sidebar.right.pane.tab.title',
         key: TAB_KIND,

@@ -2,6 +2,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -21,6 +22,7 @@ import { cx } from '@/client/lib/cx'
 import { loadLibrary, toLoadError } from '@/client/lib/lessons'
 import { collectHeadings, tocFromHeadings } from '@/client/lib/markdown'
 import { collectTutorThread, type TutorThread } from '@/client/lib/tutor'
+import { buildTutorPrompt } from '@/client/lib/tutor-context'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
 import type {
   ChatSnapshot,
@@ -31,7 +33,6 @@ import type {
   SnapshotHook,
   ViewMode,
 } from '@/client/types'
-import { TUTOR_MARKER } from '@/shared/constants'
 import type { LessonCodeFile } from '@/shared/types'
 
 const ARTICLE_ID_PREFIX = 'lr-h'
@@ -50,8 +51,9 @@ interface LessonWorkspaceProps {
   useChat?: SnapshotHook<ChatSnapshot>
   useInput?: SnapshotHook<InputSnapshot>
   inputActions?: InputActions
+  requestTutorActions?: () => Promise<InputActions>
   standalone?: boolean
-  onCourseChange?: (courseId: string | null) => void
+  onCourseChange?: (courseId: string | null, title?: string) => void
   tutorIssue?: string | null
 }
 
@@ -81,6 +83,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const splitDragRef = useRef<{ x: number; ratio: number; width: number } | null>(null)
   const scrollPositions = useRef<Record<string, number>>({})
   const submitLock = useRef(false)
+  const [tutorSending, setTutorSending] = useState(false)
 
   const courses = load.status === 'ready'
     ? [...load.data.courses, ...(load.data.draftCourses ?? [])]
@@ -91,11 +94,12 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const actualView: ViewMode = lesson === null ? 'catalog' : lesson.code.length === 0 && (view === 'code' || view === 'split') ? 'readme' : view
   const isCatalog = actualView === 'catalog'
   const activeCourseId = lesson?.courseId ?? null
+  const activeCourseTitle = lesson === null ? '' : (courses.find(course => course.id === lesson.courseId)?.title ?? '')
   const onCourseChange = props.onCourseChange
 
   useEffect(() => {
-    onCourseChange?.(activeCourseId)
-  }, [activeCourseId, onCourseChange])
+    onCourseChange?.(activeCourseId, activeCourseTitle)
+  }, [activeCourseId, activeCourseTitle, onCourseChange])
 
   const tutorIssue = props.tutorIssue ?? null
   useEffect(() => {
@@ -300,53 +304,73 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       store.getState().showNotice(t('ask.draftBusy'), 'error')
       return false
     }
-    submitLock.current = true
     const state = store.getState()
-    if (!state.aiOpen) state.openTutor()
-
-    const lineRange = info?.lineStart
-      ? ` · L${info.lineStart}${info.lineEnd && info.lineEnd !== info.lineStart ? `–${info.lineEnd}` : ''}`
-      : ''
     const courseNow = courses.find(candidate => candidate.id === lessonNow.courseId)
-    // Budgeted tutor context: course goal + current lesson/section/lines only. Never inject full lessons, code files or authoring history.
-    const courseContext = courseNow === undefined ? '' : `｜课程：${courseNow.title}｜课程目标：${courseNow.goal}`
-    const attribution = (heading === '' ? lessonNow.title : `${lessonNow.title} · ${heading}`) + lineRange + courseContext
-    const contextBlock = info ? `【${attribution}】\n` : ''
-    const quoteText = `${TUTOR_MARKER}\n${contextBlock}${text}\n\n${instruction}`
+    const activeHeadingTitle = toc.find(item => item.id === state.activeHeading)?.text ?? ''
+    let built
+    try {
+      built = buildTutorPrompt({
+        course: { id: lessonNow.courseId, title: courseNow?.title ?? lessonNow.courseId, ...(courseNow?.goal ? { goal: courseNow.goal } : {}) },
+        lesson: { id: lessonNow.id, title: lessonNow.title, number: lessonNow.number, readme: lessonNow.readme, code: lessonNow.code },
+        question: info === null ? text : instruction,
+        source: info?.source ?? 'none',
+        selectionText: info === null ? '' : text,
+        heading: info === null ? '' : heading,
+        lineStart: info?.lineStart ?? null,
+        lineEnd: info?.lineEnd ?? null,
+        fileIndex: info?.fileIndex ?? null,
+        activeView: actualView === 'catalog' ? 'readme' : actualView,
+        activeHeading: heading !== '' ? heading : activeHeadingTitle,
+        fileIndexActive: state.fileIndex,
+      })
+    } catch (error) {
+      store.getState().showNotice(error instanceof Error ? error.message : String(error), 'error')
+      return false
+    }
+    const prompt = built.prompt
     const summary = {
       label: t('ask.summaryLabel'),
       title: lessonNow.title,
-      body: text,
+      body: info === null ? text : text,
       ...(heading === '' ? {} : { detail: heading }),
     }
-    let inserted = false
-    try {
-      inserted = props.inputActions?.insertQuote(quoteText, summary) ?? false
-    } catch {
-      inserted = false
+    if (!state.aiOpen) state.openTutor()
+    submitLock.current = true
+    const dispatch = (actions: InputActions): boolean => {
+      let inserted = false
+      try { inserted = actions.insertQuote(prompt, summary) } catch { inserted = false }
+      if (!inserted) {
+        submitLock.current = false
+        store.getState().showNotice(t('ask.failed'), 'error')
+        return false
+      }
+      try { actions.submit() } catch {
+        submitLock.current = false
+        store.getState().showNotice(t('ask.failed'), 'error')
+        return false
+      }
+      if (info !== null) {
+        store.getState().setAiQuote({ ...info, lessonTitle: lessonNow.title, lessonNumber: lessonNow.number })
+      }
+      store.getState().setAiInput('')
+      store.getState().setAsk(null)
+      store.getState().showNotice(t('ask.sent'), 'success')
+      return true
     }
-    if (!inserted) {
+    if (props.inputActions !== undefined) return dispatch(props.inputActions)
+    const request = props.requestTutorActions
+    if (request === undefined) {
       submitLock.current = false
       store.getState().showNotice(t('ask.failed'), 'error')
       return false
     }
-    try {
-      props.inputActions?.submit()
-    } catch {
+    // First real question: keep the user's draft/quote untouched until the dedicated session is created and accepts it.
+    setTutorSending(true)
+    void request().then(actions => dispatch(actions)).catch(error => {
       submitLock.current = false
-      store.getState().showNotice(t('ask.failed'), 'error')
-      return false
-    }
-    if (info !== null) {
-      store.getState().setAiQuote({
-        ...info,
-        lessonTitle: lessonNow.title,
-        lessonNumber: lessonNow.number,
-      })
-    }
-    store.getState().setAiInput('')
-    store.getState().setAsk(null)
-    store.getState().showNotice(t('ask.sent'), 'success')
+      const message = error instanceof Error ? error.message : String(error)
+      store.getState().showNotice(t('ask.failedReason', { message }), 'error')
+    }).finally(() => setTutorSending(false))
     return true
   }
 
@@ -512,7 +536,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
           onCaptureSelection={captureSelection}
           onCloseSplit={() => changeView('readme')}
         />
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={tutorSending} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
       </div>
     )
   } else if (lesson !== null && actualView === 'split') {
@@ -556,7 +580,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
             />
           </section>
         </div>
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={tutorSending} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
       </div>
     )
   } else if (lesson !== null) {
@@ -580,7 +604,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
             />
           </article>
         </main>
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={tutorSending} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
       </div>
     )
   } else {

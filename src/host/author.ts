@@ -183,6 +183,8 @@ export interface AuthorSessionController {
   create?: (request: { agentPreset?: string }) => Promise<{ sessionId: string; agentPreset?: string }>
   /** Cancel the active user turn of a live session. Only safe on sessions exclusively owned by the plugin. */
   cancel?: (request: { sessionId: string }) => Promise<unknown> | unknown
+  /** Read recent durable events; used to attribute the active turn to this plugin's requestId before cancelling. */
+  events?: (request: { address: { sessionId: string }; maxMessages?: number }, signal?: AbortSignal) => Promise<unknown> | unknown
 }
 
 const TOKEN_NOTE = 'Not exposed by DSH 0.3.0-rc.3 tool context; not estimated.'
@@ -1351,15 +1353,52 @@ export async function stopDraftGeneration(root: string, draftId: string, revisio
   }
   let cancelRequested = false
   let cancelError: string | null = null
-  if (draft.pluginOwnedSession === true && draft.sessionId !== null && typeof sessionController?.cancel === 'function') {
-    try {
-      await sessionController.cancel({ sessionId: draft.sessionId })
-      cancelRequested = true
-    } catch (error) {
-      cancelError = error instanceof Error ? error.message : String(error)
+  const mayCancel = draft.pluginOwnedSession === true
+    && draft.sessionId !== null
+    && draft.generation !== null
+    && draft.continuation?.state === 'requested'
+    && draft.continuation.requestId === draft.generation.requestId
+    && typeof sessionController?.cancel === 'function'
+  if (mayCancel) {
+    // Session cancel is turn-granular. Prove the latest durable user turn still carries this plugin's requestId
+    // before touching it; otherwise a user may have started another task in the same visible session.
+    let owner: boolean | null = null
+    let attributionError: string | null = null
+    if (typeof sessionController?.events !== 'function') {
+      attributionError = 'session event attribution API unavailable'
+    } else {
+      try {
+        const page = await sessionController!.events!({ address: { sessionId: draft.sessionId! }, maxMessages: 40 }, AbortSignal.timeout(2500)) as { records?: unknown[] }
+        const records = Array.isArray(page?.records) ? page.records : []
+        let lastRpc: string | null = null
+        for (const raw of records) {
+          const rec = raw as { type?: unknown; data?: unknown; event?: { type?: unknown; data?: unknown } }
+          const type = typeof rec.type === 'string' ? rec.type : rec.event?.type
+          if (type !== 'user/message') continue
+          const data = (rec.data ?? rec.event?.data) as { source?: { rpcId?: unknown }; message?: { source?: { rpcId?: unknown } } } | undefined
+          const rpc = data?.source?.rpcId ?? data?.message?.source?.rpcId
+          if (typeof rpc === 'string') lastRpc = rpc
+        }
+        owner = lastRpc !== null && lastRpc === draft.continuation!.requestId
+        if (!owner) attributionError = lastRpc === null ? 'no attributable user turn found' : 'latest user turn belongs to another task'
+      } catch (error) {
+        attributionError = 'attribution read failed: ' + (error instanceof Error ? error.message : String(error))
+      }
+    }
+    if (owner === true) {
+      try {
+        await sessionController!.cancel!({ sessionId: draft.sessionId! })
+        cancelRequested = true
+      } catch (error) {
+        cancelError = error instanceof Error ? error.message : String(error)
+      }
+    } else {
+      cancelError = attributionError ?? 'active task ownership not proven'
     }
   } else {
-    cancelError = draft.pluginOwnedSession === true ? 'session cancel API unavailable' : 'shared or externally created session is not exclusively owned by the plugin'
+    cancelError = draft.pluginOwnedSession === true
+      ? 'no active plugin-owned claimed attempt with cancel API'
+      : 'shared or externally created session is not exclusively owned by the plugin'
   }
   draft.continuation = null
   draft.generation = null
