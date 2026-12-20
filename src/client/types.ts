@@ -4,6 +4,7 @@ export type Translate = (key: string, params?: Record<string, string | number>) 
 
 export type ReadingView = 'readme' | 'code' | 'split'
 export type ViewMode = 'catalog' | ReadingView
+export type LibraryTab = 'all' | 'drafts' | 'generating'
 
 export type SelectionSource = 'readme' | 'code'
 
@@ -22,6 +23,9 @@ export interface TextSelection {
 
 /** Captured source context reused by the tutor composer and citation card. */
 export type QuoteSelection = Omit<TextSelection, 'left' | 'top'> & {
+  courseId: string
+  lessonId: string
+  fileId?: string | null
   lessonTitle: string
   lessonNumber: string
 }
@@ -31,6 +35,30 @@ export type NoticeTone = 'info' | 'success' | 'error'
 export interface Notice {
   message: string
   tone: NoticeTone
+}
+
+export interface TutorStopResult {
+  ok: boolean
+  error?: { message?: string }
+}
+
+export type TutorFailurePhase = 'identity' | 'create' | 'insert' | 'submit' | 'stop'
+
+export interface TutorFeedback {
+  kind: 'error' | 'pending'
+  phase: TutorFailurePhase | 'pending'
+  message: string
+  recoverable?: boolean
+}
+
+/** Viewport-space rectangle of the current text selection (or the visible reading area). */
+export interface TutorAnchor {
+  left: number
+  top: number
+  right: number
+  bottom: number
+  width: number
+  height: number
 }
 
 export type LoadErrorKind =

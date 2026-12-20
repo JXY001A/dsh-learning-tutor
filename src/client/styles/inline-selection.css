@@ -1,0 +1,17 @@
+/* Applied only after successful measurement. Leave the native selection intact. */
+.lr-root .lr-article .lr-mdP[data-lr-band] {
+  background:var(--lr-bands);
+}
+.lr-root .lr-article .lr-mdP[data-lr-band] .lr-inlineCode {
+  background:transparent!important;
+  box-shadow:none!important;
+  border-color:transparent!important;
+}
+.lr-root .lr-article .lr-mdP[data-lr-band]::selection,
+.lr-root .lr-article .lr-mdP[data-lr-band] *::selection {
+  background-color:transparent!important;color:var(--pick-ink);
+}
+.lr-root .lr-article .lr-mdP[data-lr-band]::highlight(lr-tutor-quote),
+.lr-root .lr-article .lr-mdP[data-lr-band] *::highlight(lr-tutor-quote) {
+  background-color:transparent!important;color:var(--pick-ink);
+}

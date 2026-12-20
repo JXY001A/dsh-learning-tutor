@@ -33,7 +33,9 @@
     "check:package": "node scripts/check-package.mjs",
     "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run check:package",
     "prepare": "npm run build",
-    "build:info": "node scripts/build-info.mjs"
+    "build:info": "node scripts/build-info.mjs",
+    "visual:check": "node scripts/visual-check.mjs && node scripts/visual-scenarios.mjs",
+    "navigation:check": "node scripts/navigation-check.mjs"
   },
   "packageManager": "pnpm@11.21.0",
   "dependencies": {

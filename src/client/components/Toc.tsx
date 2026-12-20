@@ -46,6 +46,7 @@ export function Toc(props: { headings: HeadingItem[]; onJump: (id: string) => vo
             key={item.id}
             type="button"
             className="lr-tocLink"
+            data-heading-id={item.id}
             aria-current={activeHeading === item.id ? 'location' : undefined}
             title={item.text}
             onClick={() => props.onJump(item.id)}

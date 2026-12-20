@@ -110,6 +110,15 @@ function ok(value: unknown) {
   return { ok: true, status: 200, json: async () => value }
 }
 
+async function selectTab(label: string) {
+  fireEvent.click(await screen.findByRole('tab', { name: new RegExp(label) }))
+}
+
+async function openDraftDetails() {
+  const buttons = await screen.findAllByRole('button', { name: t('draft.details') })
+  fireEvent.click(buttons[0]!)
+}
+
 describe('course draft UI', () => {
   it('shows the draft, confirms through the owner UI, continues in the bound session, then opens the first lesson in the existing Reader', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-lt-author-ui-'))
@@ -141,12 +150,17 @@ describe('course draft UI', () => {
     }))
 
     render(<LessonReader t={t} />)
+    await selectTab(t('library.tab.drafts'))
     const confirmButton = await screen.findByRole('button', { name: t('draft.confirm') })
     expect(screen.getByText(t('draft.status.outline_draft'))).toBeTruthy()
     fireEvent.click(confirmButton)
     await waitFor(() => expect(promptCalls).toBe(1))
     expect(await screen.findByText(t('draft.status.generating_first_lesson'))).toBeTruthy()
-    expect(screen.getByRole('button', { name: t('draft.retry') })).toBeTruthy()
+    expect(screen.getByRole('button', { name: t('draft.stop') })).toBeTruthy()
+    await openDraftDetails()
+    expect(screen.queryByRole('button', { name: t('draft.retry') })).toBeNull()
+    expect(screen.queryByRole('button', { name: t('outline.continueFirst') })).toBeNull()
+    expect(screen.queryByRole('button', { name: t('outline.continueRemaining') })).toBeNull()
 
     const draftNow = (await readDraft(root, draft.draftId)).draft
     const claimed = await claimFirstLesson(root, { draftId: draft.draftId, expectedRevision: draftNow.revision, requestId: promptRequestId })
@@ -155,10 +169,15 @@ describe('course draft UI', () => {
       lessonId: 'first', content, handoff,
       examples: [{ path: 'examples/points.py', content: 'points = {"猫": [0.9, 0.8]}\n' }],
     })
+    expect((await readDraft(root, draft.draftId)).draft.status).toBe('course_review')
     snapshot = await readLibraryWithDrafts(root)
-    fireEvent.click(screen.getByRole('button', { name: t('action.refresh') }))
-    const previewButton = await screen.findByRole('button', { name: t('draft.readFirstLesson') })
-    expect(screen.getByText(t('draft.qualityPassed'))).toBeTruthy()
+    expect(snapshot.drafts?.[0]).toMatchObject({ status: 'course_review', canPublish: true })
+    fireEvent.click(screen.getByRole('button', { name: t('library.more') }))
+    fireEvent.click(screen.getByRole('menuitem', { name: t('action.refresh') }))
+    await screen.findByRole('button', { name: t('draft.publish') }, { timeout: 4500 })
+    await openDraftDetails()
+    const previewButton = await screen.findByRole('button', { name: t('preview.openPreview') }, { timeout: 4500 })
+    expect(screen.getByText(t('draft.fullQualityPassed', { count: 1 }))).toBeTruthy()
     fireEvent.click(previewButton)
     expect(await screen.findByRole('heading', { name: '为什么需要 Embedding？', level: 1 })).toBeTruthy()
     const codeTab = screen.getByRole('tab', { name: t('view.code') })
@@ -199,8 +218,10 @@ describe('course draft UI', () => {
     }))
 
     render(<LessonReader t={t} />)
-    const rebindButton = await screen.findByRole('button', { name: t('draft.rebindSession') })
-    expect(screen.getByText(t('draft.status.needs_retry'))).toBeTruthy()
+    await selectTab(t('library.tab.drafts'))
+    expect(await screen.findByText(t('draft.status.needs_retry'))).toBeTruthy()
+    await openDraftDetails()
+    const rebindButton = screen.getByRole('button', { name: t('draft.rebindSession') })
     expect(screen.getByText(t('draft.rebindHint'))).toBeTruthy()
     fireEvent.click(rebindButton)
     await waitFor(() => expect(creates).toBe(1))
@@ -246,6 +267,7 @@ describe('course draft UI', () => {
     }))
 
     render(<LessonReader t={t} />)
+    await selectTab(t('library.tab.generating'))
     await screen.findByText(t('draft.status.generating_first_lesson'))
     await waitFor(() => expect(statusCalls).toBeGreaterThanOrEqual(1), { timeout: 3500 })
     expect(libraryCalls).toBe(1)
@@ -256,7 +278,7 @@ describe('course draft UI', () => {
       draftId: draft.draftId, expectedRevision: 1, attemptId: claimed.attemptId, lessonId: 'first', content, handoff,
       examples: [{ path: 'examples/points.py', content: 'points = {"猫": [0.9, 0.8]}\n' }],
     })
-    const previewButton = await screen.findByRole('button', { name: t('draft.readFirstLesson') }, { timeout: 4500 })
+    const previewButton = await screen.findByRole('button', { name: t('draft.publish') }, { timeout: 4500 })
     expect(previewButton).toBeTruthy()
     expect(statusCalls).toBeGreaterThanOrEqual(2)
     expect(draftsCalls).toBe(1)
@@ -326,12 +348,14 @@ describe('course draft UI', () => {
     }))
 
     render(<LessonReader t={t} />)
+    await selectTab(t('library.tab.drafts'))
     const readFirst = await screen.findByRole('button', { name: t('draft.readFirstLesson') })
     expect(readFirst).toBeTruthy()
     // Nothing is in the formal library yet.
     expect(snapshot.courses).toEqual([])
 
     // Lightweight natural-language teaching style feedback is stored as a course-level contract.
+    await openDraftDetails()
     fireEvent.click(screen.getByRole('button', { name: t('draft.adjustStyle') }))
     const styleInput = screen.getByRole('textbox', { name: t('draft.adjustStyle') })
     fireEvent.change(styleInput, { target: { value: '数学推导太难了，请增加直观解释和具体步骤。' } })
@@ -365,13 +389,15 @@ describe('course draft UI', () => {
     expect((await readLibraryWithDrafts(root)).courses).toEqual([])
 
     const publish = await screen.findByRole('button', { name: t('draft.publish') }, { timeout: 4500 })
+    if (screen.queryByText(t('draft.fullQualityPassed', { count: 3 })) === null) await openDraftDetails()
     expect(screen.getByText(t('draft.fullQualityPassed', { count: 3 }))).toBeTruthy()
-    expect(screen.getByRole('button', { name: t('draft.readDraft', { done: 3, total: 3 }) })).toBeTruthy()
+    expect(screen.getByRole('button', { name: t('preview.openPreview') })).toBeTruthy()
     expect(screen.queryByRole('button', { name: t('draft.generateRemaining') })).toBeNull()
     expect(promptCalls).toHaveLength(2)
 
     fireEvent.click(publish)
-    await screen.findAllByText(t('draft.status.published'))
+    expect(await screen.findByRole('button', { name: t('library.openCourse', { title: 'Embedding 入门' }) })).toBeTruthy()
+    expect(await screen.findByText(t('draft.publishDone'))).toBeTruthy()
     expect(publishBody).toMatchObject({ draftId: draft.draftId, revision: saved.revision, confirm: true })
     expect(snapshot.courses.map(course => course.id)).toEqual(['embedding'])
     expect(snapshot.courses[0]?.lessons).toHaveLength(3)

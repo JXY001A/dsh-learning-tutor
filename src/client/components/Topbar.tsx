@@ -1,11 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as Select from '@radix-ui/react-select'
 import * as Tabs from '@radix-ui/react-tabs'
 import { Icon } from '@/client/components/Icon'
 import { IconButton } from '@/client/components/IconButton'
 import { useT } from '@/client/i18n/context'
 import { loadDiagnostics, type HostDiagnostics } from '@/client/lib/lessons'
-import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
+import { useWorkspaceStore } from '@/client/store/context'
 import type { LibraryLesson } from '@/shared/types'
 import type { ReadingView, ViewMode } from '@/client/types'
 import { PLUGIN_VERSION, DIAGNOSTICS_ROUTE } from '@/shared/constants'
@@ -32,10 +32,26 @@ const VIEW_TABS: { value: ReadingView; icon: 'book' | 'code' | 'split'; label: s
 export function Topbar(props: TopbarProps) {
   const t = useT()
   const store = useWorkspaceStore()
-  const aiOpen = useWorkspace(state => state.aiOpen)
   const [diagnostics, setDiagnostics] = useState<HostDiagnostics | null>(null)
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const moreRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!moreOpen) return undefined
+    const onPointerDown = (event: PointerEvent) => {
+      if (moreRef.current !== null && event.target instanceof Node && !moreRef.current.contains(event.target)) setMoreOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMoreOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [moreOpen])
   const toggleDiagnostics = () => {
     const next = !diagnosticsOpen
     setDiagnosticsOpen(next)
@@ -58,22 +74,62 @@ export function Topbar(props: TopbarProps) {
     return (
       <header className="lr-topbar is-catalog">
         <div className="lr-topbarLeft">
-          <span className="lr-brandMark"><Icon name="book" size={18} /></span>
-          <span className="lr-workspaceTitle">{t('workspace.title')}</span>
+          <span className="lr-brandMark"><Icon name="book" size={19} /></span>
+          <span className="lr-workspaceTitle">{t('library.brand')}</span>
         </div>
         <div className="lr-topbarRight">
-          {props.sourcePath === '' ? null : (
-            <span className="lr-sourcePath" title={props.sourcePath}>
-              <Icon name="folder" size={14} />
-              {props.sourcePath}
-            </span>
-          )}
-          <span className="lr-readonlyBadge">
-            <Icon name="lock" size={13} />
-            {t('source.readonly')}
-          </span>
-          <button type="button" className="lr-textBtn lr-diagnosticsBtn" aria-label="构建诊断" title="查看 Host / Client 构建与协议版本" onClick={toggleDiagnostics}>构建诊断</button>
-          {refresh}
+          <button type="button" className="lr-secondaryBtn lr-topbarImport" aria-label={t('import.action')} onClick={() => store.getState().openImport()}>
+            <Icon name="folder" size={15} />
+            <span>{t('import.action')}</span>
+          </button>
+          <div className="lr-moreWrap" ref={moreRef}>
+            <button
+              type="button"
+              className="lr-secondaryBtn lr-topbarMoreBtn"
+              aria-haspopup="menu"
+              aria-expanded={moreOpen}
+              aria-label={t('library.more')}
+              onClick={() => setMoreOpen(open => !open)}
+            >
+              <span>{t('library.more')}</span>
+              <Icon name="expand" size={14} />
+            </button>
+            {moreOpen ? (
+              <div className="lr-moreMenu" role="menu" aria-label={t('library.moreTitle')}>
+                <div className="lr-moreInfo">
+                  <span className="lr-moreLabel">{t('library.sourceLabel')}</span>
+                  <span className="lr-moreSource" title={props.sourcePath}>{props.sourcePath === '' ? '—' : props.sourcePath}</span>
+                  <span className="lr-readonlyBadge">
+                    <Icon name="lock" size={13} />
+                    {t('source.readonly')}
+                  </span>
+                </div>
+                <div className="lr-moreDivider" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="lr-moreItem"
+                  aria-label={t('action.refresh')}
+                  disabled={props.busy}
+                  onClick={() => { setMoreOpen(false); props.onRefresh() }}
+                >
+                  <Icon name="refresh" size={15} />
+                  <span>{t('action.refresh')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="lr-moreItem"
+                  aria-label="构建诊断"
+                  title="查看 Host / Client 构建与协议版本"
+                  onClick={() => { setMoreOpen(false); toggleDiagnostics() }}
+                >
+                  <Icon name="check" size={15} />
+                  <span>构建诊断</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
         {diagnosticsOpen ? (
           <div className="lr-diagnosticsPanel" role="dialog" aria-label="构建诊断" style={{ position: 'absolute', top: 52, right: 16, zIndex: 1000, maxWidth: 520, padding: '10px 14px', borderRadius: 8, border: '1px solid var(--lr-border)', background: 'var(--lr-surface)', boxShadow: '0 8px 24px rgba(0,0,0,.18)', fontSize: 12, lineHeight: '20px' }}>
@@ -151,18 +207,6 @@ export function Topbar(props: TopbarProps) {
 
       <div className="lr-topbarRight">
         {refresh}
-        <span className="lr-vrule" />
-        <button
-          type="button"
-          className="lr-aiToggle"
-          aria-pressed={aiOpen}
-          aria-label={t('ai.toggle')}
-          title={t('ai.toggle')}
-          onClick={() => store.getState().setTutorOpen(!aiOpen)}
-        >
-          <Icon name="spark" size={16} />
-          <span>{t('ai.title')}</span>
-        </button>
       </div>
     </header>
   )

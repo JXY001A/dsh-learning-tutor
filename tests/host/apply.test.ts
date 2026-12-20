@@ -12,8 +12,10 @@ import {
   AUTHOR_GENERATE_ROUTE,
   AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
+  AUTHOR_REGENERATE_FIRST_ROUTE,
   AUTHOR_STATUS_ROUTE,
   AUTHOR_STOP_ROUTE,
+  AUTHOR_START_ROUTE,
   AUTHOR_STYLE_ROUTE,
   DIAGNOSTICS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
@@ -131,9 +133,11 @@ describe('Host routes', () => {
         AUTHOR_CONTINUE_ROUTE,
         AUTHOR_DRAFTS_ROUTE,
         AUTHOR_GENERATE_ROUTE,
+        AUTHOR_REGENERATE_FIRST_ROUTE,
         AUTHOR_PUBLISH_ROUTE,
         AUTHOR_REBIND_ROUTE,
         AUTHOR_STATUS_ROUTE,
+        AUTHOR_START_ROUTE,
         AUTHOR_STOP_ROUTE,
         AUTHOR_STYLE_ROUTE,
         DIAGNOSTICS_ROUTE,
@@ -151,6 +155,7 @@ describe('Host routes', () => {
     expect(route(AUTHOR_CONTINUE_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_REBIND_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_GENERATE_ROUTE).handler).toBeTypeOf('function')
+    expect(route(AUTHOR_REGENERATE_FIRST_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_PUBLISH_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_STYLE_ROUTE).handler).toBeTypeOf('function')
     expect(route(AUTHOR_STOP_ROUTE).handler).toBeTypeOf('function')
@@ -319,6 +324,181 @@ describe('M1.1 author routes', () => {
     const conflict = await callHandler(handler, JSON.stringify({ draftId: draft.draftId, revision: saved.revision + 1 }), { principal: { kind: 'owner' } })
     expect(conflict.status).toBe(409)
     expect(conflict.json).toMatchObject({ code: 'revision-conflict' })
+  })
+
+  it('starts a fresh course-author session from the owner goal box and reports pre-existing drafts', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    const existing = await createDraft(root, { goal: '旧草稿', profileName: 'test-profile' })
+    const prompts: Array<{ sessionId: string; requestId: string; text: string }> = []
+    let creates = 0
+    const sessionController: AuthorSessionController = {
+      async create(request) {
+        creates += 1
+        expect(request.agentPreset).toBe('course-author')
+        return { sessionId: 'goal-session', agentPreset: 'course-author' }
+      },
+      async prompt(request) {
+        prompts.push({ sessionId: request.sessionId, requestId: request.requestId, text: request.content[0]?.text ?? '' })
+        return { accepted: true }
+      },
+    }
+    install({ sessionController })
+    const handler = route(AUTHOR_START_ROUTE).handler!
+
+    const notOwner = await callHandler(handler, JSON.stringify({ clientRequestId: 'req-owner-1', goal: '学习 Embedding' }), { principal: { kind: 'other' } })
+    expect(notOwner.status).toBe(403)
+    expect(creates).toBe(0)
+
+    const missingId = await callHandler(handler, JSON.stringify({ goal: '学习 Embedding' }), { principal: { kind: 'owner' } })
+    expect(missingId.status).toBe(400)
+    expect(missingId.json).toMatchObject({ code: 'invalid-client-request-id' })
+
+    const empty = await callHandler(handler, JSON.stringify({ clientRequestId: 'req-owner-2', goal: '   ' }), { principal: { kind: 'owner' } })
+    expect(empty.status).toBe(400)
+    expect(empty.json).toMatchObject({ code: 'goal-required' })
+    expect(creates).toBe(0)
+
+    const response = await callHandler(handler, JSON.stringify({
+      clientRequestId: 'req-goal-1',
+      goal: '从零理解 Embedding',
+      constraints: '教学方式：实践优先；技术语言：Python',
+    }), { principal: { kind: 'owner' } })
+    expect(response.status).toBe(200)
+    expect(response.json).toMatchObject({
+      started: true,
+      sessionId: 'goal-session',
+      clientRequestId: 'req-goal-1',
+      duplicate: false,
+      existingDraftIds: [existing.draftId],
+    })
+    expect(creates).toBe(1)
+    expect(prompts).toHaveLength(1)
+    expect(prompts[0]!.sessionId).toBe('goal-session')
+    expect(prompts[0]!.requestId).toBe('course-start-req-goal-1')
+    expect(prompts[0]!.text).toContain('从零理解 Embedding')
+    expect(prompts[0]!.text).toContain('教学方式：实践优先')
+    expect(prompts[0]!.text).toContain('course_create_draft')
+    expect(prompts[0]!.text).toContain('course_save_outline')
+    expect(prompts[0]!.text).toContain('不要停下来向用户提问')
+  })
+
+  it('dedupes sequential and concurrent duplicate starts and rejects goal reuse with the same clientRequestId', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    let creates = 0
+    let prompts = 0
+    const sessionController: AuthorSessionController = {
+      async create() {
+        creates += 1
+        await new Promise(resolveTimer => setTimeout(resolveTimer, 15))
+        return { sessionId: 'dedupe-session-' + creates, agentPreset: 'course-author' }
+      },
+      async prompt() { prompts += 1; return { accepted: true } },
+    }
+    install({ sessionController })
+    const handler = route(AUTHOR_START_ROUTE).handler!
+    const body = JSON.stringify({ clientRequestId: 'req-dedupe-1', goal: '从零理解 Embedding' })
+
+    const first = await callHandler(handler, body, { principal: { kind: 'owner' } })
+    expect(first.status).toBe(200)
+    expect(first.json).toMatchObject({ sessionId: 'dedupe-session-1', clientRequestId: 'req-dedupe-1', duplicate: false })
+    const second = await callHandler(handler, body, { principal: { kind: 'owner' } })
+    expect(second.status).toBe(200)
+    expect(second.json).toMatchObject({ sessionId: 'dedupe-session-1', duplicate: true })
+    expect(creates).toBe(1)
+    expect(prompts).toBe(1)
+
+    const concurrentBody = JSON.stringify({ clientRequestId: 'req-dedupe-concurrent', goal: '构建 Agent 课程' })
+    const [a, b] = await Promise.all([
+      callHandler(handler, concurrentBody, { principal: { kind: 'owner' } }),
+      callHandler(handler, concurrentBody, { principal: { kind: 'owner' } }),
+    ])
+    expect(a.status).toBe(200)
+    expect(b.status).toBe(200)
+    expect((a.json as { sessionId: string }).sessionId).toBe((b.json as { sessionId: string }).sessionId)
+    expect(creates).toBe(2)
+    expect(prompts).toBe(2)
+
+    const conflict = await callHandler(handler, JSON.stringify({ clientRequestId: 'req-dedupe-1', goal: '完全不同的学习目标' }), { principal: { kind: 'owner' } })
+    expect(conflict.status).toBe(409)
+    expect(conflict.json).toMatchObject({ code: 'request-conflict' })
+    expect(creates).toBe(2)
+    expect(prompts).toBe(2)
+  })
+
+  it('scopes request dedupe to the owning profile and refuses reuse with another profile', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    let creates = 0
+    const sessionController: AuthorSessionController = {
+      async create() { creates += 1; return { sessionId: 'profile-session-' + creates, agentPreset: 'course-author' } },
+      async prompt() { return { accepted: true } },
+    }
+    install({ sessionController, profileContext: { name: 'profile-a', home: '/tmp/dsh-profile-a' } })
+    const body = JSON.stringify({ clientRequestId: 'req-profile-scope', goal: '同一目标' })
+    const first = await callHandler(route(AUTHOR_START_ROUTE).handler!, body, { principal: { kind: 'owner' } })
+    expect(first.status).toBe(200)
+    expect(creates).toBe(1)
+
+    install({ sessionController, profileContext: { name: 'profile-b', home: '/tmp/dsh-profile-b' } })
+    const conflict = await callHandler(route(AUTHOR_START_ROUTE).handler!, body, { principal: { kind: 'owner' } })
+    expect(conflict.status).toBe(409)
+    expect(conflict.json).toMatchObject({ code: 'request-conflict' })
+    expect(creates).toBe(1)
+  })
+
+  it('records a prompt delivery failure once without creating or prompting a second time on duplicate retries', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    let creates = 0
+    let prompts = 0
+    const sessionController: AuthorSessionController = {
+      async create() { creates += 1; return { sessionId: 'orphan-session', agentPreset: 'course-author' } },
+      async prompt() { prompts += 1; throw Object.assign(new Error('session composer not ready'), { code: 'session/agent-busy' }) },
+    }
+    install({ sessionController })
+    const handler = route(AUTHOR_START_ROUTE).handler!
+    const body = JSON.stringify({ clientRequestId: 'req-prompt-fail', goal: '投递失败测试' })
+    const first = await callHandler(handler, body, { principal: { kind: 'owner' } })
+    expect(first.status).toBe(503)
+    expect(first.json).toMatchObject({ code: 'course-prompt-failed' })
+    const second = await callHandler(handler, body, { principal: { kind: 'owner' } })
+    expect(second.status).toBe(503)
+    expect(second.json).toMatchObject({ code: 'course-prompt-failed' })
+    expect(creates).toBe(1)
+    expect(prompts).toBe(1)
+  })
+
+  it('keeps an ambiguous prompt delivery as unknown and never re-delivers it', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    let creates = 0
+    let prompts = 0
+    const sessionController: AuthorSessionController = {
+      async create() { creates += 1; return { sessionId: 'unknown-delivery-session', agentPreset: 'course-author' } },
+      async prompt() { prompts += 1; throw new DOMException('prompt acknowledgement timed out', 'TimeoutError') },
+    }
+    install({ sessionController })
+    const handler = route(AUTHOR_START_ROUTE).handler!
+    const body = JSON.stringify({ clientRequestId: 'req-delivery-unknown', goal: '投递结果未知测试' })
+    const first = await callHandler(handler, body, { principal: { kind: 'owner' } })
+    expect(first.status).toBe(200)
+    expect(first.json).toMatchObject({ sessionId: 'unknown-delivery-session', clientRequestId: 'req-delivery-unknown', deliveryUnknown: true })
+    const retry = await callHandler(handler, body, { principal: { kind: 'owner' } })
+    expect(retry.status).toBe(200)
+    expect(retry.json).toMatchObject({ sessionId: 'unknown-delivery-session', duplicate: true, deliveryUnknown: true })
+    expect(creates).toBe(1)
+    expect(prompts).toBe(1)
+  })
+
+  it('rejects the goal entry when the Host cannot create sessions', async () => {
+    const root = await makeTempRoot()
+    process.env.DSH_LEARNING_TUTOR_LIBRARY_DIR = root
+    install()
+    const response = await callHandler(route(AUTHOR_START_ROUTE).handler!, JSON.stringify({ clientRequestId: 'req-no-session', goal: '学习 Python' }), { principal: { kind: 'owner' } })
+    expect(response.status).toBe(503)
+    expect(response.json).toMatchObject({ code: 'session-create-unavailable' })
   })
 
   it('serves a small draft-status payload and a draft-only snapshot without formal courses', async () => {

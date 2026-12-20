@@ -1,7 +1,6 @@
 /* Narrow plugin pane: drop chrome before content gets cramped. */
 /* ── Narrow plugin pane: drop chrome before content gets cramped. ─────── */
 @container lr (max-width: 1120px) {
-  .lr-tutor { width: 360px; }
   .lr-topbar { gap: 8px; padding: 0 12px; }
   .lr-readonlyBadge { display: none; }
   .lr-sourcePath { max-width: 200px; }
@@ -9,7 +8,6 @@
 @container lr (max-width: 960px) {
   .lr-workspaceTitle { display: none; }
   .lr-toc { width: 216px; }
-  .lr-tutor { width: min(388px, 44%); }
   .lr-modeTabLabel { display: none; }
   .lr-modeTab { padding: 4px 9px; }
   .lr-codeMain { padding: 16px; }
@@ -28,7 +26,6 @@
   .lr-toc { width: 40px; } /* collapsed rail rule; state also auto-collapses in JS */
   .lr-toc:not(.is-collapsed) { width: 200px; position: absolute; z-index: 21; top: 0; bottom: 0; left: 0; box-shadow: 8px 0 24px rgba(16,24,40,.12); }
   .lr-workbench { position: relative; }
-  .lr-tutor { position: absolute; z-index: 25; top: 0; right: 0; bottom: 0; width: min(388px, 100%); box-shadow: -8px 0 24px rgba(16,24,40,.12); }
   .lr-article { padding: 24px 18px 48px; }
   .lr-codeMain { padding: 12px; }
   .lr-fileMeta { display: none; }

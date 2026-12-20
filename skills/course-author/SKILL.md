@@ -40,6 +40,8 @@
 
 ## 工作流 B：用户确认后继续
 
+如果消息明确说用户要“重新生成第一课”或“按最新教学偏好重写第一课”：仍只用 `course_claim_first_lesson` 和 `course_write_first_lesson`，只重写现有第一课；必须保留原学习目标、已确认大纲、课时顺序、标题和 lessonId，并让新的正文、参考示例与 handoff 同时体现最新 `styleNotes`。不要生成剩余课程，不要修改大纲/revision，不要发布；Host 只在新内容全部校验通过后原子替换旧稿。失败时按 issues 在既有重试预算内修复并重新提交。
+
 用户点击确认后，你会收到一条带 `draftId`、`revision`、`requestId` 的“学习教程 · 课程草稿”消息。按以下顺序做，不要重新创建草稿：
 
 1. 直接调用 `course_claim_first_lesson({draftId, expectedRevision: revision, requestId})`。它返回当前 `outline`、`attemptId` 和第一课目标。**不要再先调用 `course_get_draft`**：每多一次工具调用都会多一轮上下文成本。若返回 `confirmation-required`、`revision-conflict` 或 `request-stale`，停止并告知用户从插件重新确认或继续，不要绕过错误重复提交。
@@ -53,7 +55,7 @@
 用户在第一课预览后点击“生成剩余课程”，你会收到一条带 `draftId`、`revision`、`requestId` 的“学习教程 · 课程草稿”续作消息。按以下顺序做，不要重新创建草稿，也不要重写第一课：
 
 1. 直接调用 `course_claim_next_lesson({draftId, expectedRevision: revision, requestId})`。它返回当前 `outline`、待写的唯一一课（`lessonId`、`lessonTitle`、`lessonNumber`、`totalLessons`、`lesson`）、`attemptId`、课程级 `styleNotes`，以及前面相关课的 `handoffs`。**不要再先调用 `course_get_draft`**。如果返回 `course-complete`，说明全部课时已经生成，停止并告诉用户去插件预览并保存。
-2. 只写这一课，严格对应大纲里该课的 `objective`、`keyConcepts`、`practice`、`checkpoint`。若 `styleNotes` 非空，它们是用户通过“调整教学方式”确认的课程级风格约定：优先调整讲解密度、直观性、注释量、节奏或案例选择来遵守，但不得借此改变已确认的大纲目标、范围和课时顺序。写之前先读 `handoffs`：复用已确定的函数签名、变量名、文件名和约定；如果本课要更换矩阵、维度、示例或接口，必须在正文里解释为什么改，并保留必要的衔接。
+2. 只写这一课，严格对应大纲里该课的 `objective`、`keyConcepts`、`practice`、`checkpoint`。若 `styleNotes` 非空，它们是用户通过“调整教学方式”确认的课程级风格约定，按提交时间从旧到新排列：优先调整讲解密度、直观性、注释量、节奏或案例选择来遵守，但不得借此改变已确认的大纲目标、范围和课时顺序。**若较早与较新的要求冲突，以列表中更靠后的最新要求为准（例如后提交的“减少注释”覆盖早先的“增加注释”）；不冲突的要求全部继续有效；**不要机械叠加互相矛盾的要求。已生成课程不追溯修改，只影响尚未生成的课程。写之前先读 `handoffs`：复用已确定的函数签名、变量名、文件名和约定；如果本课要更换矩阵、维度、示例或接口，必须在正文里解释为什么改，并保留必要的衔接。
 3. 调用 `course_write_next_lesson`，传入与上面一致的 `draftId`、`expectedRevision`、`attemptId`、`lessonId`，以及 `content`、`examples`、`handoff` 和必要的 `sources`。每次只提交当前这一课。
 4. 每课首次提交后最多自动修复并重新提交 2 次（即最多 3 次提交）。若校验失败，读取 issues 在预算内修复；同一 attempt 在 `needs_retry` 后可继续调用。若返回 `retry-limit-reached`、用户停止（paused/停止生成）或版本/确认/request/attempt 冲突，立即停止，不要绕过或循环重试，并告知用户从插件手动重试或继续。
 5. 成功后检查返回的 `allLessonsGenerated`：为 `false` 时用同一个 `draftId`、`revision`、`requestId` 再次调用 `course_claim_next_lesson` 生成下一课；为 `true` 时全部课时已写入草稿并通过单课检查，可调用一次 `course_validate_draft({draftId})` 读取确定性的 G0–G4 质量摘要（不要循环调用，也不要把静态通过说成代码已运行或已独立审校），然后停止并告诉用户到插件预览完整草稿，确认后可点击“保存到学习库”。**只有用户能执行保存。**

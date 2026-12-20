@@ -4,3 +4,13 @@
 @import "./markdown.css";
 @import "./tutor.css";
 @import "./responsive.css";
+@import "./library.css";
+
+@import "./outline.css";
+
+@import "./preview.css";
+
+@import "./inline-selection.css";
+@import "./reading-notes.css";
+@import "./selection.css";
+@import "./pager.css";

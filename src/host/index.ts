@@ -13,10 +13,12 @@ import {
   AUTHOR_CONTINUE_ROUTE,
   AUTHOR_DRAFTS_ROUTE,
   AUTHOR_GENERATE_ROUTE,
+  AUTHOR_REGENERATE_FIRST_ROUTE,
   AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
   AUTHOR_STATUS_ROUTE,
   AUTHOR_STOP_ROUTE,
+  AUTHOR_START_ROUTE,
   AUTHOR_STYLE_ROUTE,
   DIAGNOSTICS_ROUTE,
   IMPORT_PREVIEW_ROUTE,
@@ -40,7 +42,9 @@ import {
   readDraftStatusSnapshot,
   rebindDraftSession,
   requestFirstLessonContinuation,
+  requestFirstLessonRegeneration,
   requestRemainingContinuation,
+  startCourseFromGoal,
   stopDraftGeneration,
   type AuthorSessionController,
 } from './author.js'
@@ -260,6 +264,67 @@ export function apply(ctx: HostContext): void {
       }),
       ctx.webServer.register({
         kind: 'exact',
+        path: AUTHOR_START_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may start a course from the library.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null || typeof body.goal !== 'string') {
+            sendJson(res, 400, { error: 'invalid-request', message: 'goal must be a non-empty string.' })
+            return
+          }
+          if (typeof body.clientRequestId !== 'string') {
+            sendJson(res, 400, { error: 'invalid-client-request-id', code: 'invalid-client-request-id', message: 'clientRequestId is required for a stable creation intent.' })
+            return
+          }
+          if (body.learnerBackground !== undefined && typeof body.learnerBackground !== 'string') {
+            sendJson(res, 400, { error: 'invalid-request', message: 'learnerBackground must be a string when provided.' })
+            return
+          }
+          if (body.constraints !== undefined && typeof body.constraints !== 'string') {
+            sendJson(res, 400, { error: 'invalid-request', message: 'constraints must be a string when provided.' })
+            return
+          }
+          try {
+            const before = await readDraftStatusSnapshot(libraryRoot())
+            const started = await startCourseFromGoal(libraryRoot(), profileName(), {
+              clientRequestId: body.clientRequestId,
+              goal: body.goal,
+              ...(typeof body.learnerBackground === 'string' ? { learnerBackground: body.learnerBackground } : {}),
+              ...(typeof body.constraints === 'string' ? { constraints: body.constraints } : {}),
+            }, ctx.sessionController)
+            sendJson(res, 200, {
+              started: true,
+              sessionId: started.sessionId,
+              requestId: started.requestId,
+              clientRequestId: started.clientRequestId,
+              duplicate: started.duplicate,
+              ...(started.deliveryUnknown === true ? { deliveryUnknown: true } : {}),
+              existingDraftIds: before.drafts.map(draft => draft.draftId),
+            })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'course-start-failed')
+            sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
         path: AUTHOR_CONFIRM_ROUTE,
         auth: 'required',
         async handler(req, res, peer) {
@@ -459,6 +524,26 @@ export function apply(ctx: HostContext): void {
             const status = error instanceof AuthorError ? error.status : 500
             const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'remaining-generation-failed')
             sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: AUTHOR_REGENERATE_FIRST_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') { res.setHeader('allow', 'POST'); sendJson(res, 405, { error: 'method-not-allowed' }); return }
+          if (!isOwnerPeer(peer)) { sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may regenerate the first lesson.' }); return }
+          let body: Record<string, unknown> | null
+          try { body = bodyRecord(await readJsonBody(req)) } catch (error) { sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) }); return }
+          if (body === null || typeof body.draftId !== 'string' || typeof body.revision !== 'number' || !Number.isInteger(body.revision)) { sendJson(res, 400, { error: 'invalid-request', message: 'draftId and an integer revision are required.' }); return }
+          try {
+            const continuation = await requestFirstLessonRegeneration(libraryRoot(), body.draftId, body.revision, ctx.sessionController)
+            sendJson(res, 200, { draft: draftView(continuation.draft), library: await readLibraryWithDrafts(libraryRoot()), started: continuation.started, ...(continuation.error === undefined ? {} : { continuationError: continuation.error }) })
+          } catch (error) {
+            const status = error instanceof AuthorError ? error.status : 500
+            const code = error instanceof AuthorError ? error.code : errorCodeOf(error, 'first-lesson-regeneration-failed')
+            sendJson(res, status, { error: code, code, message: diagnosticOf(error), ...(error instanceof AuthorError && error.issues.length > 0 ? { issues: error.issues } : {}) })
           }
         },
       }),

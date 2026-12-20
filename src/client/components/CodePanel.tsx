@@ -1,5 +1,5 @@
 import * as Tabs from '@radix-ui/react-tabs'
-import type { MouseEvent, RefObject } from 'react'
+import { useEffect, useState, type MouseEvent, type RefObject } from 'react'
 import { CodeBlock } from '@/client/components/CodeBlock'
 import { Icon } from '@/client/components/Icon'
 import { IconButton } from '@/client/components/IconButton'
@@ -13,15 +13,19 @@ interface CodePanelProps {
   lesson: LibraryLesson
   variant: 'full' | 'split'
   codeScrollRef: RefObject<HTMLDivElement | null>
-  onAskFile: (index: number) => void
+  onAskFile?: (index: number) => void
   onCaptureSelection: () => void
   onCloseSplit: () => void
+  onScroll?: () => void
 }
 
 export function CodePanel(props: CodePanelProps) {
   const t = useT()
   const store = useWorkspaceStore()
   const storedIndex = useWorkspace(state => state.fileIndex)
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  useEffect(() => { setCopyState('idle') }, [storedIndex])
+  useEffect(() => { if (copyState === 'idle') return undefined; const timer = window.setTimeout(() => setCopyState('idle'), 1500); return () => window.clearTimeout(timer) }, [copyState])
   const files = props.lesson.code
   const hasFiles = files.length > 0
   const index = hasFiles ? Math.min(Math.max(storedIndex, 0), files.length - 1) : 0
@@ -40,8 +44,8 @@ export function CodePanel(props: CodePanelProps) {
   }
 
   const onCopy = async (event: MouseEvent<HTMLButtonElement>) => {
-    const ok = await copyText(file.content, event.currentTarget.closest<HTMLElement>('.lr-root'))
-    store.getState().showNotice(ok ? t('code.copied') : t('code.failed'), ok ? 'success' : 'error')
+    setCopyState('idle'); const ok = await copyText(file.content, event.currentTarget.closest<HTMLElement>('.lr-root'))
+    setCopyState(ok ? 'copied' : 'failed'); store.getState().showNotice(ok ? t('code.copied') : t('code.copyFailedRetry'), ok ? 'success' : 'error')
   }
 
   const frame = (
@@ -72,20 +76,22 @@ export function CodePanel(props: CodePanelProps) {
                 {t('code.meta', { count: String(file.content).split('\n').length })}
               </span>
               <span className="lr-vrule" />
-              <button type="button" className="lr-textBtn" onClick={() => props.onAskFile(index)}>
-                <Icon name="spark" size={15} />
-                {t('ask.wholeFile')}
-              </button>
-              <button type="button" className="lr-textBtn lr-mutedBtn" onClick={onCopy}>
-                <Icon name="copy" size={15} />
-                {t('code.copyAll')}
+              {props.onAskFile === undefined ? null : (
+                <button type="button" className="lr-textBtn" onClick={() => props.onAskFile?.(index)}>
+                  <Icon name="spark" size={15} />
+                  {t('ask.wholeFile')}
+                </button>
+              )}
+              <button type="button" className="lr-textBtn lr-mutedBtn lr-stableCopy" onClick={onCopy}>
+                <Icon name={copyState === 'copied' ? 'check' : 'copy'} size={15} />
+                {copyState === 'copied' ? t('code.copied') : copyState === 'failed' ? t('code.copyFailedRetry') : t('code.copyAll')}
               </button>
             </>
           ) : (
             <>
               <IconButton
-                icon="copy"
-                label={t('split.copy')}
+                icon={copyState === 'copied' ? 'check' : 'copy'}
+                label={copyState === 'copied' ? t('code.copied') : copyState === 'failed' ? t('code.copyFailedRetry') : t('split.copy')}
                 iconSize={15}
                 className="lr-fileIconBtn"
                 tooltip={false}
@@ -111,13 +117,14 @@ export function CodePanel(props: CodePanelProps) {
         data-lr-source="code"
         onMouseUp={props.onCaptureSelection}
         onKeyUp={props.onCaptureSelection}
+        onScroll={props.onScroll}
       >
         <CodeBlock
           code={file.content}
           lang={file.name.split('.').pop() ?? ''}
           heading={file.name}
           headingId=""
-          onAsk={() => props.onAskFile(index)}
+          {...(props.onAskFile === undefined ? {} : { onAsk: () => props.onAskFile?.(index) })}
         />
       </div>
     </div>

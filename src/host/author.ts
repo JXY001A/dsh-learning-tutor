@@ -73,6 +73,10 @@ export interface StoredContinuation {
   state: 'requested' | 'failed' | 'idle'
   requestedAt: string
   error?: string
+  /** True while the owner is explicitly regenerating the existing first lesson. */
+  regeneration?: boolean
+  /** Review state restored when a regeneration attempt is cancelled, rejected or fails. */
+  restoreStatus?: 'first_lesson_review' | 'course_review'
 }
 
 /** One validated lesson persisted under .drafts/<draftId>/lessons/<lessonId>/. */
@@ -346,6 +350,14 @@ export async function readDraft(root: string, draftId: string): Promise<ReadDraf
   if (draft.lastError === undefined) draft.lastError = null
   if (draft.timings.fullCourseGenerateMs === undefined) draft.timings.fullCourseGenerateMs = null
   if (typeof draft.metrics.remainingAttempts !== 'number') draft.metrics.remainingAttempts = 0
+  // Compatibility: before the single-lesson fix, a completed one-lesson course stayed in first_lesson_review.
+  if (isLegacyCompletedSingleLessonDraft(draft)) {
+    draft.status = 'course_review'
+    draft.continuation = null
+    draft.generation = null
+    draft.lastError = null
+    await writeDraft(root, draft).catch(() => undefined)
+  }
   return { draft, directory }
 }
 
@@ -640,11 +652,69 @@ export async function requestFirstLessonContinuation(
   }
 }
 
+function regenerationActive(draft: StoredDraft): boolean {
+  return draft.continuation?.regeneration === true && draft.continuation.state === 'requested'
+}
+
+/** Prompt for an explicit owner request to rewrite only the existing first lesson with the latest preferences. */
+export function firstLessonRegenerationPrompt(draft: StoredDraft, requestId: string): string {
+  return [
+    '【学习教程 · 课程草稿】用户已经查看第一课，现在明确要求按照最新教学偏好重新生成第一课。',
+    `draftId: ${draft.draftId}`,
+    `revision: ${draft.revision}`,
+    `requestId: ${requestId}`,
+    ...(draft.styleNotes.length === 0 ? [] : [
+      '最新课程级教学风格约定（按提交时间从旧到新；本次第一课也必须遵守，但不得改变已确认的大纲目标、范围和顺序）：',
+      ...draft.styleNotes.map(note => '- ' + note),
+      '偏好处理规则：较早要求与较新的要求冲突时，以列表中更靠后的最新要求为准；不冲突的要求全部继续有效。',
+    ]),
+    '请使用 Course Author Skill：直接用上面的 draftId、revision、requestId 调用 course_claim_first_lesson；它会返回当前已确认的 outline、第一课目标及 attemptId。只重新生成第一课，并调用 course_write_first_lesson 提交完整正文、参考示例与 handoff。',
+    '保留原始学习目标、已确认大纲、课时顺序、课程结构、标题与 lessonId；不要修改大纲或 revision，不要重新请求确认，不要生成第二课或任何剩余课程，不要保存到学习库或发布。',
+    '新的第一课必须体现最新教学偏好。Host 会在新内容校验通过后原子替换旧第一课；若校验失败，按 issues 在既有重试预算内修复。完成后停止并简短告诉用户回到插件预览重新生成的第一课。',
+  ].join('\n')
+}
+
+/** Explicit owner request: regenerate only an existing first lesson, preserving old content until a validated replacement succeeds. */
+export async function requestFirstLessonRegeneration(
+  root: string,
+  draftId: string,
+  revision: number,
+  sessionController: AuthorSessionController | undefined,
+): Promise<ContinuationResult> {
+  const { draft } = await readDraft(root, draftId)
+  if (revision !== draft.revision) throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${revision}`, { status: 409 })
+  if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
+  if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
+  if (draft.status === 'published' || draft.publication !== null) throw new AuthorError('published-course', 'a published course cannot regenerate its first lesson', { status: 409 })
+  if (regenerationActive(draft) || draft.generation !== null || draft.continuation?.state === 'requested') throw new AuthorError('generation-busy', 'another generation request is active for this draft', { status: 409 })
+  const ordered = orderedLessons(draft)
+  const eligibleStatus = draft.status === 'first_lesson_review' || (draft.status === 'course_review' && draft.outline.lessons.length === 1)
+  if (!eligibleStatus || ordered.length !== 1 || draft.outline.lessons.length < 1) throw new AuthorError('regeneration-invalid-state', 'only an unpublished first-lesson preview before remaining lessons can regenerate the first lesson', { status: 409 })
+  const restoreStatus = draft.status === 'course_review' ? 'course_review' as const : 'first_lesson_review' as const
+  const requestId = `course-regenerate-first-${randomUUID()}`
+  draft.continuation = { requestId, kind: 'first_lesson', state: 'requested', requestedAt: nowIso(), regeneration: true, restoreStatus }
+  draft.generation = null
+  draft.lessonFailures = {}
+  draft.lessonStartedAt = {}
+  draft.lastStop = null
+  draft.lastError = null
+  await writeDraft(root, draft)
+  if (draft.sessionId === null || draft.sessionId === '') return failContinuation(root, draftId, requestId, 'This draft is not linked to a DSH session.')
+  if (sessionController === undefined) return failContinuation(root, draftId, requestId, 'The DSH session controller is unavailable in this profile.')
+  try {
+    await sessionController.prompt({ sessionId: draft.sessionId, requestId, mode: 'queue', content: [{ type: 'text', text: firstLessonRegenerationPrompt(draft, requestId) }] }, AbortSignal.timeout(15_000))
+    return { draft, started: true }
+  } catch (error) {
+    return failContinuation(root, draftId, requestId, error instanceof Error ? error.message : String(error))
+  }
+}
+
 async function failContinuation(root: string, draftId: string, requestId: string, message: string): Promise<ContinuationResult> {
   const { draft } = await readDraft(root, draftId)
   if (draft.continuation?.requestId === requestId) {
     draft.continuation = { ...draft.continuation, state: 'failed', error: message }
-    draft.status = 'needs_retry'
+    draft.status = draft.continuation.regeneration === true ? (draft.continuation.restoreStatus ?? 'first_lesson_review') : 'needs_retry'
+    draft.generation = draft.continuation.regeneration === true ? null : draft.generation
     draft.lastError = message
     await writeDraft(root, draft)
   }
@@ -709,7 +779,8 @@ export async function claimFirstLesson(
     throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
   }
   if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
-  if (draft.status === 'first_lesson_review') throw new AuthorError('already-generated', 'the first lesson already exists for this revision', { status: 409 })
+  const regenerating = draft.continuation?.kind === 'first_lesson' && draft.continuation.regeneration === true && draft.continuation.state === 'requested'
+  if (draft.status === 'first_lesson_review' && !regenerating) throw new AuthorError('already-generated', 'the first lesson already exists for this revision', { status: 409 })
   if (!isText(input.requestId) || input.requestId.length > 200) throw new AuthorError('request-id-required', 'requestId must be a non-empty string')
   if (draft.continuation === null || draft.continuation.state !== 'requested' || draft.continuation.requestId !== input.requestId) {
     throw new AuthorError('request-stale', 'this requestId is not the active first-lesson request; read the draft again or continue from the plugin', { status: 409 })
@@ -1028,6 +1099,16 @@ export async function writeFirstLesson(root: string, input: WriteFirstLessonInpu
   const checked = validateFirstLesson(draft, input)
   if (!checked.validation.structural || checked.handoff === null) {
     const failures = invalidLesson(draft, 'first', checked.validation.issues, lesson.id)
+    if (draft.continuation?.regeneration === true) {
+      // Validation never touches the existing lesson files. Keep it previewable and retryable.
+      if (failures > MAX_AUTOFIX_RETRIES) {
+        draft.status = draft.continuation.restoreStatus ?? 'first_lesson_review'
+        draft.continuation = { ...draft.continuation, state: 'failed', error: checked.validation.issues.join('; ') }
+        draft.generation = null
+      } else if (draft.continuation.restoreStatus !== undefined) {
+        draft.status = draft.continuation.restoreStatus
+      }
+    }
     await writeDraft(root, draft)
     throw retryLimitError('first', failures, checked.validation.issues)
   }
@@ -1057,7 +1138,13 @@ export async function writeFirstLesson(root: string, input: WriteFirstLessonInpu
     }
     recordLessonMetric(draft, lesson, input, checked.handoff, checked.examples, now)
     delete draft.lessonFailures[lesson.id]
-    draft.status = 'first_lesson_review'
+    // The first lesson can also be the last lesson. A completed single-lesson course
+    // must enter the same review/publish state used after writeNextLesson finishes a course.
+    const allLessonsGenerated = draft.outline !== null && draft.lessons.length >= draft.outline.lessons.length
+    draft.status = allLessonsGenerated ? 'course_review' : 'first_lesson_review'
+    if (allLessonsGenerated && draft.timings.fullCourseGenerateMs === null) {
+      draft.timings.fullCourseGenerateMs = draft.timings.firstLessonGenerateMs
+    }
     draft.lastError = null
     draft.continuation = null
     draft.generation = null
@@ -1067,7 +1154,11 @@ export async function writeFirstLesson(root: string, input: WriteFirstLessonInpu
     return draft
   } catch (error) {
     draft.lastError = error instanceof Error ? error.message : String(error)
-    draft.status = 'needs_retry'
+    if (draft.continuation?.regeneration === true) {
+      draft.status = draft.continuation.restoreStatus ?? 'first_lesson_review'
+      draft.continuation = { ...draft.continuation, state: 'failed', error: draft.lastError }
+      draft.generation = null
+    } else draft.status = 'needs_retry'
     await writeDraft(root, draft)
     throw new AuthorError('first-lesson-write-failed', 'could not save the first lesson: ' + draft.lastError, { status: 500 })
   }
@@ -1082,7 +1173,11 @@ export function remainingContinuationPrompt(draft: StoredDraft, requestId: strin
     `draftId: ${draft.draftId}`,
     `revision: ${draft.revision}`,
     `requestId: ${requestId}`,
-    ...(draft.styleNotes.length === 0 ? [] : ['课程级教学风格约定（来自用户的自然语言反馈；后续每课必须遵守，但不得改变已确认的大纲目标、范围和顺序）：', ...draft.styleNotes.map(note => '- ' + note)]),
+    ...(draft.styleNotes.length === 0 ? [] : [
+      '课程级教学风格约定（来自用户按提交时间从旧到新排列的自然语言反馈；后续每课必须遵守，但不得改变已确认的大纲目标、范围和顺序）：',
+      ...draft.styleNotes.map(note => '- ' + note),
+      '偏好处理规则：若较早的要求与较新的要求冲突，以列表中更靠后的最新要求为准；不冲突的要求全部继续有效。已生成课程不追溯修改，本规则只作用于尚未生成的课程。',
+    ]),
     `当前已生成 ${done}/${total} 课。请使用 Course Author Skill：直接用上面的 draftId、revision、requestId 调用 course_claim_next_lesson；它会返回当前 outline、下一课目标、attemptId、课程级教学风格约定和前面相关课的 handoff。`,
     '每次只生成返回的当前一课，并调用 course_write_next_lesson 提交正文、参考示例与 handoff。成功后若工具返回 allLessonsGenerated: true 就停止并简短汇报；否则再次调用 course_claim_next_lesson 认领并生成下一课，直到全部完成。',
     '不要重新生成已完成的课时；不要先调用 course_get_draft（除非工具返回冲突需要核对）；不要再次请求大纲确认；不要直接写学习库。只有用户能在插件里点击保存到学习库。',
@@ -1333,10 +1428,13 @@ export async function addStyleFeedback(root: string, draftId: string, revision: 
   if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
   if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
   if (draft.status === 'published') throw new AuthorError('invalid-state', 'a course saved to the library cannot receive style feedback for draft generation', { status: 409 })
+  if (regenerationActive(draft)) throw new AuthorError('generation-busy', 'cannot change style while the first lesson is being regenerated', { status: 409 })
   if (typeof feedback !== 'string') throw new AuthorError('style-invalid', 'feedback must be a non-empty string')
   const note = feedback.replace(/\s+/g, ' ').trim()
   if (note === '' || note.length > STYLE_NOTE_MAX_CHARS) throw new AuthorError('style-invalid', `feedback must contain 1–${STYLE_NOTE_MAX_CHARS} characters`)
-  if (draft.styleNotes.includes(note)) return draft
+  // Only the immediately repeated submission is an idempotent no-op. An older preference
+  // can be requested again later (A -> B -> A); global includes() would drop that intent.
+  if (draft.styleNotes[draft.styleNotes.length - 1] === note) return draft
   if (draft.styleNotes.length >= STYLE_NOTE_MAX_COUNT) throw new AuthorError('style-limit', `at most ${STYLE_NOTE_MAX_COUNT} style notes can be kept for one draft`, { status: 409 })
   draft.styleNotes.push(note)
   await writeDraft(root, draft)
@@ -1566,6 +1664,7 @@ export async function publishDraft(root: string, draftId: string, revision: numb
   if (revision !== draft.revision) throw new AuthorError('revision-conflict', `outline revision is ${draft.revision}, not ${revision}`, { status: 409 })
   if (draft.confirmedRevision !== revision) throw new AuthorError('confirmation-required', 'the current outline has not been confirmed by the user')
   if (draft.status === 'published' && draft.publication !== null && draft.publication.revision === revision) return draft
+  if (regenerationActive(draft)) throw new AuthorError('generation-busy', 'cannot publish while the first lesson is being regenerated', { status: 409 })
   if (draft.outline === null) throw new AuthorError('outline-missing', 'the draft has no outline')
   if (draft.status !== 'course_review') {
     throw new AuthorError('invalid-state', `cannot save draft while it is ${draft.status}; finish generating every lesson first`, { status: 409 })
@@ -1638,6 +1737,8 @@ export async function publishDraft(root: string, draftId: string, revision: numb
       deliverables: [item.lesson.practice],
     })),
     provenance: { origin: 'generated', createdAt: draft.createdAt, promptVersion: COURSE_AUTHOR_PROMPT_VERSION, source: 'course-author:' + draft.draftId },
+    learnerBackground: draft.outline.learnerBackground,
+    teachingPreferences: draft.styleNotes.slice(),
   }
   const pack = validateCoursePack(manifest)
   if (pack.manifest === null) {
@@ -1686,6 +1787,297 @@ export async function publishDraft(root: string, draftId: string, revision: numb
   }
 }
 
+export interface StartCourseFromGoalInput {
+  clientRequestId: string
+  goal: string
+  learnerBackground?: string
+  constraints?: string
+}
+
+export interface StartCourseFromGoalResult {
+  sessionId: string
+  requestId: string
+  clientRequestId: string
+  duplicate: boolean
+  /** The session exists but prompt admission could not be confirmed; never re-send automatically. */
+  deliveryUnknown?: boolean
+}
+
+type StartRequestStatus = 'reserved' | 'prompted' | 'failed' | 'delivery_unknown'
+
+/** Durable ledger entry for one explicit goal-start intent (profile-scoped via library root). */
+interface StoredStartRequest {
+  schemaVersion: 1
+  clientRequestId: string
+  profileName: string
+  goal: string
+  learnerBackground: string
+  constraints: string
+  status: StartRequestStatus
+  sessionId: string | null
+  promptRequestId: string
+  createdAt: string
+  updatedAt: string
+  promptedAt?: string
+  errorCode?: string
+  errorStatus?: number
+  errorMessage?: string
+}
+
+interface InFlightStart {
+  fingerprint: string
+  promise: Promise<StartCourseFromGoalResult>
+}
+
+const START_REQUEST_ID_RE = /^[A-Za-z0-9._-]{8,128}$/
+const startRequestsInFlight = new Map<string, InFlightStart>()
+
+function startRequestDirectory(root: string): string {
+  return join(root, '.author-start-requests')
+}
+
+function startRequestPath(root: string, clientRequestId: string): string {
+  return join(startRequestDirectory(root), clientRequestId + '.json')
+}
+
+function startFingerprint(input: { profileName: string; goal: string; learnerBackground: string; constraints: string }): string {
+  return createHash('sha256')
+    .update(input.profileName + '\0' + input.goal + '\0' + input.learnerBackground + '\0' + input.constraints)
+    .digest('hex')
+}
+
+async function readStartRequest(root: string, clientRequestId: string): Promise<StoredStartRequest | null> {
+  const path = startRequestPath(root, clientRequestId)
+  let raw: string
+  try {
+    raw = await readFile(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw new AuthorError('start-request-read-failed', 'could not read the course start request: ' + (error instanceof Error ? error.message : String(error)), { status: 500 })
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw) as unknown
+  } catch (error) {
+    throw new AuthorError('start-request-invalid', 'the stored course start request is malformed: ' + (error instanceof Error ? error.message : String(error)), { status: 500 })
+  }
+  if (!isRecord(parsed) || parsed.schemaVersion !== 1
+    || typeof parsed.clientRequestId !== 'string' || parsed.clientRequestId !== clientRequestId
+    || typeof parsed.profileName !== 'string' || typeof parsed.goal !== 'string'
+    || typeof parsed.learnerBackground !== 'string' || typeof parsed.constraints !== 'string'
+    || typeof parsed.promptRequestId !== 'string' || typeof parsed.status !== 'string') {
+    throw new AuthorError('start-request-invalid', 'the stored course start request has an unexpected shape', { status: 500 })
+  }
+  return parsed as unknown as StoredStartRequest
+}
+
+async function writeStartRequest(root: string, record: StoredStartRequest): Promise<void> {
+  record.updatedAt = nowIso()
+  await writeJsonAtomic(startRequestPath(root, record.clientRequestId), record)
+}
+
+/** Atomically claim a brand-new request id; an existing file wins the race. */
+async function reserveStartRequest(root: string, record: StoredStartRequest): Promise<StoredStartRequest> {
+  const path = startRequestPath(root, record.clientRequestId)
+  await mkdir(dirname(path), { recursive: true })
+  try {
+    await writeFile(path, JSON.stringify(record, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' })
+    return record
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw new AuthorError('start-request-write-failed', 'could not persist the course start request: ' + (error instanceof Error ? error.message : String(error)), { status: 500 })
+    }
+    const existing = await readStartRequest(root, record.clientRequestId)
+    if (existing === null) {
+      throw new AuthorError('start-request-write-failed', 'could not reserve the course start request', { status: 500 })
+    }
+    return existing
+  }
+}
+
+function assertSameStartIntent(
+  record: StoredStartRequest,
+  profileName: string,
+  input: { goal: string; learnerBackground: string; constraints: string },
+): void {
+  if (record.profileName !== profileName || record.goal !== input.goal
+    || record.learnerBackground !== input.learnerBackground || record.constraints !== input.constraints) {
+    throw new AuthorError('request-conflict', 'clientRequestId was already used for a different learning goal or profile', { status: 409 })
+  }
+}
+
+function failedStartError(record: StoredStartRequest): AuthorError {
+  return new AuthorError(
+    record.errorCode ?? 'course-start-failed',
+    record.errorMessage ?? 'the previous course start failed for this clientRequestId',
+    { status: record.errorStatus ?? 503 },
+  )
+}
+
+/** Prompt that starts a fresh Course Author session from the library goal box. */
+export function courseStartPrompt(input: Pick<StartCourseFromGoalInput, 'goal' | 'learnerBackground' | 'constraints'>): string {
+  const lines = [
+    '【学习教程 · 创建课程】用户已经在学习库首页填写了学习目标，请直接按 Course Author Skill 开始设计课程。',
+    '学习目标：' + (input.goal ?? '').trim(),
+  ]
+  const background = textOrEmpty(input.learnerBackground)
+  if (background !== '') lines.push('已知基础：' + background)
+  const constraints = textOrEmpty(input.constraints)
+  if (constraints !== '') lines.push('学习偏好与限制：' + constraints)
+  lines.push(
+    '请在本回合内直接完成：调用 course_create_draft（传入 goal、已知 learnerBackground 与 constraints，以及合理假设 assumptions）→ 设计完整大纲 → 调用 course_save_outline 保存完整大纲。',
+    '若信息不足，请基于合理假设继续完成大纲，并把假设写入 assumptions；不要停下来向用户提问或等待回答。',
+    '大纲保存后，用 2–5 行告诉用户到「学习教程」的学习库草稿卡查看并确认。不要确认大纲，不要生成第一课，不要保存到学习库，不要直接写文件，不要执行代码。',
+  )
+  return lines.join('\n')
+}
+
+async function executeStartCourseRequest(
+  root: string,
+  profileName: string,
+  input: { clientRequestId: string; goal: string; learnerBackground: string; constraints: string },
+  sessionController: AuthorSessionController,
+): Promise<StartCourseFromGoalResult> {
+  let record = await readStartRequest(root, input.clientRequestId)
+  if (record === null) {
+    const now = nowIso()
+    const candidate: StoredStartRequest = {
+      schemaVersion: 1,
+      clientRequestId: input.clientRequestId,
+      profileName,
+      goal: input.goal,
+      learnerBackground: input.learnerBackground,
+      constraints: input.constraints,
+      status: 'reserved',
+      sessionId: null,
+      promptRequestId: 'course-start-' + input.clientRequestId,
+      createdAt: now,
+      updatedAt: now,
+    }
+    record = await reserveStartRequest(root, candidate)
+  }
+  assertSameStartIntent(record, profileName, input)
+  if (record.status === 'prompted' && isText(record.sessionId)) {
+    return { sessionId: record.sessionId, requestId: record.promptRequestId, clientRequestId: input.clientRequestId, duplicate: true }
+  }
+  if (record.status === 'failed') throw failedStartError(record)
+  if (record.status === 'delivery_unknown' && isText(record.sessionId)) {
+    return { sessionId: record.sessionId, requestId: record.promptRequestId, clientRequestId: input.clientRequestId, duplicate: true, deliveryUnknown: true }
+  }
+  if (record.status === 'reserved' && isText(record.sessionId)) {
+    // A previous process persisted the session but did not record whether the prompt was delivered.
+    // Never re-deliver automatically: that could duplicate a charged model turn.
+    throw new AuthorError('request-delivery-unknown', 'this course start already created a session but delivery was not confirmed; it will not be re-sent automatically', { status: 409 })
+  }
+  if (sessionController.create === undefined) {
+    throw new AuthorError('session-create-unavailable', 'This DSH Host does not expose session creation for the library goal entry.', { status: 503 })
+  }
+
+  let created: { sessionId: string; agentPreset?: string }
+  try {
+    created = await sessionController.create({ agentPreset: COURSE_AUTHOR_PRESET_ID })
+  } catch (error) {
+    record.status = 'failed'
+    record.errorCode = 'session-create-failed'
+    record.errorStatus = 503
+    record.errorMessage = 'Could not create a new course-author session: ' + (error instanceof Error ? error.message : String(error))
+    await writeStartRequest(root, record).catch(() => undefined)
+    throw new AuthorError('session-create-failed', record.errorMessage, { status: 503 })
+  }
+  if (!isText(created.sessionId)) {
+    record.status = 'failed'
+    record.errorCode = 'session-create-failed'
+    record.errorStatus = 503
+    record.errorMessage = 'The DSH session controller returned no sessionId.'
+    await writeStartRequest(root, record).catch(() => undefined)
+    throw new AuthorError('session-create-failed', record.errorMessage, { status: 503 })
+  }
+  record.sessionId = created.sessionId
+  await writeStartRequest(root, record)
+
+  try {
+    await sessionController.prompt({
+      sessionId: created.sessionId,
+      requestId: record.promptRequestId,
+      mode: 'queue',
+      content: [{ type: 'text', text: courseStartPrompt({ goal: input.goal, learnerBackground: input.learnerBackground, constraints: input.constraints }) }],
+    }, AbortSignal.timeout(15_000))
+  } catch (error) {
+    const code = error !== null && typeof error === 'object' && typeof (error as { code?: unknown }).code === 'string'
+      ? (error as { code: string }).code
+      : ''
+    const definitelyRejected = /^(?:gateway\/bad-request|session\/(?:not-found|agent-busy|attachment-invalid|invalid-time-zone))$/.test(code)
+    if (definitelyRejected) {
+      record.status = 'failed'
+      record.errorCode = 'course-prompt-failed'
+      record.errorStatus = 503
+      record.errorMessage = 'Could not send the goal to the new course-author session: ' + (error instanceof Error ? error.message : String(error))
+      await writeStartRequest(root, record).catch(() => undefined)
+      throw new AuthorError('course-prompt-failed', record.errorMessage, { status: 503 })
+    }
+    // Timeout/disconnect after the request was admitted is ambiguous. The session may
+    // already be running a charged turn; keep its identity and never re-deliver.
+    record.status = 'delivery_unknown'
+    record.errorCode = 'request-delivery-unknown'
+    record.errorStatus = 409
+    record.errorMessage = 'The prompt may have been accepted, but delivery could not be confirmed: ' + (error instanceof Error ? error.message : String(error))
+    await writeStartRequest(root, record)
+    return { sessionId: created.sessionId, requestId: record.promptRequestId, clientRequestId: input.clientRequestId, duplicate: false, deliveryUnknown: true }
+  }
+
+  record.status = 'prompted'
+  record.promptedAt = nowIso()
+  await writeStartRequest(root, record)
+  return { sessionId: created.sessionId, requestId: record.promptRequestId, clientRequestId: input.clientRequestId, duplicate: false }
+}
+
+/**
+ * Owner-only library entry: create a fresh Course Author preset session and ask it
+ * to design an outline from the goal. The Agent itself creates and saves the draft
+ * through the existing course_* tools; this function writes no draft files.
+ *
+ * Reliable dedupe: one durable record per (profile library root, clientRequestId)
+ * plus an in-process in-flight map covering concurrent duplicate submissions.
+ */
+export async function startCourseFromGoal(
+  root: string,
+  profileName: string,
+  input: StartCourseFromGoalInput,
+  sessionController?: AuthorSessionController,
+): Promise<StartCourseFromGoalResult> {
+  if (typeof input.clientRequestId !== 'string' || !START_REQUEST_ID_RE.test(input.clientRequestId)) {
+    throw new AuthorError('invalid-client-request-id', 'clientRequestId must be 8-128 characters of letters, digits, dot, underscore or hyphen')
+  }
+  if (!isText(profileName)) throw new AuthorError('profile-required', 'profileName is required')
+  const goal = textOrEmpty(input.goal)
+  if (goal === '') throw new AuthorError('goal-required', 'goal must be a non-empty string')
+  if (goal.length > 4000) throw new AuthorError('goal-too-long', 'goal must be at most 4000 characters')
+  const learnerBackground = textOrEmpty(input.learnerBackground)
+  if (learnerBackground.length > 1000) throw new AuthorError('background-too-long', 'learnerBackground must be at most 1000 characters')
+  const constraints = textOrEmpty(input.constraints)
+  if (constraints.length > 1500) throw new AuthorError('constraints-too-long', 'constraints must be at most 1500 characters')
+  if (sessionController?.create === undefined) {
+    throw new AuthorError('session-create-unavailable', 'This DSH Host does not expose session creation for the library goal entry.', { status: 503 })
+  }
+  const normalized = { clientRequestId: input.clientRequestId, goal, learnerBackground, constraints }
+  const fingerprint = startFingerprint({ profileName, ...normalized })
+  const key = root + '\0' + profileName + '\0' + input.clientRequestId
+  const inFlight = startRequestsInFlight.get(key)
+  if (inFlight !== undefined) {
+    if (inFlight.fingerprint !== fingerprint) {
+      throw new AuthorError('request-conflict', 'clientRequestId was already used for a different learning goal or profile', { status: 409 })
+    }
+    return inFlight.promise
+  }
+  const promise = executeStartCourseRequest(root, profileName, normalized, sessionController)
+  startRequestsInFlight.set(key, { fingerprint, promise })
+  try {
+    return await promise
+  } finally {
+    if (startRequestsInFlight.get(key)?.promise === promise) startRequestsInFlight.delete(key)
+  }
+}
+
 /** The preview course id is distinct from a published course id. */
 export function previewCourseId(draftId: string): string {
   return 'preview-' + safeDraftId(draftId)
@@ -1699,6 +2091,11 @@ function orderedLessons(draft: StoredDraft): StoredLesson[] {
   if (draft.outline === null) return []
   const byId = new Map(draft.lessons.filter(record => record.revision === draft.revision).map(record => [record.lessonId, record]))
   return draft.outline.lessons.map(lesson => byId.get(lesson.id)).filter((record): record is StoredLesson => record !== undefined)
+}
+
+function isLegacyCompletedSingleLessonDraft(draft: StoredDraft): boolean {
+  return draft.status === 'first_lesson_review' && draft.outline !== null && draft.confirmedRevision === draft.revision
+    && draft.outline.lessons.length === 1 && orderedLessons(draft).length === 1
 }
 
 function phaseOf(draft: StoredDraft, ordered: StoredLesson[]): CourseDraftPhase | null {
@@ -1730,8 +2127,10 @@ export function draftView(draft: StoredDraft): CourseDraftView {
   const complete = total > 0 && ordered.length === total
   const currentFirst = draft.firstLesson !== null && draft.firstLesson.revision === draft.revision ? draft.firstLesson : null
   const published = draft.status === 'published'
+  const regenActive = regenerationActive(draft)
   return {
     draftId: draft.draftId,
+    sessionId: draft.sessionId,
     title: draft.outline?.title ?? '未命名课程草稿',
     goal: draft.goal,
     status: draft.status,
@@ -1746,10 +2145,12 @@ export function draftView(draft: StoredDraft): CourseDraftView {
     styleNotes: draft.styleNotes.slice(),
     totalLessons: total,
     previewLessonKey: !published && ordered.length > 0 ? previewLessonKey(draft.draftId, ordered[0]!.lessonId) : null,
-    canContinue: draft.outline !== null && draft.confirmedRevision === draft.revision
+    canContinue: !regenActive && draft.outline !== null && draft.confirmedRevision === draft.revision
       && ['outline_confirmed', 'generating_first_lesson', 'generating_remaining', 'needs_retry', 'paused'].includes(draft.status),
-    canGenerateRemaining: draft.confirmedRevision === draft.revision && draft.status === 'first_lesson_review' && ordered.length > 0 && ordered.length < total,
-    canPublish: draft.confirmedRevision === draft.revision && draft.status === 'course_review' && complete,
+    canGenerateRemaining: !regenActive && draft.confirmedRevision === draft.revision && draft.status === 'first_lesson_review' && ordered.length > 0 && ordered.length < total,
+    canPublish: !regenActive && draft.confirmedRevision === draft.revision && draft.status === 'course_review' && complete,
+    regeneratingFirstLesson: regenActive,
+    canRegenerateFirstLesson: !regenActive && draft.generation === null && draft.outline !== null && draft.confirmedRevision === draft.revision && ordered.length === 1 && (draft.status === 'first_lesson_review' || (draft.status === 'course_review' && total === 1)),
     phase: phaseOf(draft, ordered),
     publishedCourseId: draft.publication?.courseId ?? null,
     publishedAt: draft.publication?.publishedAt ?? null,
@@ -1853,6 +2254,9 @@ export async function readDraftStatusSnapshot(root: string): Promise<CourseDraft
       const view = draftView(draft)
       statuses.push({
         draftId: view.draftId,
+        // The fresh course-author session is the stable correlation anchor for a goal start.
+        sessionId: draft.sessionId,
+        outlineSaved: draft.outline !== null,
         status: view.status,
         revision: view.revision,
         confirmedRevision: view.confirmedRevision,

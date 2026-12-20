@@ -1,11 +1,20 @@
 /** Minimal facades for the DSH client services this plugin consumes. */
 import type { ComponentType, ReactNode } from 'react'
-import type { InputActions, InputSnapshot, ChatSnapshot, ChatStore, InputStore, SnapshotHook, Translate } from '@/client/types'
+import type { InputActions, InputSnapshot, ChatSnapshot, ChatStore, InputStore, SnapshotHook, Translate, TutorStopResult } from '@/client/types'
+
+/** Minimal live view of the dedicated tutor SessionFace; never the main chat session. */
+export interface TutorSessionControl {
+  getSnapshot: () => { running?: boolean } | null | undefined
+  subscribe: (listener: () => void) => () => void
+  cancel?: () => Promise<TutorStopResult>
+}
 
 export interface SessionReference {
   release: () => void
   /** Real DSH ClientSessionReference resolves when the retained session is open and ready. */
   ready?: Promise<unknown>
+  /** The real retained DSH SessionReference exposes its SessionFace here (running + cancel). */
+  binding?: { session?: TutorSessionControl }
 }
 
 export interface SessionBindingSnapshot {

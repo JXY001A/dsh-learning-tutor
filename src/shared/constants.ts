@@ -17,6 +17,7 @@ export const IMPORT_PREVIEW_ROUTE = '/dsh-learning-tutor/import/preview'
 export const IMPORT_ROUTE = '/dsh-learning-tutor/import'
 
 /** Authenticated POST endpoints for owner-only M1 course draft decisions. */
+export const AUTHOR_START_ROUTE = '/dsh-learning-tutor/author/start'
 export const AUTHOR_CONFIRM_ROUTE = '/dsh-learning-tutor/author/confirm'
 export const AUTHOR_CONTINUE_ROUTE = '/dsh-learning-tutor/author/continue'
 /** Lightweight status read used only while first-lesson generation is active. */
@@ -27,6 +28,7 @@ export const AUTHOR_DRAFTS_ROUTE = '/dsh-learning-tutor/author/drafts'
 export const AUTHOR_REBIND_ROUTE = '/dsh-learning-tutor/author/rebind'
 /** Owner-only action: generate the remaining lessons after the first-lesson preview. */
 export const AUTHOR_GENERATE_ROUTE = '/dsh-learning-tutor/author/generate-remaining'
+export const AUTHOR_REGENERATE_FIRST_ROUTE = '/dsh-learning-tutor/author/regenerate-first-lesson'
 /** Owner-only action: strictly revalidate the full draft and save it into courses/. */
 export const AUTHOR_PUBLISH_ROUTE = '/dsh-learning-tutor/author/publish'
 /** Owner-only actions for natural-language style feedback and stopping an active run. */

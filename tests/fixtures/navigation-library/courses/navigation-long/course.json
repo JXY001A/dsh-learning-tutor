@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "navigation-long",
+  "title": "章节导航验收课：跨视口长讲义",
+  "goal": "验证章节选中无闪烁、滚动定位与可访问性",
+  "summary": "12 个章节、跨越多个视口的 Markdown 讲义。",
+  "locale": "zh-CN",
+  "technicalContext": {
+    "language": "markdown"
+  },
+  "lessons": [
+    {
+      "id": "long-guide",
+      "title": "第 1 课｜跨视口章节导航验收讲义",
+      "content": "README.md",
+      "examples": [
+        "examples/navigation.py"
+      ],
+      "deliverables": [
+        "验证章节目录的交互与样式"
+      ]
+    },
+    {
+      "id": "second-notes",
+      "title": "第 2 课｜次级讲义",
+      "content": "README.md",
+      "examples": [],
+      "dependsOn": [
+        "long-guide"
+      ],
+      "deliverables": [
+        "识别课时选择项"
+      ]
+    },
+    {
+      "id": "third-notes",
+      "title": "第 3 课｜练习与回顾",
+      "content": "README.md",
+      "examples": [],
+      "dependsOn": [
+        "second-notes"
+      ],
+      "deliverables": [
+        "复习导航"
+      ]
+    }
+  ],
+  "provenance": {
+    "origin": "generated",
+    "source": "m2.1.2-navigation-fixture",
+    "createdAt": "2026-12-18T00:00:00.000Z",
+    "promptVersion": "m2.1.2-fixture"
+  }
+}

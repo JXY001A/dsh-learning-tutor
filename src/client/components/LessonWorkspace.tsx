@@ -1,9 +1,16 @@
+import { useInlineSelection } from '@/client/lib/inline-selection'
+import { ReadingNotes } from './ReadingNotes'
+import { loadDiagnosticsCached, retryProfileIdentity } from '@/client/lib/diagnostics-cache'
+import { selectionAnchorFromRange } from '@/client/lib/tutor-placement'
+import { normalizeSelectionSearch, rangeFromReadableText, readableTextFromRange } from '@/client/lib/selection-text'
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -11,29 +18,66 @@ import {
 import { Catalog } from '@/client/components/Catalog'
 import { CodePanel } from '@/client/components/CodePanel'
 import { LessonMarkdown } from '@/client/components/LessonMarkdown'
+import { LessonPager } from '@/client/components/LessonPager'
 import { SelectionToolbar } from '@/client/components/SelectionToolbar'
 import { Toc } from '@/client/components/Toc'
 import { Topbar } from '@/client/components/Topbar'
+import { OutlineWorkspace } from '@/client/components/OutlineWorkspace'
+import { FirstLessonPreview } from '@/client/components/FirstLessonPreview'
 import { TutorDrawer } from '@/client/components/TutorDrawer'
 import { ErrorState, LoadingState } from '@/client/components/WorkspaceStates'
 import { useT } from '@/client/i18n/context'
 import { copyText } from '@/client/lib/clipboard'
 import { cx } from '@/client/lib/cx'
 import { loadLibrary, toLoadError } from '@/client/lib/lessons'
+import { recordReading } from '@/client/lib/reading-record'
 import { collectHeadings, tocFromHeadings } from '@/client/lib/markdown'
-import { collectTutorThread, type TutorThread } from '@/client/lib/tutor'
+import {
+  HEADING_JUMP_OFFSET,
+  HEADING_PROBE_OFFSET,
+  clampScrollDestination,
+  hasReachedDestination,
+  isAtScrollBottom,
+  isScrollIntentKey,
+  resolveHeadingAtScroll,
+  type HeadingPosition,
+} from '@/client/lib/chapter-navigation'
+import { collectTutorThread, type TutorReference, type TutorThread } from '@/client/lib/tutor'
+import { useSharedTutorDraft } from '@/client/lib/tutor-draft'
 import { buildTutorPrompt } from '@/client/lib/tutor-context'
+import {
+  EMPTY_TUTOR_SEND_STATE,
+  acknowledgeTutorSendConfirmation,
+  confirmTutorSend,
+  createTutorRequestId,
+  disposeTutorSendsForOwner,
+  failTutorSend,
+  getTutorSendState,
+  releaseTutorSend,
+  reserveTutorSend,
+  subscribeTutorSend,
+  tutorReceiptMatches,
+  tutorSendKey,
+  tutorSendRecoverable,
+  type TutorSendState,
+  type TutorSubmissionSnapshot,
+} from '@/client/lib/tutor-send'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
 import type {
   ChatSnapshot,
   InputActions,
   InputSnapshot,
   QuoteSelection,
+  QuoteSummary,
   ReadingView,
   SnapshotHook,
+  TutorFeedback,
+  TutorFailurePhase,
+  TutorAnchor,
+  TutorStopResult,
   ViewMode,
 } from '@/client/types'
-import type { LessonCodeFile } from '@/shared/types'
+import type { LessonCodeFile, LibraryLesson } from '@/shared/types'
 
 const ARTICLE_ID_PREFIX = 'lr-h'
 const EMPTY_INPUT_SNAPSHOT: InputSnapshot = { phase: 'plain', draft: '', attachmentIds: [] }
@@ -45,7 +89,87 @@ const useEmptyChat: SnapshotHook<ChatSnapshot> = selector => selector(EMPTY_CHAT
 type SendInfo = Pick<
   QuoteSelection,
   'text' | 'heading' | 'headingId' | 'lineStart' | 'lineEnd' | 'fileIndex' | 'source'
->
+> & Partial<Pick<QuoteSelection, 'courseId' | 'lessonId'>>
+
+const QUOTE_HIGHLIGHT = 'lr-tutor-quote'
+const LOCATE_HIGHLIGHT = 'lr-tutor-locate'
+function highlightRegistry(): { set: (name: string, value: unknown) => void; delete: (name: string) => void } | null {
+  const api = (globalThis as unknown as { CSS?: { highlights?: { set: (name: string, value: unknown) => void; delete: (name: string) => void } } }).CSS
+  return api?.highlights ?? null
+}
+/** Recreate a DOM Range from an immutable quote snapshot after a view or file switch. */
+function rangeFromQuoteText(root: HTMLElement, text: string, source: 'readme' | 'code'): Range | null {
+  if (text === '') return null
+  for (const container of root.querySelectorAll<HTMLElement>('[data-lr-selectable]')) {
+    if ((container.dataset.lrSource === 'code' ? 'code' : 'readme') !== source) continue
+    const range = rangeFromReadableText(container, text)
+    if (range !== null) return range
+  }
+  return null
+}
+function locatedBlock(range: Range | null): HTMLElement | null {
+  if (range === null) return null
+  const start = range.startContainer
+  const element = start.nodeType === Node.ELEMENT_NODE ? (start as Element) : start.parentElement
+  return (element?.closest<HTMLElement>('.lr-codeLine, p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, tr, summary') ?? null)
+}
+
+/** Flash the source block after an anchor jump, matching the preview's 1.8s blue pulse. */
+function flashLocatedTarget(target: HTMLElement | null): void {
+  if (target === null) return
+  const query = typeof window.matchMedia === 'function' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null
+  const reduced = query?.matches === true
+  try {
+    if (typeof target.animate === 'function') {
+      target.animate([{ backgroundColor: '#82adff85' }, { backgroundColor: 'transparent' }], { duration: 1800, easing: 'ease-out' })
+      return
+    }
+  } catch { /* fall through to the static fallback */ }
+  target.classList.add('lr-locateFlash')
+  if (reduced) { window.setTimeout(() => target.classList.remove('lr-locateFlash'), 1800); return }
+  window.setTimeout(() => target.classList.remove('lr-locateFlash'), 1800)
+}
+
+const TUTOR_RECEIPT_TIMEOUT_MS = 4000
+const TUTOR_PENDING_RECOVERY_MS = 12000
+function runtimeDuration(name: string, fallback: number): number {
+  const value = (globalThis as Record<string, unknown>)[name]
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
+}
+const tutorReceiptTimeoutMs = () => runtimeDuration('__DSH_TUTOR_RECEIPT_TIMEOUT_MS__', TUTOR_RECEIPT_TIMEOUT_MS)
+const tutorPendingRecoveryMs = () => runtimeDuration('__DSH_TUTOR_PENDING_RECOVERY_MS__', TUTOR_PENDING_RECOVERY_MS)
+
+interface TutorSendRequest {
+  courseId: string
+  lessonKey: string
+  requestId: string
+  prompt: string
+  summary: QuoteSummary
+  submission: TutorSubmissionSnapshot | null
+  clearSelection: boolean
+}
+
+interface TutorErrorStatus {
+  phase: TutorFailurePhase
+  message: string
+  request?: TutorSendRequest
+  snapshot?: { input: string; quote: QuoteSelection | null }
+}
+
+function errorReason(error: unknown): string {
+  if (error instanceof Error) return error.message.trim()
+  return String(error ?? '').trim()
+}
+
+let ownerSequence = 0
+
+interface PendingHeadingJump {
+  headingId: string
+  destination: number
+  token: number
+  scroller: HTMLDivElement
+  cleanup: () => void
+}
 
 interface LessonWorkspaceProps {
   useChat?: SnapshotHook<ChatSnapshot>
@@ -56,6 +180,8 @@ interface LessonWorkspaceProps {
   onCourseChange?: (courseId: string | null, title?: string) => void
   onTutorOpenChange?: (open: boolean) => void
   tutorIssue?: string | null
+  profileKey?: string | null
+  tutorStop?: () => TutorStopResult | Promise<TutorStopResult> | void
 }
 
 export function LessonWorkspace(props: LessonWorkspaceProps) {
@@ -72,8 +198,12 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const load = useWorkspace(state => state.load)
   const reloadTick = useWorkspace(state => state.reloadTick)
   const lessonId = useWorkspace(state => state.lessonId)
+  const outlineDraftId = useWorkspace(state => state.outlineDraftId)
+  const firstPreviewDraftId = useWorkspace(state => state.firstPreviewDraftId)
   const view = useWorkspace(state => state.view)
   const aiOpen = useWorkspace(state => state.aiOpen)
+  const aiInput = useWorkspace(state => state.aiInput)
+  const aiQuote = useWorkspace(state => state.aiQuote)
   const ask = useWorkspace(state => state.ask)
   const notice = useWorkspace(state => state.notice)
   const splitRatio = useWorkspace(state => state.splitRatio)
@@ -83,20 +213,72 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const codeScrollRef = useRef<HTMLDivElement>(null)
   const splitRef = useRef<HTMLDivElement>(null)
   const splitDragRef = useRef<{ x: number; ratio: number; width: number } | null>(null)
+  const headingJumpSequence = useRef(0)
+  const pendingHeadingJump = useRef<PendingHeadingJump | null>(null)
   const scrollPositions = useRef<Record<string, number>>({})
   const submitLock = useRef(false)
+  const askRangeRef = useRef<Range | null>(null)
+  const selectionCaptureFrameRef = useRef(0)
+  const pendingQuoteRangeRef = useRef<Range | null>(null)
+  const locateHighlightTimerRef = useRef<number | undefined>(undefined)
+  const locateGlowRef = useRef<HTMLDivElement | null>(null)
+  const locateScrollCleanupRef = useRef<(() => void) | null>(null)
+  const chatSnapshotRef = useRef(chatSnapshot); chatSnapshotRef.current = chatSnapshot
+  const fileIndex = useWorkspace(state => state.fileIndex)
   const [tutorSending, setTutorSending] = useState(false)
+  const [identityWaiting, setIdentityWaiting] = useState(false)
+  const [tutorErrors, setTutorErrors] = useState<Record<string, TutorErrorStatus>>({})
+  const queuedIdentityRequestRef = useRef<TutorSendRequest | null>(null)
+  const startTutorSendRef = useRef<((request: TutorSendRequest) => boolean) | null>(null)
+  const activeCourseRef = useRef<string | null>(null)
+  const activeLessonRef = useRef<LibraryLesson | null>(null)
+  const ownerIdRef = useRef<string | null>(null)
+  if (ownerIdRef.current === null) {
+    ownerSequence += 1
+    ownerIdRef.current = 'tutor-owner-' + ownerSequence
+  }
+  const ownerId = ownerIdRef.current
+  const handledConfirmationRef = useRef<string | null>(null)
 
   const courses = load.status === 'ready'
     ? [...load.data.courses, ...(load.data.draftCourses ?? [])]
     : []
   const lessons = courses.flatMap(course => course.lessons)
   const lesson = lessonId === null ? null : (lessons.find(item => item.key === lessonId) ?? null)
+  activeCourseRef.current = lesson?.courseId ?? null
+  activeLessonRef.current = lesson
   const courseLessons = lesson === null ? [] : (courses.find(course => course.id === lesson.courseId)?.lessons ?? [])
+  const outlineDraft = load.status === 'ready' && outlineDraftId !== null ? (load.data.drafts ?? []).find(item => item.draftId === outlineDraftId) : undefined
+  const firstPreviewDraft = load.status === 'ready' && firstPreviewDraftId !== null ? (load.data.drafts ?? []).find(item => item.draftId === firstPreviewDraftId) : undefined
+  const firstPreviewLesson = firstPreviewDraft?.previewLessonKey ? (load.status === 'ready' ? (load.data.draftCourses ?? []).flatMap(course => course.lessons).find(item => item.key === firstPreviewDraft.previewLessonKey) ?? null : null) : null
   const actualView: ViewMode = lesson === null ? 'catalog' : lesson.code.length === 0 && (view === 'code' || view === 'split') ? 'readme' : view
   const isCatalog = actualView === 'catalog'
+  const activeCourseIdForTutor = lesson?.courseId ?? null
+  const activeTutorError = activeCourseIdForTutor === null ? undefined : tutorErrors[activeCourseIdForTutor]
+  const activeLessonKey = lesson?.key ?? null
   const activeCourseId = lesson?.courseId ?? null
   const activeCourseTitle = lesson === null ? '' : (courses.find(course => course.id === lesson.courseId)?.title ?? '')
+  const identityRequired = props.profileKey !== undefined
+  const sharedProfileKey = props.profileKey !== undefined && props.profileKey !== null && props.profileKey !== '' ? props.profileKey : null
+  const sharedSendKey = activeCourseId === null
+    ? null
+    : identityRequired
+      ? (sharedProfileKey === null ? null : tutorSendKey(sharedProfileKey, activeCourseId, ownerId))
+      : tutorSendKey(null, activeCourseId, ownerId)
+  const subscribeSharedSend = useCallback(
+    (listener: () => void) => sharedSendKey === null ? () => undefined : subscribeTutorSend(sharedSendKey, listener),
+    [sharedSendKey],
+  )
+  const getSharedSendSnapshot = useCallback(
+    () => sharedSendKey === null ? EMPTY_TUTOR_SEND_STATE : getTutorSendState(sharedSendKey),
+    [sharedSendKey],
+  )
+  const sharedSendState: TutorSendState = useSyncExternalStore(subscribeSharedSend, getSharedSendSnapshot, getSharedSendSnapshot)
+  const sharedTutorDraft = useSharedTutorDraft(props.profileKey, lesson?.courseId ?? null, lesson?.key ?? null, store)
+  const sharedActive = sharedSendState.active
+  const sharedConfirmed = sharedSendState.confirmed
+  const pendingRecoverable = sharedActive !== null && tutorSendRecoverable(sharedActive)
+  const sharedSending = sharedActive !== null && sharedActive.phase === 'sending'
   const onCourseChange = props.onCourseChange
   const onTutorOpenChange = props.onTutorOpenChange
 
@@ -108,10 +290,39 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     onTutorOpenChange?.(aiOpen && activeCourseId !== null)
   }, [aiOpen, activeCourseId, onTutorOpenChange])
 
+  const formalCourse = lesson === null || load.status !== 'ready'
+    ? undefined
+    : load.data.courses.find(course => course.id === lesson.courseId)
+  useInlineSelection(rootRef, aiQuote, actualView)
+  const [noteProfile, setNoteProfile] = useState('')
+  useEffect(() => {
+    if (!lesson) return
+    let active = true
+    loadDiagnosticsCached().then(d => { if (active) setNoteProfile(d.profileKey) }, () => {})
+    return () => { active = false }
+  }, [lesson])
+  const formalLessonKey = formalCourse === undefined || lesson === null ? '' : lesson.key
+  const formalCourseId = formalCourse?.id ?? ''
+  const formalCourseTitle = formalCourse?.title ?? ''
+  const formalLessonId = lesson?.id ?? ''
+  const formalLessonTitle = lesson?.title ?? ''
+  const formalLessonNumber = lesson?.number ?? ''
+  useEffect(() => {
+    if (formalLessonKey === '' || formalCourseId === '') return
+    void recordReading({
+      courseId: formalCourseId,
+      courseTitle: formalCourseTitle,
+      lessonId: formalLessonId,
+      lessonKey: formalLessonKey,
+      lessonTitle: formalLessonTitle,
+      lessonNumber: formalLessonNumber,
+    })
+  }, [formalLessonKey, formalCourseId, formalCourseTitle, formalLessonId, formalLessonTitle, formalLessonNumber])
+
   const tutorIssue = props.tutorIssue ?? null
   useEffect(() => {
-    if (tutorIssue !== null) store.getState().showNotice(tutorIssue, 'error')
-  }, [tutorIssue, store])
+    if (tutorIssue !== null && !(identityRequired && sharedProfileKey === null)) store.getState().showNotice(tutorIssue, 'error')
+  }, [tutorIssue, store, identityRequired, sharedProfileKey])
 
   const toc = useMemo(
     () => (lesson === null ? [] : tocFromHeadings(collectHeadings(lesson.readme, ARTICLE_ID_PREFIX))),
@@ -141,9 +352,74 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     return () => window.clearTimeout(timer)
   }, [notice, store])
 
+  const setErrorFor = useCallback((courseId: string, error: TutorErrorStatus | null) => {
+    setTutorErrors(prev => {
+      if (error === null) {
+        if (prev[courseId] === undefined) return prev
+        const next = { ...prev }
+        delete next[courseId]
+        return next
+      }
+      return { ...prev, [courseId]: error }
+    })
+  }, [])
+
+  const releasePending = useCallback(() => {
+    if (sharedSendKey === null) return
+    const entry = getTutorSendState(sharedSendKey).active
+    if (entry === null) return
+    releaseTutorSend(sharedSendKey, entry.requestId)
+  }, [sharedSendKey])
+
   useEffect(() => {
-    if (phase === 'plain') submitLock.current = false
-  }, [phase])
+    setTutorErrors(prev => {
+      const kept = Object.entries(prev).filter(([, error]) => error.phase === 'stop')
+      if (kept.length === Object.keys(prev).length) return prev
+      return Object.fromEntries(kept) as Record<string, TutorErrorStatus>
+    })
+  }, [activeLessonKey])
+
+  useEffect(() => {
+    if (activeCourseIdForTutor === null) return
+    const error = tutorErrors[activeCourseIdForTutor]
+    if (error === undefined || error.snapshot === undefined) return
+    if (error.snapshot.input !== aiInput || error.snapshot.quote !== aiQuote) setErrorFor(activeCourseIdForTutor, null)
+  }, [aiInput, aiQuote, activeCourseIdForTutor, tutorErrors, setErrorFor])
+
+  useEffect(() => {
+    if (props.tutorStop !== undefined) return
+    setTutorErrors(prev => {
+      const kept = Object.entries(prev).filter(([, error]) => error.phase !== 'stop')
+      if (kept.length === Object.keys(prev).length) return prev
+      return Object.fromEntries(kept) as Record<string, TutorErrorStatus>
+    })
+  }, [props.tutorStop])
+
+  useEffect(() => {
+    if (sharedSendKey === null || sharedActive === null) return
+    if (tutorReceiptMatches(chatSnapshot, sharedActive)) confirmTutorSend(sharedSendKey, sharedActive.requestId)
+  }, [sharedSendKey, sharedActive, chatSnapshot])
+
+  useEffect(() => {
+    if (sharedSendKey === null || sharedConfirmed === null) return
+    if (sharedConfirmed.key !== sharedSendKey || sharedConfirmed.ownerId !== ownerId) return
+    if (handledConfirmationRef.current === sharedConfirmed.requestId) return
+    handledConfirmationRef.current = sharedConfirmed.requestId
+    const latest = store.getState()
+    const activeLesson = activeLessonRef.current
+    const sameLesson = activeLesson !== null && activeLesson.key === sharedConfirmed.lessonKey && latest.lessonId === sharedConfirmed.lessonKey
+    if (sameLesson && sharedConfirmed.submission !== null && latest.aiInput === sharedConfirmed.submission.input && latest.aiQuote === sharedConfirmed.submission.quote) {
+      latest.setAiInput('')
+      latest.setAiQuote(null)
+    }
+    if (sameLesson) {
+      if (sharedConfirmed.clearSelection) latest.setAsk(null)
+      latest.showNotice(t('ask.sent'), 'success')
+    }
+    acknowledgeTutorSendConfirmation(sharedSendKey, sharedConfirmed.requestId)
+  }, [sharedSendKey, sharedConfirmed, ownerId, store, t])
+
+  useEffect(() => () => { disposeTutorSendsForOwner(ownerId) }, [ownerId])
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -160,6 +436,13 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     return () => window.cancelAnimationFrame(frame)
   }, [view, lessonId])
 
+  // Narrow plugin panes use an overlay TOC; start each lesson with it collapsed so the body and pager stay reachable.
+  useEffect(() => {
+    const root = rootRef.current
+    const width = root === null ? 0 : root.getBoundingClientRect().width
+    if (width > 0 && width <= 760 && !store.getState().tocCollapsed) store.getState().setTocCollapsed(true)
+  }, [lessonId, actualView, store])
+
   const saveScroll = (which: ViewMode) => {
     const positions = scrollPositions.current
     if (which === 'readme' && readerScrollRef.current !== null) positions.readme = readerScrollRef.current.scrollTop
@@ -173,6 +456,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const changeView = (next: ReadingView) => {
     const current = store.getState().view
     if (current === next || current === 'catalog') return
+    stopPendingHeadingJump()
     saveScroll(current)
     const positions = scrollPositions.current
     if (current === 'readme' && next === 'split' && readerScrollRef.current !== null) {
@@ -189,13 +473,60 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   }
 
   const openLesson = (id: string) => {
+    stopPendingHeadingJump()
     scrollPositions.current = {}
+    if (readerScrollRef.current !== null) readerScrollRef.current.scrollTop = 0
+    if (codeScrollRef.current !== null) codeScrollRef.current.scrollTop = 0
     store.getState().openLesson(id)
   }
 
   const showCatalog = () => {
+    stopPendingHeadingJump()
     saveScroll(store.getState().view)
     store.getState().showCatalog()
+  }
+
+  const stopPendingHeadingJump = () => {
+    const pending = pendingHeadingJump.current
+    if (pending === null) return
+    pendingHeadingJump.current = null
+    pending.cleanup()
+  }
+
+  const updateHeadingFromScroll = useCallback(() => {
+    const scroller = readerScrollRef.current
+    if (scroller === null || toc.length === 0) return
+    const tocIds = new Set(toc.map(item => item.id))
+    const entries: HeadingPosition[] = []
+    for (const heading of scroller.querySelectorAll<HTMLElement>('[data-lr-heading]')) {
+      if (!tocIds.has(heading.id)) continue
+      entries.push({ id: heading.id, top: heading.getBoundingClientRect().top })
+    }
+    if (entries.length === 0) return
+    const probeTop = scroller.getBoundingClientRect().top + HEADING_PROBE_OFFSET
+    const atBottom = isAtScrollBottom(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight)
+    store.getState().setActiveHeading(resolveHeadingAtScroll(entries, probeTop, atBottom))
+  }, [store, toc])
+
+  const finishHeadingJump = (token: number) => {
+    const pending = pendingHeadingJump.current
+    if (pending === null || pending.token !== token) return
+    pendingHeadingJump.current = null
+    pending.cleanup()
+    // Trust the requested chapter at the destination. This also covers a bottom
+    // chapter that cannot physically reach the normal top reading probe.
+    store.getState().setActiveHeading(pending.headingId)
+  }
+
+  const interruptHeadingJump = () => {
+    const pending = pendingHeadingJump.current
+    if (pending === null) return
+    const scroller = pending.scroller
+    stopPendingHeadingJump()
+    // A newer pointer/wheel/key gesture takes ownership from the programmatic scroll:
+    // stop the in-flight smooth motion at its current position, then follow the user.
+    scroller.scrollTo({ top: scroller.scrollTop, behavior: 'auto' })
+    updateHeadingFromScroll()
   }
 
   const jumpToHeading = (id: string) => {
@@ -203,30 +534,129 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     if (scroller === null || !id) return
     const target = document.getElementById(id)
     if (target === null || !scroller.contains(target)) return
-    const reduce = typeof window.matchMedia === 'function'
+
+    // Repeated activation of the same pending target keeps the one running scroll.
+    const currentJump = pendingHeadingJump.current
+    if (currentJump !== null && currentJump.scroller === scroller && currentJump.headingId === id) {
+      store.getState().setActiveHeading(id)
+      return
+    }
+
+    // A newer click always replaces the old target, its rAF poll, and its listeners.
+    stopPendingHeadingJump()
+    const token = headingJumpSequence.current + 1
+    headingJumpSequence.current = token
+    const reduceMotion = typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const top = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
-      + scroller.scrollTop - 16
-    scroller.scrollTo({ top: Math.max(0, top), behavior: reduce ? 'auto' : 'smooth' })
+    const rawTop = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+      + scroller.scrollTop - HEADING_JUMP_OFFSET
+    const destination = clampScrollDestination(rawTop, scroller.scrollHeight - scroller.clientHeight)
+
+    // The clicked chapter becomes active immediately; scroll events are ignored until it arrives.
     store.getState().setActiveHeading(id)
+
+    let frame = 0
+    const onWheelOrTouch = () => { interruptHeadingJump() }
+    const onPointerDown = (event: PointerEvent) => {
+      // The scrollbar itself (not a click inside article content) hands control back to the reader.
+      if (event.target === scroller) interruptHeadingJump()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isScrollIntentKey(event.key)) return
+      const targetNode = event.target
+      if (targetNode instanceof HTMLElement
+        && (targetNode.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(targetNode.tagName))) return
+      interruptHeadingJump()
+    }
+    const onScrollEnd = () => {
+      const pending = pendingHeadingJump.current
+      if (pending === null || pending.token !== token) return
+      if (hasReachedDestination(scroller.scrollTop, pending.destination)) finishHeadingJump(token)
+      else interruptHeadingJump()
+    }
+    const cleanup = () => {
+      if (frame !== 0) window.cancelAnimationFrame(frame)
+      scroller.removeEventListener('wheel', onWheelOrTouch)
+      scroller.removeEventListener('touchstart', onWheelOrTouch)
+      scroller.removeEventListener('touchmove', onWheelOrTouch)
+      scroller.removeEventListener('pointerdown', onPointerDown)
+      scroller.removeEventListener('scrollend', onScrollEnd)
+      window.removeEventListener('keydown', onKeyDown, true)
+    }
+
+    pendingHeadingJump.current = { headingId: id, destination, token, scroller, cleanup }
+    scroller.addEventListener('wheel', onWheelOrTouch, { passive: true })
+    scroller.addEventListener('touchstart', onWheelOrTouch, { passive: true })
+    scroller.addEventListener('touchmove', onWheelOrTouch, { passive: true })
+    scroller.addEventListener('pointerdown', onPointerDown, { passive: true })
+    scroller.addEventListener('scrollend', onScrollEnd, { passive: true })
+    window.addEventListener('keydown', onKeyDown, true)
+
+    // Position-based coordination, not a fixed timer: finish when the real scrollTop
+    // reaches the clamped destination. If the browser stops short (user drag/scrollbar),
+    // scrollend releases the lock back to real reading-position tracking.
+    const checkArrival = () => {
+      const pending = pendingHeadingJump.current
+      if (pending === null || pending.token !== token) return
+      if (hasReachedDestination(scroller.scrollTop, pending.destination)) {
+        finishHeadingJump(token)
+        return
+      }
+      frame = window.requestAnimationFrame(checkArrival)
+    }
+    frame = window.requestAnimationFrame(checkArrival)
+    scroller.scrollTo({ top: destination, behavior: reduceMotion ? 'auto' : 'smooth' })
   }
 
-  const updateHeadingFromScroll = () => {
-    const scroller = readerScrollRef.current
-    if (scroller === null) return
-    const headings = scroller.querySelectorAll<HTMLElement>('[data-lr-heading]')
-    if (headings.length === 0) return
-    let current = ''
-    const probe = scroller.getBoundingClientRect().top + 72
-    for (const heading of headings) {
-      if (heading.getBoundingClientRect().top <= probe) current = heading.id
-      else break
+  // A click or scroll can outlive view/lesson switches; release its listener + rAF scope.
+  useEffect(() => () => {
+    const pending = pendingHeadingJump.current
+    if (pending !== null) {
+      pendingHeadingJump.current = null
+      pending.cleanup()
     }
-    store.getState().setActiveHeading(current)
-  }
+  }, [lessonId, actualView])
+
+  // Initialize the active chapter without requiring a prior scroll event.
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      if (pendingHeadingJump.current === null) updateHeadingFromScroll()
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [lessonId, actualView, updateHeadingFromScroll])
+
+  useEffect(() => {
+    const registry = highlightRegistry()
+    if (registry === null) return undefined
+    try { registry.delete(QUOTE_HIGHLIGHT) } catch { /* no stale highlight */ }
+    if (aiQuote === null || lesson === null || rootRef.current === null) return undefined
+    if (aiQuote.lessonId !== lesson.id || aiQuote.courseId !== lesson.courseId) return undefined
+    const pending = pendingQuoteRangeRef.current
+    let range: Range | null = null
+    try {
+      if (pending !== null && !pending.collapsed && rootRef.current.contains(pending.startContainer) && rootRef.current.contains(pending.endContainer)) {
+        if (normalizeSelectionSearch(readableTextFromRange(pending)) === normalizeSelectionSearch(aiQuote.text)) range = pending.cloneRange()
+      }
+    } catch { range = null }
+    if (range === null) range = rangeFromQuoteText(rootRef.current, aiQuote.text, aiQuote.source)
+    if (range !== null) {
+      try { registry.set(QUOTE_HIGHLIGHT, new (globalThis as unknown as { Highlight: new (...ranges: Range[]) => unknown }).Highlight(range)) } catch { /* highlight is visual only */ }
+    }
+    return () => { try { registry.delete(QUOTE_HIGHLIGHT) } catch { /* removed */ } }
+  }, [aiQuote, lesson, actualView, fileIndex])
+
+  useEffect(() => {
+    pendingQuoteRangeRef.current = null
+  }, [lessonId, actualView, fileIndex])
 
   const onReaderScroll = () => {
     if (store.getState().ask !== null) store.getState().setAsk(null)
+    const scroller = readerScrollRef.current
+    const pending = pendingHeadingJump.current
+    if (scroller !== null && pending !== null && pending.scroller === scroller) {
+      if (hasReachedDestination(scroller.scrollTop, pending.destination)) finishHeadingJump(pending.token)
+      return
+    }
     updateHeadingFromScroll()
   }
 
@@ -251,11 +681,13 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       return
     }
     const source = container.dataset.lrSource === 'code' ? 'code' : 'readme'
-    const text = selection.toString().replace(/\r\n?/g, '\n').trim()
+    const text = readableTextFromRange(range)
     if (text === '') {
+      askRangeRef.current = null
       store.getState().setAsk(null)
       return
     }
+    askRangeRef.current = range.cloneRange()
     const startElement = range.startContainer.nodeType === Node.ELEMENT_NODE
       ? (range.startContainer as Element)
       : range.startContainer.parentElement
@@ -279,7 +711,8 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       : { left: 0, top: 0, width: 0, height: 0 }
     const rootRect = root.getBoundingClientRect()
     const width = rootRect.width || 360
-    const center = Math.max(62, Math.min(rect.left - rootRect.left + rect.width / 2, width - 62))
+    const halfToolbar = Math.min(168, Math.max(0, (width - 16) / 2))
+    const center = Math.max(halfToolbar, Math.min(rect.left - rootRect.left + rect.width / 2, width - halfToolbar))
     const top = Math.max(8, rect.top - rootRect.top - 42)
     store.getState().setAsk({
       text,
@@ -294,15 +727,231 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     })
   }
 
+  // Read the selection on the next frame: mouseup can arrive before the browser collapses the old range.
+  // A synchronous capture there would re-show the toolbar for one frame and then selectionchange would close it.
+  const scheduleCaptureSelection = () => {
+    window.cancelAnimationFrame(selectionCaptureFrameRef.current)
+    selectionCaptureFrameRef.current = window.requestAnimationFrame(() => {
+      selectionCaptureFrameRef.current = 0
+      captureSelection()
+    })
+  }
+  useEffect(() => () => window.cancelAnimationFrame(selectionCaptureFrameRef.current), [])
+
   const hideAskForPointer = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target
     if (target instanceof Element && target.closest('[data-lr-ask]') !== null) return
     if (store.getState().ask !== null) store.getState().setAsk(null)
   }
 
-  const sendAsk = (text: string, heading: string, instruction: string, info: SendInfo | null): boolean => {
+  useEffect(() => {
+    const clearAskWithSelection = () => {
+      const current = store.getState().ask
+      if (current === null) return
+      const selection = window.getSelection()
+      if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) { store.getState().setAsk(null); return }
+      let readable = ''
+      try { readable = readableTextFromRange(selection.getRangeAt(0)) } catch { readable = '' }
+      if (readable !== current.text) store.getState().setAsk(null)
+    }
+    document.addEventListener('selectionchange', clearAskWithSelection)
+    return () => document.removeEventListener('selectionchange', clearAskWithSelection)
+  }, [])
+
+  const stopTutor = () => {
+    const courseId = activeCourseRef.current
+    if (courseId === null) return
+    const stop = props.tutorStop
+    if (stop === undefined) return
+    setErrorFor(courseId, null)
+    const fail = (reason: string) => {
+      const message = reason.trim() !== '' ? t('ai.stopFailed', { message: reason.trim() }) : t('ai.stopFailedUnknown')
+      setErrorFor(courseId, { phase: 'stop', message })
+    }
+    try {
+      const value = stop() as TutorStopResult | Promise<TutorStopResult> | undefined
+      if (value !== undefined && value !== null && typeof (value as Promise<TutorStopResult>).then === 'function') {
+        void Promise.resolve(value).then(outcome => {
+          if (outcome !== undefined && outcome !== null && outcome.ok === false) fail(outcome.error?.message ?? '')
+        }).catch(error => fail(errorReason(error)))
+      } else if (value !== undefined && value !== null && typeof value === 'object' && (value as TutorStopResult).ok === false) {
+        fail((value as TutorStopResult).error?.message ?? '')
+      }
+    } catch (error) {
+      fail(errorReason(error))
+    }
+  }
+
+  const startTutorSend = (request: TutorSendRequest): boolean => {
+    if (submitLock.current) return false
+    if (identityRequired && sharedSendKey === null) {
+      if (!store.getState().aiOpen) store.getState().openTutor()
+      if (tutorIssue !== null) {
+        setErrorFor(request.courseId, {
+          phase: 'identity',
+          message: t('ai.identityFailed', { message: tutorIssue }),
+          request,
+          ...(request.submission === null ? {} : { snapshot: { input: request.submission.input, quote: request.submission.quote } }),
+        })
+        return true
+      }
+      queuedIdentityRequestRef.current = request
+      submitLock.current = true
+      setIdentityWaiting(true)
+      return true
+    }
+    if (sharedSendKey === null || getTutorSendState(sharedSendKey).active !== null) {
+      if (!store.getState().aiOpen) store.getState().openTutor()
+      return false
+    }
+    if (activeCourseRef.current !== request.courseId) return false
+    const reserved = reserveTutorSend({
+      key: sharedSendKey,
+      profileKey: sharedProfileKey,
+      courseId: request.courseId,
+      requestId: request.requestId,
+      ownerId,
+      lessonKey: request.lessonKey,
+      prompt: request.prompt,
+      submission: request.submission,
+      clearSelection: request.clearSelection,
+      ephemeral: !identityRequired,
+    }, { receiptTimeoutMs: tutorReceiptTimeoutMs(), pendingRecoveryMs: tutorPendingRecoveryMs() })
+    if (reserved === null) {
+      if (!store.getState().aiOpen) store.getState().openTutor()
+      return false
+    }
+    const sendKey = reserved.key
+    submitLock.current = true
+    setTutorSending(true)
+    setErrorFor(request.courseId, null)
+
+    const fail = (phase: TutorErrorStatus['phase'], message: string): void => {
+      submitLock.current = false
+      setTutorSending(false)
+      failTutorSend(sendKey, request.requestId)
+      setErrorFor(request.courseId, {
+        phase,
+        message,
+        request,
+        ...(request.submission === null ? {} : { snapshot: { input: request.submission.input, quote: request.submission.quote } }),
+      })
+    }
+    const stillReserved = (): boolean => {
+      const active = getTutorSendState(sendKey).active
+      return active !== null && active.requestId === request.requestId
+    }
+    const dispatch = async (actions: InputActions): Promise<void> => {
+      if (activeCourseRef.current !== request.courseId || !stillReserved()) {
+        submitLock.current = false
+        setTutorSending(false)
+        failTutorSend(sendKey, request.requestId)
+        return
+      }
+      let inserted = false
+      let insertError = ''
+      try { inserted = actions.insertQuote(request.prompt, request.summary) } catch (error) { insertError = errorReason(error) }
+      if (!inserted) {
+        fail('insert', insertError !== '' ? t('ask.insertFailed', { message: insertError }) : t('ask.failed'))
+        return
+      }
+      if (activeCourseRef.current !== request.courseId || !stillReserved()) {
+        submitLock.current = false
+        setTutorSending(false)
+        failTutorSend(sendKey, request.requestId)
+        return
+      }
+      try { actions.submit() } catch (error) {
+        fail('submit', t('ask.submitFailed', { message: errorReason(error) || t('ai.unknownError') }))
+        return
+      }
+      // submit() returning is only an acceptance call; the shared registry confirms only when
+      // a native user message carries this exact request id and submitted prompt.
+      submitLock.current = false
+      setTutorSending(false)
+    }
+    if (props.inputActions !== undefined) {
+      void dispatch(props.inputActions)
+      return true
+    }
+    const requestActions = props.requestTutorActions
+    if (requestActions === undefined) {
+      fail('create', t('ask.failedReason', { message: t('ai.tutorUnavailable') }))
+      return true
+    }
+    // First real question: keep the user's draft/quote untouched until the dedicated session is created and accepts it.
+    void requestActions().then(actions => dispatch(actions)).catch(error => {
+      fail('create', t('ask.failedReason', { message: errorReason(error) || t('ai.unknownError') }))
+    })
+    return true
+  }
+  startTutorSendRef.current = startTutorSend
+
+  useEffect(() => {
+    const queued = queuedIdentityRequestRef.current
+    if (queued === null || !identityRequired) return
+    if (sharedSendKey === null) {
+      if (tutorIssue !== null) {
+        queuedIdentityRequestRef.current = null
+        submitLock.current = false
+        setIdentityWaiting(false)
+        setErrorFor(queued.courseId, {
+          phase: 'identity',
+          message: t('ai.identityFailed', { message: tutorIssue }),
+          request: queued,
+          ...(queued.submission === null ? {} : { snapshot: { input: queued.submission.input, quote: queued.submission.quote } }),
+        })
+      }
+      return
+    }
+    queuedIdentityRequestRef.current = null
+    submitLock.current = false
+    setIdentityWaiting(false)
+    startTutorSendRef.current?.(queued)
+  }, [identityRequired, sharedSendKey, tutorIssue, t, setErrorFor])
+
+  const retryTutor = () => {
+    const courseId = activeCourseRef.current
+    if (courseId === null) return
+    const error = tutorErrors[courseId]
+    if (error === undefined) return
+    if (error.phase === 'stop') { stopTutor(); return }
+    const request = error.request
+    if (request === undefined || submitLock.current) return
+    if (error.phase === 'identity') {
+      setErrorFor(courseId, null)
+      if (identityRequired && sharedSendKey === null) {
+        queuedIdentityRequestRef.current = request
+        submitLock.current = true
+        setIdentityWaiting(true)
+        retryProfileIdentity()
+      } else {
+        startTutorSend(request)
+      }
+      return
+    }
+    if (sharedSendKey === null || getTutorSendState(sharedSendKey).active !== null) {
+      if (!store.getState().aiOpen) store.getState().openTutor()
+      return
+    }
+    startTutorSend(request)
+  }
+
+  const sendAsk = (text: string, heading: string, instruction: string, info: SendInfo | null, clearAiInput = false): boolean => {
     const lessonNow = lesson
     if (lessonNow === null || submitLock.current) return false
+    if (sharedSendKey !== null && getTutorSendState(sharedSendKey).active !== null) {
+      if (!store.getState().aiOpen) store.getState().openTutor()
+      return false
+    }
+    // A staged quote belongs to the lesson where it was selected, not necessarily the lesson currently displayed.
+    const sourceLesson = info?.courseId !== undefined && info?.lessonId !== undefined
+      ? lessons.find(item => item.courseId === info.courseId && item.id === info.lessonId)
+      : lessonNow
+    if (sourceLesson === undefined || (info?.courseId !== undefined && info.courseId !== lessonNow.courseId)) {
+      store.getState().showNotice(t('ai.quoteMissing'), 'error')
+      return false
+    }
     if (phase !== 'plain') {
       store.getState().showNotice(t('ask.busy'), 'error')
       return false
@@ -314,11 +963,18 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     const state = store.getState()
     const courseNow = courses.find(candidate => candidate.id === lessonNow.courseId)
     const activeHeadingTitle = toc.find(item => item.id === state.activeHeading)?.text ?? ''
+    const fileIndexForReference = info?.fileIndex ?? null
+    const requestId = createTutorRequestId()
+    const reference: TutorReference | null = info === null ? null : {
+      courseId: sourceLesson.courseId, lessonId: sourceLesson.id, source: info.source, headingId: info.headingId,
+      fileId: info.source === 'code' && fileIndexForReference !== null ? (sourceLesson.code[fileIndexForReference]?.name ?? null) : null,
+      fileIndex: fileIndexForReference, lineStart: info.lineStart, lineEnd: info.lineEnd, selectionText: text,
+    }
     let built
     try {
       built = buildTutorPrompt({
-        course: { id: lessonNow.courseId, title: courseNow?.title ?? lessonNow.courseId, ...(courseNow?.goal ? { goal: courseNow.goal } : {}) },
-        lesson: { id: lessonNow.id, title: lessonNow.title, number: lessonNow.number, readme: lessonNow.readme, code: lessonNow.code },
+        course: { id: sourceLesson.courseId, title: courseNow?.title ?? sourceLesson.courseId, ...(courseNow?.goal ? { goal: courseNow.goal } : {}), ...(courseNow?.learnerBackground ? { background: courseNow.learnerBackground } : {}), ...(courseNow?.technicalContext?.conventions?.length ? { technicalExperience: courseNow.technicalContext.conventions.join('；') } : {}), ...(courseNow?.teachingPreferences?.length ? { teachingPreferences: courseNow.teachingPreferences } : {}) },
+        lesson: { id: sourceLesson.id, title: sourceLesson.title, number: sourceLesson.number, readme: sourceLesson.readme, code: sourceLesson.code },
         question: info === null ? text : instruction,
         source: info?.source ?? 'none',
         selectionText: info === null ? '' : text,
@@ -329,71 +985,63 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
         activeView: actualView === 'catalog' ? 'readme' : actualView,
         activeHeading: heading !== '' ? heading : activeHeadingTitle,
         fileIndexActive: state.fileIndex,
+        requestId,
+        ...(reference === null ? {} : { reference }),
       })
     } catch (error) {
       store.getState().showNotice(error instanceof Error ? error.message : String(error), 'error')
       return false
     }
     const prompt = built.prompt
-    const summary = {
+    const summary: QuoteSummary = {
       label: t('ask.summaryLabel'),
-      title: lessonNow.title,
-      body: info === null ? text : text,
+      title: sourceLesson.title,
+      body: text,
       ...(heading === '' ? {} : { detail: heading }),
     }
     if (!state.aiOpen) state.openTutor()
-    submitLock.current = true
-    const dispatch = (actions: InputActions): boolean => {
-      let inserted = false
-      try { inserted = actions.insertQuote(prompt, summary) } catch { inserted = false }
-      if (!inserted) {
-        submitLock.current = false
-        store.getState().showNotice(t('ask.failed'), 'error')
-        return false
-      }
-      try { actions.submit() } catch {
-        submitLock.current = false
-        store.getState().showNotice(t('ask.failed'), 'error')
-        return false
-      }
-      if (info !== null) {
-        store.getState().setAiQuote({ ...info, lessonTitle: lessonNow.title, lessonNumber: lessonNow.number })
-      }
-      store.getState().setAiInput('')
-      store.getState().setAsk(null)
-      store.getState().showNotice(t('ask.sent'), 'success')
-      return true
-    }
-    if (props.inputActions !== undefined) return dispatch(props.inputActions)
-    const request = props.requestTutorActions
-    if (request === undefined) {
-      submitLock.current = false
-      store.getState().showNotice(t('ask.failed'), 'error')
-      return false
-    }
-    // First real question: keep the user's draft/quote untouched until the dedicated session is created and accepts it.
-    setTutorSending(true)
-    void request().then(actions => dispatch(actions)).catch(error => {
-      submitLock.current = false
-      const message = error instanceof Error ? error.message : String(error)
-      store.getState().showNotice(t('ask.failedReason', { message }), 'error')
-    }).finally(() => setTutorSending(false))
-    return true
+    return startTutorSend({
+      courseId: lessonNow.courseId,
+      lessonKey: lessonNow.key,
+      requestId,
+      prompt,
+      summary,
+      submission: clearAiInput ? { input: state.aiInput, quote: state.aiQuote, lessonKey: lessonNow.key } : null,
+      clearSelection: true,
+    })
   }
 
   const askTutor = () => {
     const selected = store.getState().ask
-    if (selected === null) return
+    if (selected === null || lesson === null) return
     const info: SendInfo = {
-      text: selected.text,
-      heading: selected.heading,
-      headingId: selected.headingId,
-      lineStart: selected.lineStart,
-      lineEnd: selected.lineEnd,
-      fileIndex: selected.fileIndex,
-      source: selected.source,
+      text: selected.text, heading: selected.heading, headingId: selected.headingId,
+      lineStart: selected.lineStart, lineEnd: selected.lineEnd, fileIndex: selected.fileIndex, source: selected.source,
     }
-    sendAsk(selected.text, selected.heading, t('ask.instruction'), info)
+    // Ask only stages the quote. Keep an independent Range before removing the browser selection.
+    pendingQuoteRangeRef.current = askRangeRef.current?.cloneRange() ?? null
+    const range = pendingQuoteRangeRef.current ?? (() => {
+      const selection = window.getSelection()
+      return selection !== null && selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null
+    })()
+    store.getState().setTutorAnchor(selectionAnchorFromRange(range))
+    store.getState().setAiQuote({ ...info, courseId: lesson.courseId, lessonId: lesson.id, fileId: info.source === 'code' && info.fileIndex !== null ? (lesson.code[info.fileIndex]?.name ?? null) : null, lessonTitle: lesson.title, lessonNumber: lesson.number })
+    store.getState().openTutor()
+    store.getState().setAsk(null)
+    // Keep the native selection until the composer takes focus.
+  }
+
+  const askIntent = (intent: 'explain' | 'example' | 'deeper' | 'codeExplain' | 'codeLines' | 'codeWhy') => {
+    const selected = store.getState().ask
+    if (selected === null) return
+    const info: SendInfo = { text: selected.text, heading: selected.heading, headingId: selected.headingId, lineStart: selected.lineStart, lineEnd: selected.lineEnd, fileIndex: selected.fileIndex, source: selected.source }
+    const range = askRangeRef.current ?? (() => {
+      const selection = window.getSelection()
+      return selection !== null && selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null
+    })()
+    pendingQuoteRangeRef.current = range?.cloneRange() ?? null
+    store.getState().setTutorAnchor(selectionAnchorFromRange(range))
+    sendAsk(selected.text, selected.heading, t('ask.intentPrompt.' + intent), info)
   }
 
   const askWholeFile = (file: LessonCodeFile, index: number) => {
@@ -406,6 +1054,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       fileIndex: index,
       source: 'code',
     }
+    store.getState().setTutorAnchor(null)
     sendAsk(file.content, file.name, t('ask.codeInstruction'), info)
   }
 
@@ -419,6 +1068,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       fileIndex: null,
       source: 'readme',
     }
+    store.getState().setTutorAnchor(null)
     sendAsk(code, heading, t('ask.codeInstruction'), info)
   }
 
@@ -427,38 +1077,163 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     const question = state.aiInput.trim()
     if (question === '') return
     if (state.aiQuote !== null) {
-      sendAsk(state.aiQuote.text, state.aiQuote.heading, question, state.aiQuote)
+      sendAsk(state.aiQuote.text, state.aiQuote.heading, question, state.aiQuote, true)
     } else {
-      sendAsk(question, '', '', null)
+      sendAsk(question, '', '', null, true)
     }
   }
 
-  const locateQuote = () => {
-    const quote = store.getState().aiQuote
-    if (quote === null) return
-    if (quote.source === 'code') {
-      if (quote.fileIndex !== null && quote.fileIndex !== undefined) store.getState().setFileIndex(quote.fileIndex)
-      changeView('code')
+  const paintGlowRange = useCallback((layer: HTMLDivElement | null, range: Range | null, locate = false): boolean => {
+    if (layer === null) return false
+    layer.replaceChildren()
+    if (range === null) return false
+    const root = rootRef.current
+    if (root === null) return false
+    const rootRect = root.getBoundingClientRect()
+    const rects = typeof range.getClientRects === 'function'
+      ? Array.from(range.getClientRects()).filter(rect => rect.width > 0.5 && rect.height > 0.5)
+      : []
+    if (rects.length === 0) return false
+    for (const rect of rects) {
+      const box = document.createElement('div')
+      box.className = locate ? 'lr-glowBox is-locate' : 'lr-glowBox'
+      box.style.left = Math.round(rect.left - rootRect.left) + 'px'
+      box.style.top = Math.round(rect.top - rootRect.top) + 'px'
+      box.style.width = Math.round(rect.width) + 'px'
+      box.style.height = Math.round(rect.height) + 'px'
+      layer.appendChild(box)
+    }
+    return true
+  }, [])
+
+  const clearLocateHighlight = () => {
+    locateScrollCleanupRef.current?.()
+    locateScrollCleanupRef.current = null
+    if (locateHighlightTimerRef.current !== undefined) { window.clearTimeout(locateHighlightTimerRef.current); locateHighlightTimerRef.current = undefined }
+    locateGlowRef.current?.replaceChildren()
+    try { highlightRegistry()?.delete(LOCATE_HIGHLIGHT) } catch { /* no locate highlight */ }
+  }
+  const paintLocateRange = (range: Range | null): boolean => {
+    if (range === null) return false
+    const painted = paintGlowRange(locateGlowRef.current, range, true)
+    if (painted) {
+      if (locateHighlightTimerRef.current !== undefined) window.clearTimeout(locateHighlightTimerRef.current)
+      locateHighlightTimerRef.current = window.setTimeout(() => {
+        locateGlowRef.current?.replaceChildren()
+        locateHighlightTimerRef.current = undefined
+      }, 1800)
+      return true
+    }
+    // Fallback when layout rects are unavailable (e.g. jsdom): precise CSS Highlight.
+    const registry = highlightRegistry()
+    if (registry === null) return false
+    try { registry.set(LOCATE_HIGHLIGHT, new (globalThis as unknown as { Highlight: new (...ranges: Range[]) => unknown }).Highlight(range)) } catch { return false }
+    if (locateHighlightTimerRef.current !== undefined) window.clearTimeout(locateHighlightTimerRef.current)
+    locateHighlightTimerRef.current = window.setTimeout(() => {
+      try { registry.delete(LOCATE_HIGHLIGHT) } catch { /* removed */ }
+      locateHighlightTimerRef.current = undefined
+    }, 1800)
+    return true
+  }
+
+  // Start the fade only after the native smooth scroll settles (or after a bounded fallback).
+  const paintLocateAfterScroll = (scroller: HTMLElement | null, range: Range | null, fallback: HTMLElement | null) => {
+    if (scroller === null) { if (!paintLocateRange(range)) flashLocatedTarget(fallback); return }
+    let done = false
+    let frame = 0
+    let stable = 0
+    let moved = false
+    let lastTop = scroller.scrollTop
+    const startedAt = Date.now()
+    const cleanup = () => {
+      scroller.removeEventListener('scrollend', onScrollEnd)
+      if (frame !== 0) window.cancelAnimationFrame(frame)
+    }
+    const finish = () => {
+      if (done) return
+      done = true
+      cleanup()
+      locateScrollCleanupRef.current = null
+      if (!paintLocateRange(range)) flashLocatedTarget(fallback)
+    }
+    const onScrollEnd = () => finish()
+    const cancel = () => { if (done) return; done = true; cleanup() }
+    locateScrollCleanupRef.current = cancel
+    // Prefer the browser's scrollend; the frame-stability check is only a no-scrollend fallback.
+    scroller.addEventListener('scrollend', onScrollEnd, { once: true })
+    const tick = () => {
+      if (done) return
+      const top = scroller.scrollTop
+      if (Math.abs(top - lastTop) < 1) stable += 1; else { moved = true; stable = 0 }
+      lastTop = top
+      const elapsed = Date.now() - startedAt
+      if ((!moved && elapsed > 500) || (moved && (stable >= 20 || elapsed > 4000))) { finish(); return }
+      frame = window.requestAnimationFrame(tick)
+    }
+    frame = window.requestAnimationFrame(tick)
+  }
+
+  useEffect(() => () => {
+    locateScrollCleanupRef.current?.()
+    locateScrollCleanupRef.current = null
+    if (locateHighlightTimerRef.current !== undefined) window.clearTimeout(locateHighlightTimerRef.current)
+    locateGlowRef.current?.replaceChildren()
+    try { highlightRegistry()?.delete(LOCATE_HIGHLIGHT) } catch { /* removed */ }
+  }, [])
+
+  const locateReference = (reference: TutorReference) => {
+    clearLocateHighlight()
+    if (lesson === null || reference.courseId !== lesson.courseId) {
+      store.getState().showNotice(t('ai.locateMissing'), 'error'); return
+    }
+    const targetLesson = lessons.find(item => item.courseId === reference.courseId && item.id === reference.lessonId)
+    if (targetLesson === undefined) { store.getState().showNotice(t('ai.locateMissing'), 'error'); return }
+    if (reference.source === 'code') {
+      const index = targetLesson.code.findIndex(file => file.name === reference.fileId)
+      if (index < 0 || reference.lineStart === null) { store.getState().showNotice(t('ai.locateMissing'), 'error'); return }
+      if (lesson.id !== targetLesson.id) store.getState().openLesson(targetLesson.key, true)
+      store.getState().setFileIndex(index)
+      store.getState().changeView('code')
       window.setTimeout(() => {
-        const scroller = codeScrollRef.current
-        if (scroller === null) return
-        const line = scroller.querySelector<HTMLElement>(`[data-line="${quote.lineStart ?? 1}"]`)
-        line?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-      }, 140)
-    } else {
-      if (store.getState().view === 'catalog') return
-      if (store.getState().view !== 'readme' && store.getState().view !== 'split') changeView('readme')
-      window.setTimeout(() => jumpToHeading(quote.headingId), 140)
+        const line = codeScrollRef.current?.querySelector<HTMLElement>('[data-line="' + String(reference.lineStart) + '"]')
+        if (line === null || line === undefined) { store.getState().showNotice(t('ai.locateMissing'), 'error'); return }
+        const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches === true
+        line.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' })
+        const range = rangeFromQuoteText(rootRef.current ?? document.body, reference.selectionText, 'code')
+        paintLocateAfterScroll(codeScrollRef.current, range, line)
+      }, 220)
+      return
     }
+    if (lesson.id !== targetLesson.id) store.getState().openLesson(targetLesson.key, true)
+    const state = store.getState()
+    if (state.view === 'code' || state.view === 'catalog') store.getState().changeView('readme')
+    const headingExists = reference.headingId !== '' && collectHeadings(targetLesson.readme, ARTICLE_ID_PREFIX).some(item => item.id === reference.headingId)
+    if (!headingExists) { store.getState().showNotice(t('ai.locateMissing'), 'error'); return }
+    window.setTimeout(() => {
+      const heading = document.getElementById(reference.headingId)
+      if (!heading) { store.getState().showNotice(t('ai.locateMissing'), 'error'); return }
+      const root = rootRef.current
+      const range = root === null ? null : rangeFromQuoteText(root, reference.selectionText, reference.source)
+      const block = locatedBlock(range)
+      if (block !== null) {
+        const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches === true
+        store.getState().setActiveHeading(reference.headingId)
+        block.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' })
+        paintLocateAfterScroll(readerScrollRef.current, range, block)
+      } else {
+        jumpToHeading(reference.headingId)
+        flashLocatedTarget(heading)
+      }
+    }, 220)
   }
 
-  const onCopySelection = () => {
+  const onCopySelection = async (): Promise<boolean> => {
     const selected = store.getState().ask
-    if (selected === null) return
-    void copyText(selected.text, rootRef.current).then(ok => {
-      store.getState().showNotice(ok ? t('code.copied') : t('code.failed'), ok ? 'success' : 'error')
-      store.getState().setAsk(null)
-    })
+    if (selected === null) return false
+    const ok = await copyText(selected.text, rootRef.current)
+    store.getState().showNotice(ok ? t('code.copied') : t('code.copyFailedRetry'), ok ? 'success' : 'error')
+    if (ok) window.setTimeout(() => { if (store.getState().ask === selected) store.getState().setAsk(null) }, 1500)
+    return ok
   }
 
   const onSplitPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -492,7 +1267,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     }
   }
 
-  const onSplitKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onSplitKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === 'ArrowLeft') {
       event.preventDefault()
       store.getState().setSplitRatio(store.getState().splitRatio - 0.03)
@@ -522,13 +1297,53 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     </div>
   )
 
+  const resolveTutorAnchor = useCallback((): TutorAnchor | null => {
+    const state = store.getState()
+    const pending = selectionAnchorFromRange(pendingQuoteRangeRef.current)
+    if (pending !== null) return pending
+    const root = rootRef.current
+    if (root !== null && state.aiQuote !== null) {
+      const range = rangeFromQuoteText(root, state.aiQuote.text, state.aiQuote.source)
+      const quoteAnchor = selectionAnchorFromRange(range)
+      if (quoteAnchor !== null) return quoteAnchor
+    }
+    return state.tutorAnchor
+  }, [store])
+
+  const tutorFeedbacks: TutorFeedback[] = []
+  if (sharedActive !== null && sharedActive.phase === 'pending') {
+    tutorFeedbacks.push({
+      kind: 'pending',
+      phase: 'pending',
+      message: pendingRecoverable ? t('ask.unconfirmedStale') : t('ask.unconfirmed'),
+      recoverable: pendingRecoverable,
+    })
+  }
+  if (activeTutorError !== undefined) {
+    tutorFeedbacks.push({ kind: 'error', phase: activeTutorError.phase, message: activeTutorError.message })
+  }
+  const drawerStop = props.tutorStop === undefined ? undefined : stopTutor
+  const drawerBusy = tutorSending || sharedSending || identityWaiting
+
   let body: ReactNode
   if (load.status === 'loading') {
     body = <LoadingState />
   } else if (load.status === 'error') {
     body = <ErrorState error={load.error} onRetry={() => store.getState().refresh()} />
+  } else if (firstPreviewDraftId !== null) {
+    body = firstPreviewDraft === undefined ? (
+      <div className="lr-outlineMissing"><p>{t('preview.noDraft')}</p><button type="button" className="lr-secondaryBtn" onClick={() => store.getState().closeFirstPreview()}>{t('outline.back')}</button></div>
+    ) : (
+      <FirstLessonPreview draft={firstPreviewDraft} lesson={firstPreviewLesson} snapshot={load.data} onBackOutline={() => store.getState().openOutline(firstPreviewDraft.draftId)} onBackLibrary={() => store.getState().closeFirstPreview()} />
+    )
+  } else if (outlineDraftId !== null) {
+    body = outlineDraft === undefined ? (
+      <div className="lr-outlineMissing"><p>{t('outline.noDraft')}</p><button type="button" className="lr-secondaryBtn" onClick={() => store.getState().closeOutline()}>{t('outline.back')}</button></div>
+    ) : (
+      <OutlineWorkspace draft={outlineDraft} snapshot={load.data} onBack={() => store.getState().closeOutline()} onOpenPreview={draftId => store.getState().openFirstPreview(draftId)} />
+    )
   } else if (isCatalog) {
-    body = <Catalog snapshot={load.data} onOpenLesson={openLesson} />
+    body = <Catalog snapshot={load.data} onOpenLesson={openLesson} onOpenOutline={draftId => store.getState().openOutline(draftId)} onOpenPreview={draftId => store.getState().openFirstPreview(draftId)} />
   } else if (lesson !== null && actualView === 'code') {
     body = (
       <div className="lr-workbench">
@@ -540,10 +1355,10 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
             const file = lesson.code[index]
             if (file !== undefined) askWholeFile(file, index)
           }}
-          onCaptureSelection={captureSelection}
+          onCaptureSelection={scheduleCaptureSelection}
           onCloseSplit={() => changeView('readme')}
         />
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={tutorSending} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else if (lesson !== null && actualView === 'split') {
@@ -560,16 +1375,19 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
               className="lr-article"
               data-lr-selectable=""
               data-lr-source="readme"
-              onMouseUp={captureSelection}
-              onKeyUp={captureSelection}
+              onMouseUp={scheduleCaptureSelection}
+              onKeyUp={scheduleCaptureSelection}
             >
-              <LessonMarkdown
-                markdown={lesson.readme}
-                idPrefix={ARTICLE_ID_PREFIX}
-                onAskCode={askMarkdownCode}
-                onJumpHeading={jumpToHeading}
-                anchorLabel={t('heading.anchor')}
-              />
+            <LessonMarkdown
+              key={lesson.key}
+              markdown={lesson.readme}
+              idPrefix={ARTICLE_ID_PREFIX}
+              onAskCode={askMarkdownCode}
+              onJumpHeading={jumpToHeading}
+              anchorLabel={t('heading.anchor')}
+            />
+            {noteProfile && <ReadingNotes key={JSON.stringify([noteProfile,lesson.key])} profile={noteProfile} lesson={lesson} />}
+            <LessonPager courseLessons={courseLessons} currentKey={lesson.key} onOpenLesson={openLesson} />
             </article>
           </section>
           {splitDivider}
@@ -582,12 +1400,12 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
                 const file = lesson.code[index]
                 if (file !== undefined) askWholeFile(file, index)
               }}
-              onCaptureSelection={captureSelection}
+              onCaptureSelection={scheduleCaptureSelection}
               onCloseSplit={() => changeView('readme')}
             />
           </section>
         </div>
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={tutorSending} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else if (lesson !== null) {
@@ -599,23 +1417,26 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
             className="lr-article"
             data-lr-selectable=""
             data-lr-source="readme"
-            onMouseUp={captureSelection}
-            onKeyUp={captureSelection}
+            onMouseUp={scheduleCaptureSelection}
+            onKeyUp={scheduleCaptureSelection}
           >
             <LessonMarkdown
+              key={lesson.key}
               markdown={lesson.readme}
               idPrefix={ARTICLE_ID_PREFIX}
               onAskCode={askMarkdownCode}
               onJumpHeading={jumpToHeading}
               anchorLabel={t('heading.anchor')}
             />
+            {noteProfile && <ReadingNotes key={JSON.stringify([noteProfile,lesson.key])} profile={noteProfile} lesson={lesson} />}
+            <LessonPager courseLessons={courseLessons} currentKey={lesson.key} onOpenLesson={openLesson} />
           </article>
         </main>
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={tutorSending} onSubmit={submitTutorQuestion} onLocate={locateQuote} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else {
-    body = <Catalog snapshot={load.data} onOpenLesson={openLesson} />
+    body = <Catalog snapshot={load.data} onOpenLesson={openLesson} onOpenOutline={draftId => store.getState().openOutline(draftId)} onOpenPreview={draftId => store.getState().openFirstPreview(draftId)} />
   }
 
   const sourcePath = load.status === 'ready' && typeof load.data.source === 'string' ? load.data.source : ''
@@ -628,7 +1449,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       className={cx('lr-root', props.standalone === true && 'lr-root--main')}
       onMouseDown={hideAskForPointer}
     >
-      <Topbar
+      {outlineDraftId === null && firstPreviewDraftId === null ? <Topbar
         lessons={courseLessons}
         lesson={actualLesson}
         view={actualView}
@@ -638,9 +1459,10 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
         onBackToCatalog={showCatalog}
         onOpenLesson={openLesson}
         onChangeView={changeView}
-      />
+      /> : null}
       {body}
-      <SelectionToolbar ask={ask} onAsk={askTutor} onCopy={onCopySelection} />
+      <div ref={locateGlowRef} className="lr-glowLayer" aria-hidden="true" />
+      <SelectionToolbar ask={ask} onAsk={askTutor} onIntent={askIntent} onCopy={onCopySelection} />
       {notice === null ? null : (
         <div className={cx('lr-notice', notice.tone === 'error' && 'is-error')} role="status">
           {notice.message}

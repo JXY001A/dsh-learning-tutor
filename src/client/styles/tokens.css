@@ -1,32 +1,80 @@
-/* Scoped design tokens from the original Stitch learning workspace. */
+/* M2 semantic design tokens + legacy .lr-* aliases. */
 .lr-root, .lr-portal {
-  --lr-bg: #F6F7F9;
-  --lr-surface: #FFFFFF;
-  --lr-surface2: #F8F9FB;
-  --lr-code: #F4F5F8;
-  --lr-hover: #EEF1F6;
-  --lr-text: #20242D;
-  --lr-muted: #667085;
-  --lr-subtle: #626C80;
-  --lr-border: #E5E7EB;
-  --lr-borderSubtle: #EEF0F4;
-  --lr-primary: #4956C8;
-  --lr-onPrimary: #FFFFFF;
-  --lr-accent: #5865D8;
-  --lr-selection: #EEF0FF;
-  --lr-onSelection: #3B47B6;
-  --lr-callout: #F4F6FC;
-  --lr-calloutBorder: #D5DCF6;
-  --lr-synKw: #7C3AED;
-  --lr-synFn: #2563EB;
-  --lr-synStr: #0D7A5F;
-  --lr-synNum: #9A4205;
-  --lr-synCom: #5E6673;
-  --lr-success: #0D7A5F;
-  --lr-warning: #B45309;
-  --lr-error: #DC2626;
+  /* Light theme (M2 neutral graphite) */
+  --lr-color-page: #FFFFFF;
+  --lr-color-card: #FFFFFF;
+  --lr-color-input: #FFFFFF;
+  --lr-color-secondary: #FAFAFB;
+  --lr-color-hover: #F5F6F7;
+  --lr-color-code: #F7F8FA;
+  --lr-color-ink: #17181A;
+  --lr-color-ink-2: #60656D;
+  --lr-color-ink-3: #666C75;
+  /* Vertical navigation (chapter TOC, lesson picker): soft fill, no edge marker. */
+  --lr-color-nav-hover: #F5F5F5;
+  --lr-color-nav-hover-ink: #292B2F;
+  --lr-color-nav-selected: #EFEFF1;
+  --lr-color-nav-selected-ink: #17181A;
+  --lr-color-border: #E5E7EB;
+  --lr-color-border-subtle: #EDEEF0;
+  --lr-color-cta-bg: #17181A;
+  --lr-color-cta-text: #FFFFFF;
+  --lr-color-cta-hover: #292B2F;
+  --lr-color-accent: #53688A;
+  --lr-color-selection: #EEF1F5;
+  --lr-color-on-selection: #3D4E66;
+  --lr-color-callout: #FAFAFB;
+  --lr-color-callout-border: #EDEEF0;
+  --lr-color-success: #0D7A5F;
+  --lr-color-warning: #B45309;
+  --lr-color-error: #DC2626;
+  --lr-color-syn-kw: #7C3AED;
+  --lr-color-syn-fn: #2563EB;
+  --lr-color-syn-str: #0D7A5F;
+  --lr-color-syn-num: #9A4205;
+  --lr-color-syn-com: #5E6673;
+
+  /* Spacing, radius and typography scale */
+  --lr-space-xs: 4px;
+  --lr-space-sm: 8px;
+  --lr-space-md: 12px;
+  --lr-space-lg: 16px;
+  --lr-space-xl: 24px;
+  --lr-space-2xl: 32px;
+  --lr-space-3xl: 48px;
+  --lr-radius-sm: 6px;
+  --lr-radius-md: 8px;
+  --lr-radius-lg: 10px;
+  --lr-radius-xl: 15px;
   --lr-font-body: "Inter", "Noto Sans SC", var(--dsh-font-family-text, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif);
   --lr-font-code: "JetBrains Mono", var(--dsh-font-family-code, ui-monospace, "SF Mono", Menlo, Consolas, monospace);
+
+  /* Legacy aliases consumed by existing component CSS */
+  --lr-bg: var(--lr-color-page);
+  --lr-surface: var(--lr-color-card);
+  --lr-surface2: var(--lr-color-secondary);
+  --lr-code: var(--lr-color-code);
+  --lr-hover: var(--lr-color-hover);
+  --lr-text: var(--lr-color-ink);
+  --lr-muted: var(--lr-color-ink-2);
+  --lr-subtle: var(--lr-color-ink-3);
+  --lr-border: var(--lr-color-border);
+  --lr-borderSubtle: var(--lr-color-border-subtle);
+  --lr-primary: var(--lr-color-accent);
+  --lr-onPrimary: #FFFFFF;
+  --lr-accent: var(--lr-color-accent);
+  --lr-selection: var(--lr-color-selection);
+  --lr-onSelection: var(--lr-color-on-selection);
+  --lr-callout: var(--lr-color-callout);
+  --lr-calloutBorder: var(--lr-color-callout-border);
+  --lr-synKw: var(--lr-color-syn-kw);
+  --lr-synFn: var(--lr-color-syn-fn);
+  --lr-synStr: var(--lr-color-syn-str);
+  --lr-synNum: var(--lr-color-syn-num);
+  --lr-synCom: var(--lr-color-syn-com);
+  --lr-success: var(--lr-color-success);
+  --lr-warning: var(--lr-color-warning);
+  --lr-error: var(--lr-color-error);
 }
 .lr-root {
   position: relative;
@@ -54,38 +102,46 @@
   -webkit-font-smoothing: antialiased;
 }
 body[data-ds-dark-theme] .lr-root, body[data-ds-dark-theme] .lr-portal {
-  --lr-bg: #13151B;
-  --lr-surface: #191C24;
-  --lr-surface2: #1E222C;
-  --lr-code: #151820;
-  --lr-hover: #252A36;
-  --lr-text: #E6E8EF;
-  --lr-muted: #9299A8;
-  --lr-subtle: #8A92A3;
-  --lr-border: #2C313D;
-  --lr-borderSubtle: #232732;
-  --lr-primary: #8A96FF;
-  --lr-onPrimary: #13151B;
-  --lr-accent: #8A96FF;
-  --lr-selection: #292E49;
-  --lr-onSelection: #C7CEFF;
-  --lr-callout: #1D2130;
-  --lr-calloutBorder: #2F3652;
-  --lr-synKw: #C084FC;
-  --lr-synFn: #60A5FA;
-  --lr-synStr: #34D399;
-  --lr-synNum: #FBBF24;
-  --lr-synCom: #828B9E;
-  --lr-success: #34D399;
-  --lr-warning: #FBBF24;
-  --lr-error: #F87171;
+  --lr-color-page: #141517;
+  --lr-color-card: #1C1D21;
+  --lr-color-input: #202125;
+  --lr-color-secondary: #191A1D;
+  --lr-color-hover: #25272B;
+  --lr-color-code: #17181B;
+  --lr-color-ink: #ECEDEF;
+  --lr-color-ink-2: #A6A9B0;
+  --lr-color-ink-3: #9499A3;
+  --lr-color-nav-hover: #202125;
+  --lr-color-nav-hover-ink: #ECEDEF;
+  --lr-color-nav-selected: #292C31;
+  --lr-color-nav-selected-ink: #F0F1F3;
+  --lr-color-border: #303237;
+  --lr-color-border-subtle: #282A2E;
+  --lr-color-cta-bg: #F0F1F3;
+  --lr-color-cta-text: #17181A;
+  --lr-color-cta-hover: #FFFFFF;
+  --lr-color-accent: #A8B9D5;
+  --lr-color-selection: #292C31;
+  --lr-color-on-selection: #D8DFEA;
+  --lr-color-callout: #1C1D21;
+  --lr-color-callout-border: #303237;
+  --lr-color-success: #70C6A3;
+  --lr-color-warning: #DDB475;
+  --lr-color-error: #EF8888;
+  --lr-color-syn-kw: #C084FC;
+  --lr-color-syn-fn: #60A5FA;
+  --lr-color-syn-str: #34D399;
+  --lr-color-syn-num: #FBBF24;
+  --lr-color-syn-com: #828B9E;
 }
 .lr-root *, .lr-root *::before, .lr-root *::after,
 .lr-portal *, .lr-portal *::before, .lr-portal *::after { box-sizing: border-box; }
-.lr-root button, .lr-root select, .lr-root textarea { font: inherit; color: inherit; }
-.lr-root button { cursor: pointer; }
+:where(.lr-root) button, :where(.lr-root) select, :where(.lr-root) textarea { font: inherit; color: inherit; }
+:where(.lr-root) button,
+:where(.lr-portal) button, :where(.lr-portal) select, :where(.lr-portal) textarea { font: inherit; color: inherit; }
+:where(.lr-root) button { cursor: pointer; }
 .lr-root button:focus-visible, .lr-root select:focus-visible, .lr-root textarea:focus-visible, .lr-root a:focus-visible, .lr-root [tabindex="0"]:focus-visible,
-.lr-portal [role="option"]:focus-visible {
+.lr-portal [role="option"]:focus-visible, .lr-portal button:focus-visible, .lr-portal textarea:focus-visible {
   outline: 2px solid var(--lr-primary);
   outline-offset: 2px;
 }

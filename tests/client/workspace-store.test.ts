@@ -20,11 +20,11 @@ describe('workspace store', () => {
     })
   })
 
-  it('collapses the TOC when the tutor opens and restores it on close', () => {
+  it('keeps the reading layout stable when the floating tutor opens and closes', () => {
     const store = createWorkspaceStore()
     store.getState().openLesson('01_hello')
     store.getState().openTutor()
-    expect(store.getState()).toMatchObject({ aiOpen: true, tocCollapsed: true, tocBeforeAi: true })
+    expect(store.getState()).toMatchObject({ aiOpen: true, tocCollapsed: false, tocBeforeAi: false })
     store.getState().closeTutor()
     expect(store.getState()).toMatchObject({ aiOpen: false, tocCollapsed: false, tocBeforeAi: false })
   })
@@ -40,6 +40,23 @@ describe('workspace store', () => {
     expect(store.getState().splitRatio).toBe(0.72)
     store.getState().setSplitRatio(0.01)
     expect(store.getState().splitRatio).toBe(0.28)
+  })
+
+  it('keeps the goal draft and library tab when entering a lesson and returning', () => {
+    const store = createWorkspaceStore()
+    store.getState().setGoalDraft('想学 Embedding')
+    store.getState().setLibraryTab('drafts')
+    store.getState().openLesson('embedding-lookup/lookup')
+    store.getState().showCatalog()
+    expect(store.getState()).toMatchObject({ goalDraft: '想学 Embedding', libraryTab: 'drafts', view: 'catalog' })
+  })
+
+  it('opens and closes the import preview request flag', () => {
+    const store = createWorkspaceStore()
+    store.getState().openImport()
+    expect(store.getState().importOpen).toBe(true)
+    store.getState().closeImport()
+    expect(store.getState().importOpen).toBe(false)
   })
 
   it('marks a ready snapshot as refreshing instead of hiding it', () => {

@@ -1,13 +1,14 @@
 import * as Tooltip from '@radix-ui/react-tooltip'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { LessonWorkspace } from '@/client/components/LessonWorkspace'
-import type { MainPageProps, SessionBindingSnapshot, SessionBindingSource, SessionReference, SessionsSnapshot } from '@/client/dsh'
+import type { MainPageProps, SessionBindingSnapshot, SessionBindingSource, SessionReference, SessionsSnapshot, TutorSessionControl } from '@/client/dsh'
 import { I18nProvider } from '@/client/i18n/context'
-import { loadDiagnostics } from '@/client/lib/lessons'
+import { getProfileIdentityState, loadDiagnosticsCached, resetDiagnosticsCache, subscribeProfileIdentity, type ProfileIdentityState } from '@/client/lib/diagnostics-cache'
 import { createWorkspaceStore, type WorkspaceStore } from '@/client/store/workspace'
 import { WorkspaceProvider } from '@/client/store/context'
 import { LEARNING_TUTOR_PRESET_ID } from '@/shared/constants'
-import type { ChatSnapshot, ChatStore, InputActions, InputSnapshot, InputStore, SnapshotHook } from '@/client/types'
+import { resetTutorSendRegistryForTests } from '@/client/lib/tutor-send'
+import type { ChatSnapshot, ChatStore, InputActions, InputSnapshot, InputStore, SnapshotHook, TutorStopResult } from '@/client/types'
 
 export interface LessonReaderProps {
   t: NonNullable<MainPageProps['t']>
@@ -20,6 +21,10 @@ export interface LessonReaderProps {
   onCourseChange?: (courseId: string | null, title?: string) => void
   onTutorOpenChange?: (open: boolean) => void
   tutorIssue?: string | null
+  /** Hashed profile key; shared tutor send state is isolated per profile + course. */
+  profileKey?: string | null
+  /** Only the live dedicated tutor session exposes this, and only while it is generating. */
+  tutorStop?: () => TutorStopResult | Promise<TutorStopResult> | void
 }
 
 /** Mounts one independent reader store and the shared tooltip/locale context. */
@@ -39,6 +44,8 @@ export function LessonReader(props: LessonReaderProps) {
             onCourseChange={props.onCourseChange}
             onTutorOpenChange={props.onTutorOpenChange}
             tutorIssue={props.tutorIssue}
+            profileKey={props.profileKey}
+            tutorStop={props.tutorStop}
           />
         </Tooltip.Provider>
       </WorkspaceProvider>
@@ -90,17 +97,10 @@ export function tutorMappingKey(profileKey: string, courseId: string): string {
   return profileKey + '::' + courseId
 }
 
-let diagnosticsPromise: Promise<Awaited<ReturnType<typeof loadDiagnostics>>> | null = null
-function diagnostics(): Promise<Awaited<ReturnType<typeof loadDiagnostics>>> {
-  if (diagnosticsPromise === null) {
-    diagnosticsPromise = loadDiagnostics().catch(error => { diagnosticsPromise = null; throw error })
-  }
-  return diagnosticsPromise
-}
-
 /** Test hook: clear cached diagnostics and cross-mount in-flight creation state. */
 export function resetTutorSessionRegistryForTests(): void {
-  diagnosticsPromise = null
+  resetDiagnosticsCache()
+  resetTutorSendRegistryForTests()
   for (const p of inFlightCreations.values()) void p.catch(() => undefined)
   inFlightCreations.clear()
   recentlyCreatedSessions.clear()
@@ -189,6 +189,7 @@ interface TutorRegistration {
   binding: TutorBinding | null
   creating: boolean
   issue: string | null
+  profileKey: string | null
   requestActions: () => Promise<InputActions>
 }
 
@@ -198,10 +199,12 @@ interface TutorRegistration {
  * on the first real send.
  */
 function useTutorSession(api: MainPageProps['api'], courseId: string | null, courseTitle: string, list: SessionsSnapshot | null | undefined, enabled: boolean): TutorRegistration {
-  const [profileKey, setProfileKey] = useState<string | null>(null)
+  const [identity, setIdentity] = useState<ProfileIdentityState>(() => getProfileIdentityState())
   const [binding, setBinding] = useState<TutorBinding | null>(null)
   const [creating, setCreating] = useState(false)
-  const [issue, setIssue] = useState<string | null>(null)
+  const [sessionIssue, setSessionIssue] = useState<string | null>(null)
+  const profileKey = identity.profileKey
+  const issue = sessionIssue ?? identity.error
   const bindingRef = useRef<TutorBinding | null>(null)
   const attachInFlightRef = useRef<{ key: string; promise: Promise<TutorBinding> } | null>(null)
   const activeCourseRef = useRef(courseId)
@@ -220,16 +223,16 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
   }, [])
 
   useEffect(() => {
-    let cancelled = false
-    diagnostics().then(value => { if (!cancelled) setProfileKey(value.profileKey) }, error => {
-      if (!cancelled) setIssue('无法读取 Host 诊断：' + messageOf(error))
-    })
-    return () => { cancelled = true }
+    return subscribeProfileIdentity(() => setIdentity(getProfileIdentityState()))
+  }, [])
+
+  useEffect(() => {
+    void loadDiagnosticsCached().catch(() => undefined)
   }, [api.sessions])
 
   useEffect(() => {
     releaseCurrent()
-    setIssue(null)
+    setSessionIssue(null)
     return releaseCurrent
   }, [courseId, profileKey, releaseCurrent])
 
@@ -278,7 +281,7 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
       const next: TutorBinding = { courseId: courseIdAt, sessionId, reference, source }
       bindingRef.current = next
       setBinding(next)
-      setIssue(null)
+      setSessionIssue(null)
       return next
     })()
     attachInFlightRef.current = { key, promise: task }
@@ -306,7 +309,7 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
       const store = readStore()
       if (store[key]?.sessionId === entry.sessionId) { delete store[key]; writeStore(store) }
       recentlyCreatedSessions.delete(entry.sessionId)
-      setIssue('无法恢复该课程的学习助教会话：' + messageOf(error))
+      setSessionIssue('无法恢复该课程的学习助教会话：' + messageOf(error))
     })
     return () => { cancelled = true }
     // Deliberately no session-list dependency here: retain() changes retainedBy and republishes the list.
@@ -316,9 +319,8 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
     const targetCourse = courseId
     if (targetCourse === null) throw new Error('请先打开一门课程的讲义或代码，再向助教提问。')
     let diag
-    try { diag = await diagnostics() } catch (error) { throw new Error('无法读取 Host 诊断：' + messageOf(error)) }
+    try { diag = await loadDiagnosticsCached() } catch (error) { throw new Error('无法读取 Host 诊断：' + messageOf(error)) }
     const profile = diag.profileKey
-    setProfileKey(profile)
     const key = tutorMappingKey(profile, targetCourse)
     const knownNow = knownRef.current
     let entry: TutorMapEntry | undefined = readStore()[key]
@@ -367,6 +369,7 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
     binding: binding !== null && binding.courseId === courseId ? binding : null,
     creating,
     issue,
+    profileKey,
     requestActions,
   }
 }
@@ -393,7 +396,7 @@ function makeSelectorHook<T>(source: ObservableLike<T>, fallback: T): SnapshotHo
   }
 }
 
-function TutorBoundReader(props: { t: MainPageProps['t']; source: SessionBindingSource | null; onCourseChange: (courseId: string | null, title?: string) => void; onTutorOpenChange: (open: boolean) => void; tutorIssue: string | null; requestTutorActions: () => Promise<InputActions> }) {
+function TutorBoundReader(props: { t: MainPageProps['t']; source: SessionBindingSource | null; onCourseChange: (courseId: string | null, title?: string) => void; onTutorOpenChange: (open: boolean) => void; tutorIssue: string | null; profileKey: string | null; requestTutorActions: () => Promise<InputActions>; tutorStop?: () => TutorStopResult | Promise<TutorStopResult> | void }) {
   const source = props.source ?? EMPTY_SOURCE
   const subscribeSource = useCallback((callback: () => void) => source.subscribe(callback), [source])
   const getSourceSnapshot = useCallback(() => source.getSnapshot(), [source])
@@ -406,7 +409,7 @@ function TutorBoundReader(props: { t: MainPageProps['t']; source: SessionBinding
   const useInput = useMemo<SnapshotHook<InputSnapshot>>(() => makeSelectorHook<InputSnapshot>(input, EMPTY_INPUT_SNAPSHOT), [input])
   return (
     <>
-      {props.tutorIssue === null ? null : <div role="alert" style={{ position: 'fixed', top: 8, right: 8, zIndex: 9999 }} className="lr-draftActionError">{props.tutorIssue}</div>}
+      {props.tutorIssue === null || props.profileKey === null ? null : <div role="alert" style={{ position: 'fixed', top: 8, right: 8, zIndex: 9999 }} className="lr-draftActionError">{props.tutorIssue}</div>}
       <LessonReader
         t={props.t}
         useChat={useChat}
@@ -417,6 +420,8 @@ function TutorBoundReader(props: { t: MainPageProps['t']; source: SessionBinding
         onCourseChange={props.onCourseChange}
         onTutorOpenChange={props.onTutorOpenChange}
         tutorIssue={props.tutorIssue}
+        profileKey={props.profileKey}
+        tutorStop={props.tutorStop}
       />
     </>
   )
@@ -439,7 +444,15 @@ function TutorWorkspace(props: MainPageProps & { courseList?: SessionsSnapshot |
   useEffect(() => {
     if (tutor.issue !== null) console.warn('dsh-learning-tutor: dedicated tutor session unavailable', tutor.issue)
   }, [tutor.issue])
-  return <TutorBoundReader t={t} source={tutor.binding?.source ?? null} onCourseChange={handleCourse} onTutorOpenChange={handleTutorOpen} tutorIssue={tutor.issue} requestTutorActions={tutor.requestActions} />
+  const tutorSession: TutorSessionControl | undefined = tutor.binding?.reference.binding?.session
+  const subscribeTutorSession = useCallback((listener: () => void) => tutorSession?.subscribe(listener) ?? (() => undefined), [tutorSession])
+  const getTutorRunning = useCallback(() => tutorSession?.getSnapshot()?.running === true, [tutorSession])
+  const tutorRunning = useSyncExternalStore(subscribeTutorSession, getTutorRunning, getTutorRunning)
+  const tutorStop = useMemo<(() => Promise<TutorStopResult>) | undefined>(() => {
+    if (!tutorRunning || tutorSession?.cancel === undefined) return undefined
+    return () => tutorSession.cancel!()
+  }, [tutorRunning, tutorSession])
+  return <TutorBoundReader t={t} source={tutor.binding?.source ?? null} onCourseChange={handleCourse} onTutorOpenChange={handleTutorOpen} tutorIssue={tutor.issue} profileKey={tutor.profileKey} requestTutorActions={tutor.requestActions} tutorStop={tutorStop} />
 }
 
 const EMPTY_SESSIONS: SessionsSnapshot = { byId: {} }

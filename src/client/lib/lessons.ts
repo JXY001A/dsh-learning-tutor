@@ -3,8 +3,10 @@ import {
   AUTHOR_CONTINUE_ROUTE,
   AUTHOR_DRAFTS_ROUTE,
   AUTHOR_GENERATE_ROUTE,
+  AUTHOR_REGENERATE_FIRST_ROUTE,
   AUTHOR_PUBLISH_ROUTE,
   AUTHOR_REBIND_ROUTE,
+  AUTHOR_START_ROUTE,
   AUTHOR_STATUS_ROUTE,
   AUTHOR_STOP_ROUTE,
   AUTHOR_STYLE_ROUTE,
@@ -129,6 +131,18 @@ function errorDetailText(status: number, detail: { code?: string; message?: stri
   return ['HTTP ' + status, detail.code, detail.message].filter((part): part is string => typeof part === 'string' && part !== '').join(' · ')
 }
 
+export class ApiRequestError extends Error {
+  readonly status: number
+  readonly code?: string
+
+  constructor(message: string, status: number, code?: string) {
+    super(message)
+    this.name = 'ApiRequestError'
+    this.status = status
+    this.code = code
+  }
+}
+
 async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(url, {
     credentials: 'same-origin',
@@ -138,7 +152,11 @@ async function fetchJson<T>(url: string, init: RequestInit = {}): Promise<T> {
   })
   if (!response.ok) {
     const detail = await readErrorBody(response)
-    throw new Error(errorDetailText(response.status, detail))
+    throw new ApiRequestError(
+      errorDetailText(response.status, detail),
+      response.status,
+      detail.code,
+    )
   }
   return response.json() as Promise<T>
 }
@@ -260,6 +278,9 @@ export function generateRemainingLessons(draftId: string, revision: number): Pro
 }
 
 /** Owner-only action: revalidate the complete draft and save it into the formal library. */
+export function regenerateFirstLesson(draftId: string, revision: number): Promise<AuthorActionResponse> {
+  return authorAction(AUTHOR_REGENERATE_FIRST_ROUTE, draftId, revision)
+}
 export function saveDraftToLibrary(draftId: string, revision: number): Promise<AuthorActionResponse> {
   return authorAction(AUTHOR_PUBLISH_ROUTE, draftId, revision, { confirm: true })
 }
@@ -294,4 +315,36 @@ export async function loadDraftSnapshot(signal?: AbortSignal): Promise<CourseDra
     throw new Error('Unexpected draft snapshot payload')
   }
   return data as CourseDraftSnapshot
+}
+
+
+export interface StartCourseInput {
+  clientRequestId: string
+  goal: string
+  learnerBackground?: string
+  constraints?: string
+}
+
+export interface StartCourseResponse {
+  started: boolean
+  sessionId: string
+  requestId: string
+  clientRequestId?: string
+  duplicate?: boolean
+  existingDraftIds?: string[]
+}
+
+/** Owner-only library goal entry: create a fresh Course Author session and ask for an outline. */
+export async function startCourseFromGoal(input: StartCourseInput): Promise<StartCourseResponse> {
+  const data = await fetchJson<unknown>(routeUrl(AUTHOR_START_ROUTE), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify(input),
+  })
+  if (data === null || typeof data !== 'object'
+    || typeof (data as { sessionId?: unknown }).sessionId !== 'string'
+    || (data as { sessionId: string }).sessionId === '') {
+    throw new Error('Unexpected course start response')
+  }
+  return data as StartCourseResponse
 }

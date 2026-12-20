@@ -71,6 +71,10 @@ export interface CoursePackManifest {
   technicalContext?: CourseTechnicalContext
   lessons: CoursePackLesson[]
   provenance?: CourseProvenance
+  /** Learner facts supplied at authoring time; optional for legacy/external packs. */
+  learnerBackground?: string
+  /** User-confirmed course-level teaching preferences in submission order. */
+  teachingPreferences?: string[]
 }
 
 /** One lesson, with its validated files loaded for the Reader. */
@@ -100,6 +104,8 @@ export interface LibraryCourse {
   technicalContext: CourseTechnicalContext | null
   provenance: CourseProvenance | null
   lessons: LibraryLesson[]
+  learnerBackground?: string
+  teachingPreferences?: string[]
 }
 
 /** A non-fatal problem isolated to one library entry. */
@@ -288,6 +294,8 @@ export interface CourseDraftPublication {
 /** The small, stable view the existing library home and draft UI consume. */
 export interface CourseDraftView {
   draftId: string
+  /** DSH session that created the draft; the goal-start UI correlates only on this value. */
+  sessionId: string | null
   title: string
   goal: string
   status: CourseDraftStatus
@@ -308,6 +316,10 @@ export interface CourseDraftView {
   canContinue: boolean
   canGenerateRemaining: boolean
   canPublish: boolean
+  /** True while the owner-triggered in-place rewrite of the existing first lesson is pending. */
+  regeneratingFirstLesson?: boolean
+  /** True only for an unpublished first-lesson preview that may be regenerated with new preferences. */
+  canRegenerateFirstLesson?: boolean
   phase: CourseDraftPhase | null
   publishedCourseId: string | null
   publishedAt: string | null
@@ -323,6 +335,10 @@ export interface CourseDraftView {
 /** Small status payload polled while generation is active; never includes lesson text. */
 export interface CourseDraftStatusView {
   draftId: string
+  /** DSH session that created this draft through course_create_draft; used to correlate a goal start without guessing by new ID. */
+  sessionId: string | null
+  /** True only after the outline has been saved; an empty freshly created draft is not an outline result. */
+  outlineSaved: boolean
   status: CourseDraftStatus
   revision: number
   confirmedRevision: number | null

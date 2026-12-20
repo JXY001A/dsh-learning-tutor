@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Icon } from '@/client/components/Icon'
 import { useT } from '@/client/i18n/context'
 import {
@@ -6,47 +6,18 @@ import {
   confirmDraftOutline,
   continueFirstLesson,
   generateRemainingLessons,
-  loadDraftSnapshot,
-  loadDraftStatuses,
   rebindFirstLessonSession,
   saveDraftToLibrary,
   stopDraftGeneration,
 } from '@/client/lib/lessons'
+import { courseProgressOf } from '@/client/lib/drafts'
 import { useWorkspaceStore } from '@/client/store/context'
-import type { CourseDraftStatusView, CourseDraftView, LibrarySnapshot } from '@/shared/types'
+import type { CourseDraftView, LibrarySnapshot } from '@/shared/types'
 
 type ActionKind = 'confirm' | 'continue' | 'rebind' | 'generate' | 'publish' | 'style' | 'stop'
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function statusKey(draft: CourseDraftView): CourseDraftStatusView {
-  return {
-    draftId: draft.draftId,
-    status: draft.status,
-    revision: draft.revision,
-    confirmedRevision: draft.confirmedRevision,
-    updatedAt: draft.updatedAt,
-    canContinue: draft.canContinue,
-    previewLessonKey: draft.previewLessonKey,
-    generatedLessonCount: draft.generatedLessons.length,
-    totalLessons: draft.totalLessons,
-    canGenerateRemaining: draft.canGenerateRemaining,
-    canPublish: draft.canPublish,
-    phase: draft.phase,
-    publishedCourseId: draft.publishedCourseId,
-    continuationState: draft.continuation?.state ?? null,
-    lastError: draft.lastError,
-  }
-}
-
-function statusSignature(drafts: CourseDraftStatusView[]): string {
-  return JSON.stringify(drafts.slice().sort((left, right) => left.draftId.localeCompare(right.draftId, 'en')))
-}
-
-function viewStatusSignature(drafts: CourseDraftView[]): string {
-  return statusSignature(drafts.map(statusKey))
 }
 
 function statusNote(t: ReturnType<typeof useT>, draft: CourseDraftView): { text: string; tone: 'info' | 'error' | 'success' } {
@@ -175,9 +146,11 @@ function DraftCard(props: {
   draft: CourseDraftView
   busyKind: ActionKind | null
   onAction: (draft: CourseDraftView, kind: ActionKind, feedback?: string) => void
-  onOpenLesson: (key: string) => void
+  onOpenOutline: (draftId: string) => void
+  onOpenPreview: (draftId: string) => void
 }) {
   const t = useT()
+  const [detailsOpen, setDetailsOpen] = useState(false)
   const [styleOpen, setStyleOpen] = useState(false)
   const [styleText, setStyleText] = useState('')
   const draft = props.draft
@@ -185,15 +158,19 @@ function DraftCard(props: {
   const done = draft.generatedLessons.length
   const total = draft.totalLessons
   const showConfirm = canConfirm(draft)
-  const showContinue = draft.canContinue
+  const progress = courseProgressOf(draft)
+  const showContinue = progress.recovery !== null
   const showRebind = showContinue
-  const showGenerate = draft.canGenerateRemaining
-  const showPublish = draft.canPublish
-  const showPreview = draft.previewLessonKey !== null
+  const showGenerate = progress.canGenerateRemaining
+  const showPublish = progress.canPublish
+  const showPreview = draft.confirmedRevision === draft.revision && draft.outline !== null
+    && draft.status !== 'published' && draft.status !== 'outline_draft' && draft.status !== 'needs_revision'
   const busy = props.busyKind !== null
   const published = draft.status === 'published'
   const active = draft.status === 'generating_first_lesson' || draft.status === 'generating_remaining'
+  const canRegenerate = draft.canRegenerateFirstLesson === true
   const showStyle = draft.outline !== null && draft.confirmedRevision === draft.revision && !published
+    && draft.regeneratingFirstLesson !== true && (canRegenerate || (!progress.complete && (done > 0 || total > 1)))
   const referenceFiles = draft.metrics.lessonMetrics.reduce((sum, metric) => sum + metric.exampleFiles.length, 0)
   const firstSeconds = draft.timings.firstLessonGenerateMs === null
     ? null
@@ -203,167 +180,220 @@ function DraftCard(props: {
     : Math.round(draft.timings.fullCourseGenerateMs / 100) / 10
   const previewLabel = draft.status === 'first_lesson_review'
     ? t('draft.readFirstLesson')
-    : t('draft.readDraft', { done, total })
+    : done === 0 ? t('preview.openGenerating') : t('preview.openPreview')
+  const continueLabel = progress.recovery === 'remaining_lessons' ? t('outline.continueRemaining') : t('outline.continueFirst')
+
+  type PrimaryKind = ActionKind | 'preview'
+  const primaryKind: PrimaryKind | null = showConfirm
+    ? 'confirm'
+    : showPublish
+      ? 'publish'
+      : draft.status === 'first_lesson_review' && showPreview
+        ? 'preview'
+        : showContinue && !active
+          ? 'continue'
+          : showGenerate
+            ? 'generate'
+            : showPreview
+              ? 'preview'
+              : null
+
+  const primaryButton = (() => {
+    if (primaryKind === null) return null
+    if (primaryKind === 'preview') {
+      return (
+        <button
+          type="button"
+          className="lr-primaryBtn lr-draftPrimary"
+          onClick={() => props.onOpenPreview(draft.draftId)}
+        >
+          {previewLabel}
+        </button>
+      )
+    }
+    const label = primaryKind === 'confirm'
+      ? (props.busyKind === 'confirm' ? t('draft.confirming') : t('draft.confirm'))
+      : primaryKind === 'publish'
+        ? (props.busyKind === 'publish' ? t('draft.publishing') : t('draft.publish'))
+        : primaryKind === 'continue'
+          ? (props.busyKind === 'continue' ? t('draft.requesting') : continueLabel)
+          : (props.busyKind === 'generate' ? t('draft.generatingRemaining') : t('draft.generateRemaining'))
+    return (
+      <button type="button" className="lr-primaryBtn lr-draftPrimary" disabled={busy} onClick={() => props.onAction(draft, primaryKind)}>
+        {label}
+      </button>
+    )
+  })()
+
+  const secondaryActions: ReactNode[] = []
+  if (showConfirm && primaryKind !== 'confirm') {
+    secondaryActions.push(
+      <button key="confirm" type="button" className="lr-textBtn" disabled={busy} onClick={() => props.onAction(draft, 'confirm')}>
+        {props.busyKind === 'confirm' ? t('draft.confirming') : t('draft.confirm')}
+      </button>,
+    )
+  }
+  if (showPublish && primaryKind !== 'publish') {
+    secondaryActions.push(
+      <button key="publish" type="button" className="lr-textBtn" disabled={busy} onClick={() => props.onAction(draft, 'publish')}>
+        {props.busyKind === 'publish' ? t('draft.publishing') : t('draft.publish')}
+      </button>,
+    )
+  }
+  if (showContinue && primaryKind !== 'continue') {
+    secondaryActions.push(
+      <button key="continue" type="button" className="lr-textBtn" disabled={busy} onClick={() => props.onAction(draft, 'continue')}>
+        {props.busyKind === 'continue' ? t('draft.requesting') : continueLabel}
+      </button>,
+    )
+  }
+  if (showRebind) {
+    secondaryActions.push(
+      <button key="rebind" type="button" className="lr-textBtn" disabled={busy} onClick={() => props.onAction(draft, 'rebind')}>
+        {props.busyKind === 'rebind' ? t('draft.rebinding') : t('draft.rebindSession')}
+      </button>,
+    )
+  }
+  if (showPreview && primaryKind !== 'preview') {
+    secondaryActions.push(
+      <button key="preview" type="button" className="lr-textBtn" onClick={() => props.onOpenPreview(draft.draftId)}>
+        {previewLabel}
+      </button>,
+    )
+  }
+  if (showStyle) {
+    secondaryActions.push(
+      <button key="style" type="button" className="lr-textBtn" disabled={busy} onClick={() => setStyleOpen(open => !open)}>
+        {styleOpen ? t('draft.styleClose') : t('draft.adjustStyle')}
+      </button>,
+    )
+  }
+  if (showGenerate && primaryKind !== 'generate') {
+    secondaryActions.push(
+      <button key="generate" type="button" className="lr-textBtn" disabled={busy} onClick={() => props.onAction(draft, 'generate')}>
+        {props.busyKind === 'generate' ? t('draft.generatingRemaining') : t('draft.generateRemaining')}
+      </button>,
+    )
+  }
+
   return (
     <article className="lr-draftCard" aria-busy={busy} aria-label={draft.title}>
-      <div className="lr-draftCardHead">
-        <div className="lr-draftCardHeading">
-          <h3 className="lr-draftTitle">{draft.title}</h3>
-          <p className="lr-draftGoal">{draft.goal}</p>
-        </div>
-        <span className={`lr-draftStatus is-${draft.status}`}>{t('draft.status.' + draft.status)}</span>
-      </div>
-      <div className="lr-draftMeta">
-        <span className="lr-draftBadge">{published ? t('draft.savedToLibrary') : t('draft.notInLibrary')}</span>
-        <span>{t('draft.lessons', { count: draft.outline?.lessons.length ?? 0 })}</span>
-        {draft.outline === null ? null : <span>{t('draft.totalMinutes', { count: draft.outline.totalEstimatedMinutes })}</span>}
-        {done > 0 && !published ? <span>{t('draft.generatedProgress', { done, total })}</span> : null}
-        {done > 0 && (referenceFiles > 0 || draft.status === 'course_review' || published) ? <span>{t('draft.referenceFiles', { count: referenceFiles })}</span> : null}
-        <span>{published && draft.publishedAt !== null ? t('draft.publishedAt', { time: new Date(draft.publishedAt).toLocaleString() }) : t('draft.savedAt', { time: new Date(draft.updatedAt).toLocaleString() })}</span>
-      </div>
-      {draft.outline === null ? null : <OutlineDetail draft={draft} />}
-      {draft.styleNotes.length === 0 ? null : (
-        <div className="lr-draftStyleNotes">
-          <div className="lr-draftBlockLabel">{t('draft.styleNotes')}</div>
-          <ul>{draft.styleNotes.map(note => <li key={note}>{note}</li>)}</ul>
-        </div>
-      )}
-      <div className={`lr-draftNote${note.tone === 'error' ? ' is-error' : note.tone === 'success' ? ' is-success' : ''}`} role={note.tone === 'error' ? 'alert' : 'status'}>
-        {note.text}
-        {draft.status === 'needs_retry' && draft.lastError !== null && draft.continuation?.state !== 'failed' ? (
-          <span className="lr-draftErrorDetail"> · {draft.lastError}</span>
-        ) : null}
-      </div>
-      {draft.status === 'first_lesson_review' || draft.status === 'course_review' ? (
-        <div className="lr-draftQuality">
-          <Icon name="check" size={14} />
-          <span>{draft.status === 'course_review' ? t('draft.fullQualityPassed', { count: total }) : t('draft.qualityPassed')}</span>
-          {draft.status === 'first_lesson_review' && firstSeconds !== null ? <span>{t('draft.metrics', { seconds: firstSeconds, retries: draft.metrics.retryCount })}</span> : null}
-          {draft.status === 'course_review' && remainingSeconds !== null ? <span>{t('draft.fullMetrics', { seconds: remainingSeconds, retries: draft.metrics.retryCount })}</span> : null}
-        </div>
-      ) : null}
-      <div className="lr-draftActions">
-        {showConfirm ? (
-          <button type="button" className="lr-primaryBtn lr-draftPrimary" disabled={busy} onClick={() => props.onAction(draft, 'confirm')}>
-            {props.busyKind === 'confirm' ? t('draft.confirming') : t('draft.confirm')}
-          </button>
-        ) : null}
-        {showPublish ? (
-          <button type="button" className="lr-primaryBtn lr-draftPrimary" disabled={busy} onClick={() => props.onAction(draft, 'publish')}>
-            {props.busyKind === 'publish' ? t('draft.publishing') : t('draft.publish')}
-          </button>
-        ) : null}
-        {showContinue ? (
-          <button type="button" className={showConfirm ? 'lr-textBtn' : 'lr-primaryBtn lr-draftPrimary'} disabled={busy} onClick={() => props.onAction(draft, 'continue')}>
-            {props.busyKind === 'continue' ? t('draft.requesting') : t('draft.retry')}
-          </button>
-        ) : null}
-        {active ? (
-          <button type="button" className="lr-textBtn lr-draftStop" disabled={busy} onClick={() => props.onAction(draft, 'stop')}>
-            {props.busyKind === 'stop' ? t('draft.stopping') : t('draft.stop')}
-          </button>
-        ) : null}
-        {showRebind ? (
-          <button type="button" className="lr-textBtn" disabled={busy} onClick={() => props.onAction(draft, 'rebind')}>
-            {props.busyKind === 'rebind' ? t('draft.rebinding') : t('draft.rebindSession')}
-          </button>
-        ) : null}
-        {showPreview ? (
-          <button type="button" className={draft.status === 'first_lesson_review' ? 'lr-primaryBtn lr-draftPrimary' : 'lr-textBtn'} onClick={() => props.onOpenLesson(draft.previewLessonKey as string)}>
-            {previewLabel}
-          </button>
-        ) : null}
-        {showStyle ? (
-          <button type="button" className="lr-textBtn" disabled={busy} onClick={() => setStyleOpen(open => !open)}>
-            {styleOpen ? t('draft.styleClose') : t('draft.adjustStyle')}
-          </button>
-        ) : null}
-        {showGenerate ? (
-          <button type="button" className="lr-textBtn" disabled={busy} onClick={() => props.onAction(draft, 'generate')}>
-            {props.busyKind === 'generate' ? t('draft.generatingRemaining') : t('draft.generateRemaining')}
-          </button>
-        ) : null}
-      </div>
-      {showStyle && styleOpen ? (
-        <form className="lr-draftStyleForm" onSubmit={event => {
-          event.preventDefault()
-          const feedback = styleText.trim()
-          if (feedback === '' || busy) return
-          props.onAction(draft, 'style', feedback)
-          setStyleOpen(false)
-          setStyleText('')
-        }}>
-          <textarea
-            className="lr-draftStyleInput"
-            aria-label={t('draft.adjustStyle')}
-            placeholder={t('draft.stylePlaceholder')}
-            maxLength={1000}
-            rows={2}
-            value={styleText}
-            onChange={event => setStyleText(event.target.value)}
-          />
-          <div className="lr-draftStyleRow">
-            <span className="lr-draftStyleTip">{t('draft.styleHint')}</span>
-            <button type="submit" className="lr-primaryBtn lr-draftStyleSubmit" disabled={busy || styleText.trim() === ''}>
-              {props.busyKind === 'style' ? t('draft.styleSaving') : t('draft.styleSubmit')}
-            </button>
+      <div className="lr-draftRow">
+        <div className="lr-draftRowMain">
+          <div className="lr-draftRowTitleLine">
+            <h3 className="lr-draftTitle">{draft.title}</h3>
+            <span className={`lr-draftStatus is-${draft.status}`}>{t('draft.status.' + draft.status)}</span>
           </div>
-        </form>
+          <p className={`lr-draftNote${note.tone === 'error' ? ' is-error' : note.tone === 'success' ? ' is-success' : ''}`} role={note.tone === 'error' ? 'alert' : 'status'}>
+            {note.text}
+            {draft.status === 'needs_retry' && draft.lastError !== null && draft.continuation?.state !== 'failed' ? (
+              <span className="lr-draftErrorDetail"> · {draft.lastError}</span>
+            ) : null}
+          </p>
+          <div className="lr-draftRowMeta">
+            <span>{t('draft.completedProgress', { done, total })}</span>
+            <span>{published && draft.publishedAt !== null ? t('draft.publishedAt', { time: new Date(draft.publishedAt).toLocaleString() }) : t('draft.savedAt', { time: new Date(draft.updatedAt).toLocaleString() })}</span>
+          </div>
+        </div>
+        <div className="lr-draftRowActions">
+          {draft.outline === null ? null : (
+            <button type="button" className="lr-textBtn lr-draftOpenOutline" onClick={() => props.onOpenOutline(draft.draftId)}>
+              {t('outline.open')}
+            </button>
+          )}
+          {active ? (
+            <button type="button" className="lr-textBtn lr-draftStop" disabled={busy} onClick={() => props.onAction(draft, 'stop')}>
+              {props.busyKind === 'stop' ? t('draft.stopping') : t('draft.stop')}
+            </button>
+          ) : null}
+          {primaryButton}
+          <button
+            type="button"
+            className="lr-textBtn lr-draftDetailsBtn"
+            aria-expanded={detailsOpen}
+            onClick={() => setDetailsOpen(open => { const next = !open; if (!next) setStyleOpen(false); return next })}
+          >
+            {detailsOpen ? t('draft.hideDetails') : t('draft.details')}
+          </button>
+        </div>
+      </div>
+      {detailsOpen ? (
+        <div className="lr-draftDetails">
+          <p className="lr-draftGoal">{draft.goal}</p>
+          <div className="lr-draftMeta">
+            <span className="lr-draftBadge">{published ? t('draft.savedToLibrary') : t('draft.notInLibrary')}</span>
+            <span>{t('draft.lessons', { count: draft.outline?.lessons.length ?? 0 })}</span>
+            {draft.outline === null ? null : <span>{t('draft.totalMinutes', { count: draft.outline.totalEstimatedMinutes })}</span>}
+            {done > 0 && !published ? <span>{t('draft.generatedProgress', { done, total })}</span> : null}
+            {done > 0 && (referenceFiles > 0 || draft.status === 'course_review' || published) ? <span>{t('draft.referenceFiles', { count: referenceFiles })}</span> : null}
+          </div>
+          {draft.outline === null ? null : <OutlineDetail draft={draft} />}
+          {draft.styleNotes.length === 0 ? null : (
+            <div className="lr-draftStyleNotes">
+              <div className="lr-draftBlockLabel">{t('draft.styleNotes')}</div>
+              <ul>{draft.styleNotes.map(noteItem => <li key={noteItem}>{noteItem}</li>)}</ul>
+            </div>
+          )}
+          {draft.status === 'first_lesson_review' || draft.status === 'course_review' ? (
+            <div className="lr-draftQuality">
+              <Icon name="check" size={14} />
+              <span>{draft.status === 'course_review' ? t('draft.fullQualityPassed', { count: total }) : t('draft.qualityPassed')}</span>
+              {draft.status === 'first_lesson_review' && firstSeconds !== null ? <span>{t('draft.metrics', { seconds: firstSeconds, retries: draft.metrics.retryCount })}</span> : null}
+              {draft.status === 'course_review' && remainingSeconds !== null ? <span>{t('draft.fullMetrics', { seconds: remainingSeconds, retries: draft.metrics.retryCount })}</span> : null}
+            </div>
+          ) : null}
+          {secondaryActions.length > 0 ? <div className="lr-draftActions">{secondaryActions}</div> : null}
+          {showStyle && styleOpen ? (
+            <form className="lr-draftStyleForm" onSubmit={event => {
+              event.preventDefault()
+              const feedback = styleText.trim()
+              if (feedback === '' || busy) return
+              props.onAction(draft, 'style', feedback)
+              setStyleOpen(false)
+              setStyleText('')
+            }}>
+              <textarea
+                className="lr-draftStyleInput"
+                aria-label={t('draft.adjustStyle')}
+                placeholder={t('draft.stylePlaceholder')}
+                maxLength={1000}
+                rows={2}
+                value={styleText}
+                onChange={event => setStyleText(event.target.value)}
+              />
+              <div className="lr-draftStyleRow">
+                <span className="lr-draftStyleTip">{t('draft.styleHint')}</span>
+                <button type="submit" className="lr-primaryBtn lr-draftStyleSubmit" disabled={busy || styleText.trim() === ''}>
+                  {props.busyKind === 'style' ? t('draft.styleSaving') : t('draft.styleSubmit')}
+                </button>
+              </div>
+            </form>
+          ) : null}
+          {showGenerate ? <p className="lr-draftRebindHint">{t('draft.generateHint')}</p> : null}
+          {showPublish ? <p className="lr-draftRebindHint">{t('draft.publishHint')}</p> : null}
+          {showRebind ? <p className="lr-draftRebindHint">{t('draft.rebindHint')}</p> : null}
+        </div>
       ) : null}
-      {showGenerate ? <p className="lr-draftRebindHint">{t('draft.generateHint')}</p> : null}
-      {showPublish ? <p className="lr-draftRebindHint">{t('draft.publishHint')}</p> : null}
-      {showRebind ? <p className="lr-draftRebindHint">{t('draft.rebindHint')}</p> : null}
     </article>
   )
 }
 
 /** Draft area on the existing library home. It reuses the library snapshot and Reader. */
-export function AuthorDrafts(props: { snapshot: LibrarySnapshot; onOpenLesson: (key: string) => void }) {
+export function AuthorDrafts(props: {
+  snapshot: LibrarySnapshot
+  onOpenLesson: (key: string) => void
+  onOpenOutline: (draftId: string) => void
+  onOpenPreview: (draftId: string) => void
+  /** Optional filtered view; defaults to all drafts in the snapshot. */
+  drafts?: CourseDraftView[]
+  /** Notifies the library so a card that changes bucket stays visible. */
+  onActionComplete?: (draft: CourseDraftView) => void
+}) {
   const t = useT()
   const store = useWorkspaceStore()
-  const drafts = props.snapshot.drafts ?? []
+  const drafts = props.drafts ?? props.snapshot.drafts ?? []
   const [busy, setBusy] = useState<{ draftId: string; kind: ActionKind } | null>(null)
   const [actionError, setActionError] = useState<{ draftId: string; message: string } | null>(null)
-  const polling = drafts.some(draft => draft.status === 'outline_confirmed' || draft.status === 'generating_first_lesson' || draft.status === 'generating_remaining'
-    // A validation failure keeps the same attempt active for up to two automatic fixes; keep observing until it settles.
-    || (draft.status === 'needs_retry' && draft.continuation?.state === 'requested'))
-  const signature = viewStatusSignature(drafts)
-
-  useEffect(() => {
-    if (!polling) return undefined
-    let cancelled = false
-    let timer: number | undefined
-    const controller = new AbortController()
-
-    const poll = async () => {
-      try {
-        const status = await loadDraftStatuses(controller.signal)
-        if (cancelled) return
-        if (statusSignature(status.drafts) !== signature) {
-          const snapshot = await loadDraftSnapshot(controller.signal)
-          if (cancelled) return
-          const state = store.getState()
-          if (state.load.status === 'ready') {
-            state.loadSuccess({ ...state.load.data, drafts: snapshot.drafts, draftCourses: snapshot.draftCourses })
-          } else {
-            state.refresh()
-          }
-          return
-        }
-      } catch {
-        // A transient polling failure is retried after the next delay.
-      }
-      if (!cancelled) timer = window.setTimeout(() => { void poll() }, 1500)
-    }
-
-    timer = window.setTimeout(() => { void poll() }, 1500)
-    return () => {
-      cancelled = true
-      if (timer !== undefined) window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [polling, signature, store])
-
   const errorKey = (kind: ActionKind): Parameters<typeof t>[0] => {
     switch (kind) {
       case 'confirm': return 'draft.confirmFailed'
@@ -407,6 +437,7 @@ export function AuthorDrafts(props: { snapshot: LibrarySnapshot; onOpenLesson: (
       } else if (kind === 'stop') {
         store.getState().showNotice(t('draft.stopDone'), 'success')
       }
+      props.onActionComplete?.(result.draft)
     } catch (error) {
       const message = messageOf(error)
       setActionError({ draftId: draft.draftId, message })
@@ -434,7 +465,8 @@ export function AuthorDrafts(props: { snapshot: LibrarySnapshot; onOpenLesson: (
               draft={draft}
               busyKind={busy?.draftId === draft.draftId ? busy.kind : null}
               onAction={(item, kind, feedback) => { void act(item, kind, feedback) }}
-              onOpenLesson={props.onOpenLesson}
+              onOpenOutline={props.onOpenOutline}
+              onOpenPreview={props.onOpenPreview}
             />
             {actionError?.draftId === draft.draftId ? <div className="lr-draftActionError" role="alert">{actionError.message}</div> : null}
           </div>

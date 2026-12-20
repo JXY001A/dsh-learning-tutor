@@ -3,10 +3,10 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { buildTutorPrompt, extractCodeFunctionContext, TUTOR_CONTEXT_LIMITS, TutorContextError } from '@/client/lib/tutor-context'
 
-const root = resolve(process.cwd(), 'm1.2-real-acceptance')
-const readme1 = readFileSync(resolve(root, 'generated-course/lessons/lesson-1-vectors-and-lookup/README.md'), 'utf8')
-const readme2 = readFileSync(resolve(root, 'generated-course/lessons/lesson-2-cosine-similarity/README.md'), 'utf8')
-const code2 = { name: 'examples/cosine_similarity.py', content: readFileSync(resolve(root, 'generated-course/lessons/lesson-2-cosine-similarity/examples/cosine_similarity.py'), 'utf8') }
+const root = resolve(process.cwd(), 'tests/fixtures/tutor-context')
+const readme1 = readFileSync(resolve(root, 'lesson-1/README.md'), 'utf8')
+const readme2 = readFileSync(resolve(root, 'lesson-2/README.md'), 'utf8')
+const code2 = { name: 'examples/cosine_similarity.py', content: readFileSync(resolve(root, 'lesson-2/examples/cosine_similarity.py'), 'utf8') }
 const course = { id: 'embedding-numpy', title: '从零理解 Embedding', goal: '用 Python 和 NumPy 从零理解 Embedding 并实现查表与相似度检索。', background: '前端工程师，熟悉 JS/TS，Python 与数学基础有限。' }
 const lesson1 = { id: 'lesson-1', title: 'Embedding 向量与查表', number: '1', readme: readme1, code: [] }
 const lesson2 = { id: 'lesson-2', title: '相似度与余弦', number: '2', readme: readme2, code: [code2] }
@@ -91,4 +91,16 @@ describe('M1.3 budgeted local tutor context', () => {
       expect((error as Error).message).toContain('已保留')
     }
   })
+  it('preserves actual learner background, technical experience, ordered teaching preferences and a lossless selection locator', () => {
+    const reference = { courseId: course.id, lessonId: lesson2.id, source: 'code' as const, headingId: '', fileId: code2.name, fileIndex: 0, lineStart: 4, lineEnd: 5, selectionText: 'np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))' }
+    const built = buildTutorPrompt({ course: { ...course, technicalExperience: 'Python 3 + NumPy；教学策略：示例驱动', teachingPreferences: ['增加 JavaScript 类比', '减少公式推导'] }, lesson: lesson2, question: '为什么这么写？', source: 'code', selectionText: reference.selectionText, heading: code2.name, lineStart: 4, lineEnd: 5, fileIndex: 0, reference })
+    expect(built.prompt).toContain('学习者背景：前端工程师，熟悉 JS/TS')
+    expect(built.prompt).toContain('技术经验/课程技术环境：Python 3 + NumPy')
+    expect(built.prompt).toContain('- 增加 JavaScript 类比'); expect(built.prompt).toContain('- 减少公式推导')
+    expect(built.prompt.indexOf('- 增加 JavaScript 类比')).toBeLessThan(built.prompt.indexOf('- 减少公式推导'))
+    expect(built.prompt).toContain('冲突时以靠后的最新一条为准')
+    expect(built.prompt).toContain('【引用定位元数据】' + encodeURIComponent(JSON.stringify(reference)))
+  })
+
+
 })

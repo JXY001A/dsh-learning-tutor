@@ -1,4 +1,4 @@
-import { useMemo, type MouseEvent } from 'react'
+import { useLayoutEffect, useMemo, useRef, type MouseEvent } from 'react'
 import type { Element, ElementContent } from 'hast'
 import type { PluggableList } from 'unified'
 import rehypeKatex from 'rehype-katex'
@@ -63,13 +63,20 @@ export function LessonMarkdown(props: LessonMarkdownProps) {
     rehypeKatex,
   ], [idPrefix])
 
+  // Changing renderer identities remounts selected text on every toolbar update.
+  const callbacks = useRef({ onAskCode, onJumpHeading })
+  useLayoutEffect(() => {
+    callbacks.current = { onAskCode, onJumpHeading }
+  }, [onAskCode, onJumpHeading])
+  const canJump = typeof onJumpHeading === 'function'
+  const canAsk = typeof onAskCode === 'function'
   const components: Components = useMemo(() => {
     const heading = (level: number) => (headingProps: any) => (
       <MarkdownHeading
         {...headingProps}
         level={level}
-        anchorLinks={variant === 'article' && typeof onJumpHeading === 'function'}
-        onJumpHeading={onJumpHeading}
+        anchorLinks={variant === 'article' && canJump}
+        onJumpHeading={canJump ? (id: string) => callbacks.current.onJumpHeading?.(id) : undefined}
         anchorLabel={anchorLabel}
       />
     )
@@ -96,7 +103,7 @@ export function LessonMarkdown(props: LessonMarkdownProps) {
               lang={language}
               heading={headingText}
               headingId={headingId}
-              onAsk={onAskCode}
+              onAsk={canAsk ? (code, heading, id) => callbacks.current.onAskCode?.(code, heading, id) : undefined}
             />
           )
         }
@@ -128,14 +135,14 @@ export function LessonMarkdown(props: LessonMarkdownProps) {
           {children}
         </summary>
       ),
-      blockquote: ({ node: _node, children, ...rest }) => <blockquote {...rest} className="lr-mdQuote">{children}</blockquote>,
+      blockquote: ({ node: _node, children, ...rest }) => <blockquote {...rest} className={variant === 'tutor' ? 'lr-mdQuote lr-tutorKeyCard' : 'lr-mdQuote'}>{children}</blockquote>,
       ul: ({ node: _node, children, ...rest }) => <ul {...rest} className="lr-mdList">{children}</ul>,
       ol: ({ node: _node, children, ...rest }) => <ol {...rest} className="lr-mdList">{children}</ol>,
       li: ({ node: _node, children, ...rest }) => <li {...rest} className="lr-mdLi">{children}</li>,
       hr: ({ node: _node, ...rest }) => <hr {...rest} className="lr-mdHr" />,
       img: ({ node: _node, ...rest }) => <img {...rest} className="lr-mdImage" loading="lazy" alt={rest.alt ?? ''} />,
     }
-  }, [anchorLabel, onAskCode, onJumpHeading, variant])
+  }, [anchorLabel, canAsk, canJump, variant])
 
   return (
     <ReactMarkdown

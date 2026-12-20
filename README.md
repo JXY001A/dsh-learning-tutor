@@ -27,6 +27,9 @@
 ## 现在能做什么
 
 - **左侧一级入口**：`学习教程` 与「插件」「自动化任务」「上下文洞察」并列；点击后占据主区域，保留左侧导航。右侧栏原标签页继续可用。
+- **章节目录交互（M2.1.2）**：点击目录立即选中目标，平滑滚动到章节；滚动期间不闪过途经章节，滚轮/触控/键盘会中断程序化滚动并恢复真实位置跟随，快速连点以最后一次为准，底部章节无法顶对齐时仍保持选中；支持 prefers-reduced-motion。目录与课时选择列表使用柔和的语义化导航 Token（浅深两套），无左侧色条/描边/滑动指示条，选中仅改变背景和字重，保留键盘 focus-visible。
+- **学习库首页（M2.1.1）**：顶部目标输入框与轻量学习偏好 Popover（窄面板为覆盖层，不推动页面；示例 chip 只填入不提交；输入法合成期间忽略快捷提交）、继续学习卡片（仅在有真实阅读记录时出现，不重复展示课时编号）、**互斥**的全部课程/草稿/生成中三个分类（全部课程只显示正式课程，草稿只显示未发布非活跃草稿，生成中只显示活跃任务；计数按稳定 ID 分开计算）、默认折叠课时的紧凑课程行（点击课程主体恢复上次课时或进入第一课，可显式展开课时）、紧凑草稿行（标题/状态/说明/已完成课时/更新时间/主操作 + 查看详情）。顶栏保留品牌、导入课程与更多菜单（学习库目录、只读信息、刷新、构建诊断收纳其中）。旧版导入为模态预览，409 过期后需重新预览再确认。
+- **创建请求可靠性（M2.1.1）**：每个明确的课程创建意图使用稳定 `clientRequestId`；Host 在 profile 学习库根目录的 `.author-start-requests/` 持久化幂等记录并在进程内合并并发重复提交，同 ID 不同目标/ profile 返回 409；网络响应丢失后重试复用同一 ID，页面刷新/返回后恢复观察，超时显示提示并提供「重新检查状态」（只读状态，不重复投递模型任务）；草稿创建与大纲保存分开判定；认证/明确终止失败立即停止等待，临时网络错误有限退避。
 - **学习库首页（M0）**：展示每个课程的目标、来源、课时与参考文件数量；课程下直接列课时。
 - **统一学习库（M0）**：读取 `DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；课程与课时的稳定 ID、可变课时数、任意语言参考代码。
 - **课程作者（M1.2）**：主会话加载 `course-author` Skill；对应 `course-author` Agent preset 也可在新建会话时选择。Host 提供 8 个 `course_*` 工具：创建草稿、读取草稿、保存大纲、认领/写入第一课、认领/写入后续课、只读质量检查 `course_validate_draft`；确认、开始后续课和保存到学习库均为 owner-only 路由，没有对应 Agent 工具。学习库首页草稿卡展示完整大纲、每课生成进度、确认/继续/新建会话、预览完整草稿和「保存到学习库」按钮。未保存草稿及生成中的课时只在 `.drafts/` 和只读预览中，不会半发布到 `courses/`。
@@ -88,7 +91,7 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 
 ### 课程作者（M1.2 全量草稿与保存入学习库）
 
-主会话输入类似“请为我设计一门 3 节 Python/NumPy Embedding 实践教程”的目标即可。模型可自动加载 `course-author` Skill，调用 `course_create_draft` → `course_save_outline`；这次回合只保存大纲并提示用户去插件页面查看。
+在学习库首页的目标输入框填写学习目标（可附学习基础/教学方式等轻量偏好），或继续在主会话输入类似“请为我设计一门 3 节 Python/NumPy Embedding 实践教程”的目标即可。插件入口由 owner-only `POST /dsh-learning-tutor/author/start` 创建新的课程作者会话并投递目标，仍走原有 `course_*` 工具与确认流程。模型可自动加载 `course-author` Skill，调用 `course_create_draft` → `course_save_outline`；这次回合只保存大纲并提示用户去插件页面查看。
 
 ```text
 <library>/.drafts/<draftId>/
@@ -131,6 +134,7 @@ pnpm build          # Host -> dist/host，Client -> dist/client.js
 pnpm typecheck      # Client / Host / 配置文件三套 tsconfig
 pnpm lint
 pnpm test           # Vitest：Host、Markdown、store 与 DOM 交互测试
+pnpm visual:check   # 系统 Chrome + CDP 几何/截图检查（1440/820/640/480/360，浅/深主题）
 pnpm check:package  # 校验 manifest、patch、locale、图标与构建产物
 pnpm check          # typecheck + lint + test + build + package check
 ```
@@ -173,14 +177,13 @@ tests/
   fixtures/sample-course/  旧版目录样例（导入测试）
 scripts/
   check-package.mjs        manifest 与构建产物契约检查
+  visual-check.mjs         视觉/几何自动检查（Vite harness + 系统 Chrome CDP）
   clean.mjs               清理 dist
   dev.mjs                 Host + Client 监听构建
 skills/course-author/      Course Author Skill（独立、带版本标识的提示词）
 docs/
   design/                 产品交互动线讨论稿
   images/                 README 截图
-  m1.1-acceptance/        真实验收生成的课程、截图和运行元数据
-  m1.1-supplement/        补充验收元数据、提示词版本、恢复证据与权限边界记录
   PRODUCT_PLAN_FOR_REVIEW.md
 package.json               exports、dsh manifest、脚本与依赖
 vite.config.ts             Vite 6 / DSH module loader 包装
@@ -202,9 +205,9 @@ icon.svg                   插件图标
 
 ## 数据与隐私
 
-- 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。
+- 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。阅读记录（仅正式课程实际打开过的课时）保存在浏览器 localStorage 的 `dsh.learning-tutor.reading.v1`，按 profileKey 隔离，供「继续学习」使用，不上传。课程创建待恢复状态保存在 localStorage 的 `dsh.learning-tutor.goalStart.v1`（按 profileKey 隔离，只含目标/偏好/请求与 session 标识，不含模型输出）；Host 幂等账本位于 `<library>/.author-start-requests/`，不进入 `courses/`。
 - 旧版目录（默认 `~/Desktop/learn-embedding`）只在用户点「导入旧版课程」时读取并预览；导入是复制，不修改原目录。
-- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1 的 owner-only POST `/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`、`/author/generate-remaining`、`/author/publish`（保存必须 `confirm:true`），以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。`/author/continue` 会按草稿阶段续跑第一课或剩余课程；`/author/rebind` 也适用于两个阶段。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
+- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1 的 owner-only POST `/dsh-learning-tutor/author/start`（从学习库首页目标创建课程作者会话；要求 `clientRequestId`，同 profile 幂等去重）、`/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`、`/author/generate-remaining`、`/author/publish`（保存必须 `confirm:true`），以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。`/author/continue` 会按草稿阶段续跑第一课或剩余课程；`/author/rebind` 也适用于两个阶段。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
 - AI 面板使用独立 `learning-tutor` 会话（不是当前主会话）：按 `profileKey::courseId` 映射，首次发送时懒创建，切换/返回课程恢复原学习对话；不向主会话或课程作者会话发送学习问题，也不调用额外模型。
 - 每个提问带 `【学习教程助教】` 标记与预算化局部上下文（当前章节/所选段落/函数定义等）；AI 抽屉仅展示该独立学习会话的线程。取消/停止只对 plugins 独占且可证明归属的生成会话生效，否则安全暂停。
 

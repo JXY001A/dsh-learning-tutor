@@ -139,6 +139,8 @@ export function validateCoursePack(raw: unknown): CoursePackValidation {
   const locale = optionalText(raw, 'locale', issues, 'locale')
   const technicalContext = readTechnicalContext(raw.technicalContext, issues)
   const provenance = readProvenance(raw.provenance, issues)
+  const learnerBackground = optionalText(raw, 'learnerBackground', issues, 'learnerBackground')
+  const teachingPreferences = raw.teachingPreferences === undefined ? undefined : textArray(raw.teachingPreferences, 'teachingPreferences', issues)
 
   if (!Array.isArray(raw.lessons)) {
     issue(issues, 'lessons', 'must be an array')
@@ -234,6 +236,8 @@ export function validateCoursePack(raw: unknown): CoursePackValidation {
       ...(locale === undefined ? {} : { locale }),
       ...(technicalContext === undefined ? {} : { technicalContext }),
       ...(provenance === undefined ? {} : { provenance }),
+      ...(learnerBackground === undefined ? {} : { learnerBackground }),
+      ...(teachingPreferences === undefined ? {} : { teachingPreferences }),
       lessons,
     },
     issues: [],
@@ -347,6 +351,8 @@ export async function loadLibraryCourse(
       locale: manifest.locale ?? '',
       technicalContext: manifest.technicalContext ?? null,
       provenance: manifest.provenance ?? null,
+      ...(manifest.learnerBackground === undefined ? {} : { learnerBackground: manifest.learnerBackground }),
+      ...(manifest.teachingPreferences === undefined ? {} : { teachingPreferences: manifest.teachingPreferences }),
       lessons,
     },
     issues: [],
