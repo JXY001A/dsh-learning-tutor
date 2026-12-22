@@ -21,6 +21,7 @@ interface TopbarProps {
   onBackToCatalog: () => void
   onOpenLesson: (id: string) => void
   onChangeView: (view: ReadingView) => void
+  onOpenNotes: () => void
 }
 
 const VIEW_TABS: { value: ReadingView; icon: 'book' | 'code' | 'split'; label: string }[] = [
@@ -78,6 +79,10 @@ export function Topbar(props: TopbarProps) {
           <span className="lr-workspaceTitle">{t('library.brand')}</span>
         </div>
         <div className="lr-topbarRight">
+          <button type="button" className="lr-secondaryBtn lr-topbarNotes" aria-label={t('notes.entry')} title={t('notes.entry')} onClick={props.onOpenNotes}>
+            <Icon name="note" size={15} />
+            <span>{t('notes.entry')}</span>
+          </button>
           <button type="button" className="lr-secondaryBtn lr-topbarImport" aria-label={t('import.action')} onClick={() => store.getState().openImport()}>
             <Icon name="folder" size={15} />
             <span>{t('import.action')}</span>
@@ -206,6 +211,10 @@ export function Topbar(props: TopbarProps) {
       </Tabs.Root>
 
       <div className="lr-topbarRight">
+        <button type="button" className="lr-secondaryBtn lr-topbarNotes" aria-label={t('notes.entry')} title={t('notes.entry')} onClick={props.onOpenNotes}>
+          <Icon name="note" size={15} />
+          <span>{t('notes.entry')}</span>
+        </button>
         {refresh}
       </div>
     </header>

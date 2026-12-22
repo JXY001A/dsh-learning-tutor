@@ -10,6 +10,12 @@ export const LIBRARY_ROUTE = '/dsh-learning-tutor/library.json'
 /** Lightweight content-version route used by on-demand polling. */
 export const LIBRARY_VERSION_ROUTE = '/dsh-learning-tutor/library/version'
 
+/** Authenticated GET route listing and searching the profile's personal notes. */
+export const NOTES_ROUTE = '/dsh-learning-tutor/notes.json'
+
+/** Authenticated POST route for owner-only personal note create/update/delete actions. */
+export const NOTES_MUTATE_ROUTE = '/dsh-learning-tutor/notes'
+
 /** Authenticated preview of the legacy numbered desktop course directory. */
 export const IMPORT_PREVIEW_ROUTE = '/dsh-learning-tutor/import/preview'
 

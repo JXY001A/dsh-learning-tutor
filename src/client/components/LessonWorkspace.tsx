@@ -1,5 +1,6 @@
 import { useInlineSelection } from '@/client/lib/inline-selection'
 import { ReadingNotes } from './ReadingNotes'
+import { NotesCenter, type NotesContext } from '@/client/components/NotesCenter'
 import { loadDiagnosticsCached, retryProfileIdentity } from '@/client/lib/diagnostics-cache'
 import { selectionAnchorFromRange } from '@/client/lib/tutor-placement'
 import { normalizeSelectionSearch, rangeFromReadableText, readableTextFromRange } from '@/client/lib/selection-text'
@@ -30,6 +31,7 @@ import { useT } from '@/client/i18n/context'
 import { copyText } from '@/client/lib/clipboard'
 import { cx } from '@/client/lib/cx'
 import { loadLibrary, toLoadError } from '@/client/lib/lessons'
+import { createNote } from '@/client/lib/notes'
 import { recordReading } from '@/client/lib/reading-record'
 import { collectHeadings, tocFromHeadings } from '@/client/lib/markdown'
 import {
@@ -77,7 +79,7 @@ import type {
   TutorStopResult,
   ViewMode,
 } from '@/client/types'
-import type { LessonCodeFile, LibraryLesson } from '@/shared/types'
+import type { LessonCodeFile, LibraryLesson, NoteSource } from '@/shared/types'
 
 const ARTICLE_ID_PREFIX = 'lr-h'
 const EMPTY_INPUT_SNAPSHOT: InputSnapshot = { phase: 'plain', draft: '', attachmentIds: [] }
@@ -202,6 +204,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const firstPreviewDraftId = useWorkspace(state => state.firstPreviewDraftId)
   const view = useWorkspace(state => state.view)
   const aiOpen = useWorkspace(state => state.aiOpen)
+  const notesOpen = useWorkspace(state => state.notesOpen)
   const aiInput = useWorkspace(state => state.aiInput)
   const aiQuote = useWorkspace(state => state.aiQuote)
   const ask = useWorkspace(state => state.ask)
@@ -217,6 +220,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const pendingHeadingJump = useRef<PendingHeadingJump | null>(null)
   const scrollPositions = useRef<Record<string, number>>({})
   const submitLock = useRef(false)
+  const noteCaptureRef = useRef(false)
   const askRangeRef = useRef<Range | null>(null)
   const selectionCaptureFrameRef = useRef(0)
   const pendingQuoteRangeRef = useRef<Range | null>(null)
@@ -1044,6 +1048,47 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     sendAsk(selected.text, selected.heading, t('ask.intentPrompt.' + intent), info)
   }
 
+  const captureNote = () => {
+    const selected = store.getState().ask
+    if (selected === null || lesson === null || noteCaptureRef.current) return
+    noteCaptureRef.current = true
+    const file = selected.source === 'code' && selected.fileIndex !== null ? lesson.code[selected.fileIndex] : undefined
+    const source: NoteSource = {
+      kind: 'selection',
+      sourceType: selected.source,
+      quote: selected.text,
+      ...(selected.heading !== '' ? { heading: selected.heading } : {}),
+      ...(selected.headingId !== '' ? { headingId: selected.headingId } : {}),
+      ...(selected.lineStart !== null ? { lineStart: selected.lineStart } : {}),
+      ...(selected.lineEnd !== null ? { lineEnd: selected.lineEnd } : {}),
+      ...(selected.fileIndex !== null ? { fileIndex: selected.fileIndex } : {}),
+      ...(file !== undefined ? { fileName: file.name } : {}),
+    }
+    const rawTitle = selected.heading.trim() !== ''
+      ? selected.heading.trim()
+      : (lesson.title.trim() !== '' ? lesson.title.trim() : t('notes.captureDefaultTitle'))
+    const titleChars = Array.from(rawTitle)
+    const title = titleChars.length > 80 ? titleChars.slice(0, 80).join('') + '…' : rawTitle
+    const course = courses.find(item => item.id === lesson.courseId)
+    const input = {
+      title,
+      body: selected.text,
+      courseId: lesson.courseId,
+      ...(course !== undefined && course.title.trim() !== '' ? { courseTitle: course.title } : {}),
+      lessonId: lesson.id,
+      lessonTitle: lesson.title,
+      source,
+    }
+    void createNote(input).then(() => {
+      store.getState().setAsk(null)
+      store.getState().showNotice(t('notes.captured'), 'success')
+    }, (error: unknown) => {
+      store.getState().showNotice(t('notes.captureFailed', { message: error instanceof Error ? error.message : String(error) }), 'error')
+    }).finally(() => {
+      noteCaptureRef.current = false
+    })
+  }
+
   const askWholeFile = (file: LessonCodeFile, index: number) => {
     const info: SendInfo = {
       text: file.content,
@@ -1459,10 +1504,22 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
         onBackToCatalog={showCatalog}
         onOpenLesson={openLesson}
         onChangeView={changeView}
+        onOpenNotes={() => store.getState().openNotes()}
       /> : null}
       {body}
+      {notesOpen ? (
+        <NotesCenter
+          context={lesson === null ? null : {
+            courseId: lesson.courseId,
+            courseTitle: activeCourseTitle,
+            lessonId: lesson.id,
+            lessonTitle: lesson.title,
+          } satisfies NotesContext}
+          onClose={() => store.getState().closeNotes()}
+        />
+      ) : null}
       <div ref={locateGlowRef} className="lr-glowLayer" aria-hidden="true" />
-      <SelectionToolbar ask={ask} onAsk={askTutor} onIntent={askIntent} onCopy={onCopySelection} />
+      <SelectionToolbar ask={ask} onAsk={askTutor} onIntent={askIntent} onCopy={onCopySelection} onSaveNote={captureNote} />
       {notice === null ? null : (
         <div className={cx('lr-notice', notice.tone === 'error' && 'is-error')} role="status">
           {notice.message}

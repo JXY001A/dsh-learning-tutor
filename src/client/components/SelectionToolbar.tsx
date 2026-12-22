@@ -5,7 +5,7 @@ import type { TextSelection } from '@/client/types'
 
 export type AskIntent = 'explain' | 'example' | 'deeper' | 'codeExplain' | 'codeLines' | 'codeWhy'
 
-export function SelectionToolbar(props: { ask: TextSelection | null; onAsk: () => void; onIntent: (intent: AskIntent) => void; onCopy: (event: MouseEvent<HTMLButtonElement>) => Promise<boolean> }) {
+export function SelectionToolbar(props: { ask: TextSelection | null; onAsk: () => void; onIntent: (intent: AskIntent) => void; onCopy: (event: MouseEvent<HTMLButtonElement>) => Promise<boolean>; onSaveNote: () => void }) {
   const t = useT()
   const ask = props.ask
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
@@ -23,6 +23,10 @@ export function SelectionToolbar(props: { ask: TextSelection | null; onAsk: () =
       {intents.map(intent => <button key={intent} type="button" className="lr-selIntentBtn" onClick={() => props.onIntent(intent)}>{t('ask.intent.' + intent)}</button>)}
       <span className="lr-selDivider" />
       <button type="button" className="lr-selAskBtn" onClick={props.onAsk}><Icon name="spark" size={15} /><span>{t('ask.label')}</span></button>
+      <button type="button" className="lr-selNoteBtn" aria-label={t('notes.capture')} title={t('notes.captureTitle')} onClick={props.onSaveNote}>
+        <Icon name="note" size={15} />
+        <span>{t('notes.capture')}</span>
+      </button>
       <button type="button" className={'lr-selCopyBtn' + (copyState === 'copied' ? ' is-copied' : copyState === 'failed' ? ' is-failed' : '')} onClick={event => { void handleCopy(event) }}>
         <Icon name={copyState === 'copied' ? 'check' : 'copy'} size={15} />
         <span aria-live="polite">{copyState === 'copied' ? t('code.copied') : copyState === 'failed' ? t('code.copyFailedRetry') : t('code.copy')}</span>

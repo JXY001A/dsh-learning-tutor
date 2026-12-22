@@ -366,3 +366,61 @@ export interface CourseDraftSnapshot {
   drafts: CourseDraftView[]
   draftCourses: LibraryCourse[]
 }
+
+/** Where a captured note excerpt came from inside a lesson. */
+export interface NoteSource {
+  kind: 'selection'
+  sourceType: 'readme' | 'code'
+  quote: string
+  heading?: string
+  headingId?: string
+  lineStart?: number | null
+  lineEnd?: number | null
+  fileIndex?: number | null
+  fileName?: string
+}
+
+/** One personal note stored in the Host profile data directory, separate from courses. */
+export interface PersonalNote {
+  schemaVersion: 1
+  id: string
+  title: string
+  body: string
+  /** Optional association with a course or lesson at capture time. */
+  courseId?: string
+  lessonId?: string
+  courseTitle?: string
+  lessonTitle?: string
+  source?: NoteSource
+  createdAt: string
+  updatedAt: string
+  revision: number
+}
+
+/** Response of the personal notes list/search route. */
+export interface NotesSnapshot {
+  notes: PersonalNote[]
+  fetchedAt: string
+  warnings: string[]
+}
+
+export interface NoteCreateInput {
+  title: string
+  body?: string
+  courseId?: string
+  lessonId?: string
+  courseTitle?: string
+  lessonTitle?: string
+  source?: NoteSource
+}
+
+/** Fields omitted stay unchanged; null clears an optional association or source. */
+export interface NoteUpdateInput {
+  title?: string
+  body?: string
+  courseId?: string | null
+  lessonId?: string | null
+  courseTitle?: string | null
+  lessonTitle?: string | null
+  source?: NoteSource | null
+}

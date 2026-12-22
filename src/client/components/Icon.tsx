@@ -10,9 +10,12 @@ import folder from '@material-symbols/svg-400/outlined/folder.svg?raw'
 import forum from '@material-symbols/svg-400/outlined/forum.svg?raw'
 import keyboardArrowDown from '@material-symbols/svg-400/outlined/keyboard_arrow_down.svg?raw'
 import lock from '@material-symbols/svg-400/outlined/lock.svg?raw'
+import editNote from '@material-symbols/svg-400/outlined/edit_note.svg?raw'
 import menuBook from '@material-symbols/svg-400/outlined/menu_book.svg?raw'
 import myLocation from '@material-symbols/svg-400/outlined/my_location.svg?raw'
+import noteAdd from '@material-symbols/svg-400/outlined/note_add.svg?raw'
 import refresh from '@material-symbols/svg-400/outlined/refresh.svg?raw'
+import search from '@material-symbols/svg-400/outlined/search.svg?raw'
 import send from '@material-symbols/svg-400/outlined/send.svg?raw'
 import toc from '@material-symbols/svg-400/outlined/toc.svg?raw'
 import verticalSplit from '@material-symbols/svg-400/outlined/vertical_split.svg?raw'
@@ -37,6 +40,9 @@ const ICONS = {
   file: description,
   folder,
   locate: myLocation,
+  note: editNote,
+  noteAdd,
+  search,
 } as const
 
 export type IconName = keyof typeof ICONS

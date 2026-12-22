@@ -25,6 +25,8 @@ import {
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
   LIBRARY_VERSION_ROUTE,
+  NOTES_MUTATE_ROUTE,
+  NOTES_ROUTE,
   PACKAGE_NAME,
   PLUGIN_VERSION,
 } from '../shared/constants.js'
@@ -51,6 +53,14 @@ import {
 import { registerCourseAuthor, type CourseAuthorRegistrationContext } from './course-author.js'
 import { libraryVersion, resolveLibraryRoot, type ProfileLocation } from './library.js'
 import { resolveLessonsDir } from './lessons.js'
+import {
+  NOTES_BODY_LIMIT_BYTES as NOTES_REQUEST_LIMIT_BYTES,
+  NotesError,
+  createNote,
+  deleteNote,
+  listNotes,
+  updateNote,
+} from './notes.js'
 
 export { collectLessons, resolveLessonsDir, titleOf, summaryOf } from './lessons.js'
 export { libraryVersion, readLibrary, resolveLibraryRoot } from './library.js'
@@ -134,13 +144,13 @@ function sendJson(res: ServerResponse, status: number, value: unknown): void {
   res.end(body)
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage, maxBytes: number = BODY_LIMIT_BYTES): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array)
     size += buffer.length
-    if (size > BODY_LIMIT_BYTES) throw new Error('request body is too large')
+    if (size > maxBytes) throw new Error('request body is too large')
     chunks.push(buffer)
   }
   const text = Buffer.concat(chunks).toString('utf8').trim()
@@ -207,6 +217,61 @@ export function apply(ctx: HostContext): void {
             return jsonResponse(200, { version: await libraryVersion(libraryRoot()) })
           } catch (error) {
             return jsonResponse(500, failure(error, 'library-unavailable'))
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: NOTES_ROUTE,
+        auth: 'required',
+        async resource(request) {
+          try {
+            const query = new URL(request.url).searchParams.get('q') ?? ''
+            return jsonResponse(200, await listNotes(libraryRoot(), query))
+          } catch (error) {
+            return jsonResponse(500, failure(error, 'notes-unavailable'))
+          }
+        },
+      }),
+      ctx.webServer.register({
+        kind: 'exact',
+        path: NOTES_MUTATE_ROUTE,
+        auth: 'required',
+        async handler(req, res, peer) {
+          if (req.method !== 'POST') {
+            res.setHeader('allow', 'POST')
+            sendJson(res, 405, { error: 'method-not-allowed' })
+            return
+          }
+          if (!isOwnerPeer(peer)) {
+            sendJson(res, 403, { error: 'owner-required', message: 'Only the owner of this DSH profile may change personal notes.' })
+            return
+          }
+          let body: Record<string, unknown> | null
+          try {
+            body = bodyRecord(await readJsonBody(req, NOTES_REQUEST_LIMIT_BYTES))
+          } catch (error) {
+            sendJson(res, 400, { error: 'invalid-request-body', message: messageOf(error) })
+            return
+          }
+          if (body === null) {
+            sendJson(res, 400, { error: 'invalid-request', message: 'note action body must be an object.' })
+            return
+          }
+          try {
+            if (body.action === 'create') {
+              sendJson(res, 200, { note: await createNote(libraryRoot(), body) })
+            } else if (body.action === 'update') {
+              sendJson(res, 200, { note: await updateNote(libraryRoot(), body) })
+            } else if (body.action === 'delete') {
+              sendJson(res, 200, { deleted: await deleteNote(libraryRoot(), body) })
+            } else {
+              sendJson(res, 400, { error: 'invalid-action', code: 'invalid-action', message: 'action must be create, update or delete.' })
+            }
+          } catch (error) {
+            const status = error instanceof NotesError ? error.status : 500
+            const code = error instanceof NotesError ? error.code : errorCodeOf(error, 'note-action-failed')
+            sendJson(res, status, { error: code, code, message: diagnosticOf(error) })
           }
         },
       }),

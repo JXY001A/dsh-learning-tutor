@@ -22,6 +22,8 @@ import {
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
   LIBRARY_VERSION_ROUTE,
+  NOTES_MUTATE_ROUTE,
+  NOTES_ROUTE,
 } from '../../src/shared/constants.js'
 import { apply } from '../../src/host/index.js'
 import { readLibrary } from '../../src/host/library.js'
@@ -127,6 +129,8 @@ describe('Host routes', () => {
       [
         LIBRARY_ROUTE,
         LIBRARY_VERSION_ROUTE,
+        NOTES_ROUTE,
+        NOTES_MUTATE_ROUTE,
         IMPORT_PREVIEW_ROUTE,
         IMPORT_ROUTE,
         AUTHOR_CONFIRM_ROUTE,
@@ -149,6 +153,10 @@ describe('Host routes', () => {
     }
     expect(route(LIBRARY_ROUTE).resource).toBeTypeOf('function')
     expect(route(LIBRARY_ROUTE).handler).toBeUndefined()
+    expect(route(NOTES_ROUTE).resource).toBeTypeOf('function')
+    expect(route(NOTES_ROUTE).handler).toBeUndefined()
+    expect(route(NOTES_MUTATE_ROUTE).handler).toBeTypeOf('function')
+    expect(route(NOTES_MUTATE_ROUTE).resource).toBeUndefined()
     expect(route(IMPORT_ROUTE).handler).toBeTypeOf('function')
     expect(route(IMPORT_ROUTE).resource).toBeUndefined()
     expect(route(AUTHOR_CONFIRM_ROUTE).handler).toBeTypeOf('function')

@@ -30,6 +30,7 @@ export interface WorkspaceState {
   splitRatio: number
   tocBeforeAi: boolean
   goalDraft: string
+  notesOpen: boolean
   libraryTab: LibraryTab
   outlineDraftId: string | null
   firstPreviewDraftId: string | null
@@ -64,6 +65,8 @@ export interface WorkspaceState {
   closeFirstPreview: () => void
   openImport: () => void
   closeImport: () => void
+  openNotes: () => void
+  closeNotes: () => void
 }
 
 export const initialWorkspaceState = {
@@ -83,6 +86,7 @@ export const initialWorkspaceState = {
   splitRatio: 0.5,
   tocBeforeAi: false,
   goalDraft: '',
+  notesOpen: false,
   libraryTab: 'all' as LibraryTab,
   outlineDraftId: null as string | null,
   firstPreviewDraftId: null as string | null,
@@ -105,6 +109,7 @@ export function createWorkspaceStore(initial: Partial<Pick<WorkspaceState, 'spli
     loadFailure: (error) => set({ load: { status: 'error', error } }),
     openLesson: (id, preserveTutorDraft = false) => set(state => ({
       lessonId: id,
+      notesOpen: false,
       outlineDraftId: null,
       firstPreviewDraftId: null,
       view: 'readme',
@@ -118,7 +123,7 @@ export function createWorkspaceStore(initial: Partial<Pick<WorkspaceState, 'spli
       aiInput: preserveTutorDraft ? state.aiInput : '',
       tocBeforeAi: state.aiOpen ? false : state.tocBeforeAi,
     })),
-    showCatalog: () => set({ view: 'catalog', ask: null, tutorAnchor: null }),
+    showCatalog: () => set({ view: 'catalog', notesOpen: false, ask: null, tutorAnchor: null }),
     changeView: (next) => set(state => ({
       view: next,
       ask: null,
@@ -158,6 +163,8 @@ export function createWorkspaceStore(initial: Partial<Pick<WorkspaceState, 'spli
     closeFirstPreview: () => set({ firstPreviewDraftId: null }),
     openImport: () => set({ importOpen: true }),
     closeImport: () => set({ importOpen: false }),
+    openNotes: () => set({ notesOpen: true, ask: null, tutorAnchor: null }),
+    closeNotes: () => set({ notesOpen: false }),
   }))
 }
 

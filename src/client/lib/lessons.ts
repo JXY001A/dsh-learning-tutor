@@ -30,7 +30,7 @@ interface DshTransportGlobal {
 }
 
 /** Resolve an authenticated same-origin route for web and desktop carriers. */
-function routeUrl(route: string): string {
+export function routeUrl(route: string): string {
   try {
     const location = globalThis.location
     if (location && (location.protocol === 'http:' || location.protocol === 'https:')) {

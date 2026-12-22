@@ -37,6 +37,7 @@
 - **阅读工作台**：52px 顶栏、可折叠章节目录、Markdown 讲义、参考代码、可拖动分屏对照。
 - **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把带局部上下文的引用与问题送入该课程独立的 `learning-tutor` 会话。
 - **AI 助教抽屉**：展示该课程独立学习会话的历史、流式回答与追问；首次真正发送时才创建会话，全宽与右栏共用同一映射。局部上下文有字符预算，不注入整篇讲义、Handoff 或课程作者历史。
+- **个人笔记（MVP）**：顶栏「笔记」打开独立笔记中心，支持新建、编辑、列表、搜索和删除；在讲义或代码中划选文字后可点「记到笔记」把选中文本连同课程 / 课时 / 章节 / 行号来源保存为笔记。笔记由 Host 持久化到当前 profile 的独立 `notes/` 目录，不修改课程源文件。
 - **主题**：跟随 DSH 的浅色 / 深色主题信号，不改宿主主题。
 - **Markdown / 数学**：GFM 表格、任务列表、代码块、表格、引用、`<details>` 折叠块、行内公式和块级公式；公式由 KaTeX 渲染。
 
@@ -122,6 +123,7 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 2. 在学习库首页选择课程和课时，或从右侧栏的 **学习教程** 标签页进入。
 3. 选中讲义文字或代码，点击浮出的 **问助教**；问题会进入该课程独立的 `learning-tutor` 会话，由助教结合当前课程局部上下文回答。
 4. 在讲义右侧打开 **AI 助教** 抽屉，可以恢复该课程已有学习对话并继续追问；右栏与全宽入口共用同一学习会话。
+5. 选中讲义或代码文字后点击工具栏的 **记到笔记**，或在顶栏点 **笔记** 打开笔记中心新建 / 搜索 / 编辑 / 删除个人笔记；从课时打开笔记中心新建的笔记可选择关联当前课时。
 
 全宽学习页和右侧栏标签共用同一个 `LessonReader`。全宽页通过当前选中的 DSH 会话桥接 `useChat` / `useInput` / `inputActions`，所以两种入口都能向真实会话提问。
 
@@ -158,6 +160,7 @@ src/
     import-legacy.ts       旧版目录识别、预览、复制导入
     lessons.ts             旧版编号目录读取器（仅导入预览时使用）
     author.ts              M1.1 草稿状态机、校验、文件结构与首课预览视图
+    notes.ts               个人笔记文件存储、搜索、revision 校验与原子写入
     course-author.ts       course_* 工具与 runtime Skill 注册
   shared/
     constants.ts           包名、路由、slot id、助教标记
@@ -165,11 +168,11 @@ src/
   client/
     main.ts                __ModuleLoader__ 的 apply / inject 导出
     apply.ts               locale、样式、左侧栏、main 与右侧栏注册
-    components/            Topbar / Catalog / AuthorDrafts / LessonMarkdown / CodePanel / TutorDrawer...
+    components/            Topbar / Catalog / AuthorDrafts / LessonMarkdown / CodePanel / TutorDrawer / NotesCenter...
     store/                 Zustand workspace store 与 context
-    lib/                   Markdown、tutor prompt、clipboard、selection 工具
+    lib/                   Markdown、tutor prompt、clipboard、selection 工具、notes API
     i18n/                  注册用的中英文字典与 React context
-    styles/                tokens / shell / markdown / tutor / responsive
+    styles/                tokens / shell / markdown / tutor / responsive / notes
 tests/
   host/                    Host 路由与课程读取测试
   client/                  Markdown、tutor、store 与 DOM 交互测试
@@ -205,14 +208,16 @@ icon.svg                   插件图标
 
 ## 数据与隐私
 
+- 个人笔记由 Host 写入 `$DSH_HOME/data/learning-tutor/<profileName>/notes/<noteId>.json`（与 `courses/` 同属 profile 学习库根目录但互不读写），按 profile 隔离；不写入课程源文件，插件更新不会清空笔记。每条笔记含 `schemaVersion: 1`、revision 与可选 `courseId`/`lessonId`/`source` 元数据；编辑与删除必须带 `expectedRevision`，冲突返回 409。
 - 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。阅读记录（仅正式课程实际打开过的课时）保存在浏览器 localStorage 的 `dsh.learning-tutor.reading.v1`，按 profileKey 隔离，供「继续学习」使用，不上传。课程创建待恢复状态保存在 localStorage 的 `dsh.learning-tutor.goalStart.v1`（按 profileKey 隔离，只含目标/偏好/请求与 session 标识，不含模型输出）；Host 幂等账本位于 `<library>/.author-start-requests/`，不进入 `courses/`。
 - 旧版目录（默认 `~/Desktop/learn-embedding`）只在用户点「导入旧版课程」时读取并预览；导入是复制，不修改原目录。
-- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1 的 owner-only POST `/dsh-learning-tutor/author/start`（从学习库首页目标创建课程作者会话；要求 `clientRequestId`，同 profile 幂等去重）、`/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`、`/author/generate-remaining`、`/author/publish`（保存必须 `confirm:true`），以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。`/author/continue` 会按草稿阶段续跑第一课或剩余课程；`/author/rebind` 也适用于两个阶段。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
+- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`、GET `/dsh-learning-tutor/notes.json`（支持 `q` 搜索）、POST `/dsh-learning-tutor/notes`（仅 owner Peer：`action` 为 `create` / `update` / `delete`），POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1 的 owner-only POST `/dsh-learning-tutor/author/start`（从学习库首页目标创建课程作者会话；要求 `clientRequestId`，同 profile 幂等去重）、`/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`、`/author/generate-remaining`、`/author/publish`（保存必须 `confirm:true`），以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。`/author/continue` 会按草稿阶段续跑第一课或剩余课程；`/author/rebind` 也适用于两个阶段。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
 - AI 面板使用独立 `learning-tutor` 会话（不是当前主会话）：按 `profileKey::courseId` 映射，首次发送时懒创建，切换/返回课程恢复原学习对话；不向主会话或课程作者会话发送学习问题，也不调用额外模型。
 - 每个提问带 `【学习教程助教】` 标记与预算化局部上下文（当前章节/所选段落/函数定义等）；AI 抽屉仅展示该独立学习会话的线程。取消/停止只对 plugins 独占且可证明归属的生成会话生效，否则安全暂停。
 
 ## 行为说明与限制
 
+- 个人笔记 MVP 目前覆盖独立笔记中心和讲义 / 代码划选摘录；已有本地 `lr.notes.v1.*` 标注、助教回答一键转笔记、运行结果摘录、Markdown 预览 / 导出与整理复习稿尚未接入，留待后续。笔记搜索在客户端对当前 profile 已加载笔记做大小写不敏感匹配，Host 的 `GET /notes.json?q=` 同样支持搜索。
 - M1.2 支持已确认大纲 → 第一课预览 → 调整教学方式 → 顺序生成剩余课程草稿（逐课状态、停止/恢复、Host 有限重试）→ 只读 G0–G4 质量检查 → 完整草稿预览 → owner 保存到学习库。仍是草稿阶段的生成：没有 Mermaid 渲染、自动执行代码、独立模型审校、自动评分、已发布课程编辑/版本树、进度统计、后台队列或外部 ZIP 导入。保存后的课程是普通 Course Pack v1；再次生成同名课程会分配新课程 ID，不覆盖旧课程。教学方式反馈只固化风格约定并作用于之后生成的课时，不自动重写首课；如需重写首课需重新确认后重新生成草稿。「停止生成」使 Host 立即拒绝该任务后续提交，但不能撤回已进入 DSH 会话队列的模型调用，因此仍可能短暂看到会话继续输出后收到工具拒绝。同一绑定会话内的 transcript 还会累积历史工具响应；Host 只能控制自己返回的紧凑上下文（大纲、当前课目标、风格约定、相关 handoff），不能隔离 DSH 自身的会话历史，显式「新建会话继续」可切换到干净会话。离开页面后草稿和已完成课时会保留；重新加载可读取。生成活跃时只轮询轻量 `/author/status`，版本变化后才拉取草稿快照，不重读正式课程。失败时可用「继续生成」续跑当前阶段，或用「新建会话继续」让 Host 在用户主动点击后创建新的 Course Author 会话；已生成课时不丢失，旧 requestId/attemptId 的迟到提交仍被拒绝。
 - 学习库只读取已校验的 Course Pack v1；单门课程损坏会被隔离为警告，其余课程仍可阅读。
 - 发问前检查 DSH 输入状态：必须处于可输入状态、无草稿、无附件；否则提示，不覆盖用户草稿。引用通过 DSH 原有输入动作发送，有提交锁避免重复发送。
