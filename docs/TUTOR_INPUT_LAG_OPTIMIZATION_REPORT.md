@@ -40,3 +40,12 @@
 - 新增：`src/client/components/TutorComposer.tsx`、`src/client/lib/selection-guard.ts`
 - 修改：`src/client/components/TutorDrawer.tsx`、`src/client/components/TutorCatAvatar.tsx`、`src/client/lib/tutor-draft.ts`、`src/client/lib/inline-selection.ts`、`src/client/components/ReadingNotes.tsx`、`src/client/components/LessonWorkspace.tsx`、`src/client/styles/tutor.css`
 - 测试/基准：`tests/client/tutor-input-render.test.tsx`、`scripts/m3-input-perf-check.mjs`
+
+## 5. 追加根因：标注高亮 + 猫咪 SVG 无限动画导致整页每帧重绘
+
+在真实 DSH 进一步排查发现：右侧课程页打开且有 8 条助教标注时，即使助教窗口关闭，DSH 渲染进程 CPU 仍持续约 32–41%、GPU 约 15–25%。
+
+- 隐藏全部标注后 CPU 降到约 9%；单独隐藏个人标注仍为约 39%，说明问题来自助教标注渲染路径与页面动画的组合。
+- 在隔离真实 Electron 中复制真实课程并注入 8 条标注后复现：渲染进程约 25–28% CPU；CDP trace 显示每秒约 60 次 PrePaint/Commit、132 次 Paint，整页（2560×1640）每帧重绘；当前唯一运行动画是猫咪 SVG `<g>` 的 `lr-cat-wink` 无限 `transform` 动画，同时页面存在 17 个 `::highlight(lr-saved-excerpt)` 范围。暂停该动画后 CPU 立即降到约 0%。
+- 修复：移除 `.lr-catBlink` 的静置循环眨眼动画和 `.lr-cat.is-thinking .lr-catHead` 的持续 SVG 位移动画，保留静态眼睛、happy/unread/thinking 状态类与其它一次性/HTML 动画；新增静态 CSS 回归测试 `keeps continuous SVG cat animations disabled to avoid document-wide repaints`。
+- 重载真实 DSH 插件后，在同一课程、8 条标注仍显示的情况下：渲染进程 CPU **0.0–0.3%**（原先 32–41%），输入卡顿的持续主线程占用已消除。

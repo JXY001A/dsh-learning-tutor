@@ -295,12 +295,10 @@ body .lr-tutorRobot, body[data-ds-dark-theme] .lr-tutorRobot { background:transp
 body[data-ds-dark-theme] .lr-tutorRobot:not(.is-open) .lr-cat { filter:invert(1) drop-shadow(0 4px 5px #00000030); }
 .lr-catHead, .lr-catBlink { transform-box:fill-box; transform-origin:center; }
 .lr-catEyes { transition:transform .105s ease-out; }
-.lr-catBlink { animation:lr-cat-wink 6.5s infinite; }
-@keyframes lr-cat-wink { 0%,47%,50%,100% { transform:scaleY(1); } 48.5% { transform:scaleY(.1); } }
+/* No continuous SVG transforms: even a small blinking <g> invalidates the whole document every frame,
+   which becomes very expensive on long articles with CSS highlights. */
 .lr-cat.is-happy .lr-catBlink { opacity:0; }
 .lr-cat.is-happy .lr-catHappy { opacity:1; }
-.lr-cat.is-thinking .lr-catHead { animation:lr-cat-ponder 1.7s ease-in-out infinite; }
-@keyframes lr-cat-ponder { 0%,100% { transform:rotate(-4deg); } 50% { transform:rotate(5deg) translateY(-1px); } }
 
 body .lr-tutor.lr-tutorBubble, body[data-ds-dark-theme] .lr-tutor.lr-tutorBubble {
   --chat-bg:#1b1c20; --chat-ink:#f4f5fa; --chat-dim:#a4a6af; --chat-line:#ffffff1f;
@@ -525,7 +523,7 @@ body .lr-tutor.lr-tutorBubble .lr-tutorResizeCorner:focus-visible::after { borde
   body .lr-tutor.lr-tutorBubble .lr-tutorDock { margin:6px 10px 10px; }
 }
 @media (prefers-reduced-motion:reduce) {
-  .lr-catBlink, .lr-cat.is-thinking .lr-catHead, .lr-tutorThinkingDots i, .lr-tutorDock.is-busy::before { animation:none!important; }
+  .lr-tutorThinkingDots i, .lr-tutorDock.is-busy::before { animation:none!important; }
   .lr-cat, .lr-catEyes, body .lr-tutor.lr-tutorBubble button, body .lr-tutor.lr-tutorBubble .lr-tutorDock { transition:none!important; }
   .lr-tutorRobot:not(.is-open):hover .lr-cat { transform:none; }
 }

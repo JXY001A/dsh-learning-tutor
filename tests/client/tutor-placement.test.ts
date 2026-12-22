@@ -170,6 +170,12 @@ describe('tutor bubble placement', () => {
     expect(outsideComments).toMatch(/(?:^|\})\s*\.lr-tutorRobot\s*\{[^}]*position\s*:\s*absolute/)
   })
 
+  it('keeps continuous SVG cat animations disabled to avoid document-wide repaints', () => {
+    const css = readFileSync(new URL('../../src/client/styles/tutor.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(css).not.toMatch(/\.lr-catBlink\s*\{[^}]*animation\s*:/)
+    expect(css).not.toMatch(/\.lr-cat\.is-thinking\s+\.lr-catHead\s*\{[^}]*animation\s*:/)
+  })
+
   it('drags the open tutor bubble by its top-left, removes bottom anchoring and keeps its rendered size inside the viewport', () => {
     const base = placeTutorBubble({ anchor: null, viewport })
     const size = { width: 400, height: 500 }
