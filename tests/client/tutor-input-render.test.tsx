@@ -34,6 +34,7 @@ beforeAll(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
   Element.prototype.scrollIntoView = vi.fn()
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) as unknown as typeof window.matchMedia
+  vi.stubGlobal('CSS', { supports: (property: string, value: string) => property === 'field-sizing' && value === 'content' })
 })
 
 afterEach(() => {
@@ -75,5 +76,36 @@ describe('tutor composer input isolation', () => {
     expect(textarea.value).toBe('写下第二个问题')
     expect(lessonMarkdownRenders.count).toBe(baseline)
     expect(screen.getByRole('button', { name: t('ai.send') }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('does not read layout or re-render non-input subtrees on each keystroke', async () => {
+    await renderOpenedLesson()
+    fireEvent.click(screen.getByRole('button', { name: t('ai.toggle') }))
+    const textarea = await screen.findByRole('textbox', { name: t('ai.inputLabel') }) as HTMLTextAreaElement
+    await waitFor(() => expect(document.querySelector('.lr-tutorTextarea')).not.toBeNull())
+    await new Promise(resolve => setTimeout(resolve, 850))
+
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect')
+    const originalScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollHeight')
+      ?? Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')
+    const scrollReads = vi.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+      configurable: true,
+      get() { scrollReads(); return originalScroll?.get?.call(this) ?? 0 },
+    })
+    try {
+      const markdownBaseline = lessonMarkdownRenders.count
+      const rectBaseline = rectSpy.mock.calls.length
+      fireEvent.change(textarea, { target: { value: '第一段输入' } })
+      fireEvent.change(textarea, { target: { value: '第二段输入，继续追问' } })
+      expect(textarea.value).toBe('第二段输入，继续追问')
+      expect(rectSpy.mock.calls.length).toBe(rectBaseline)
+      expect(scrollReads).not.toHaveBeenCalled()
+      expect(lessonMarkdownRenders.count).toBe(markdownBaseline)
+    } finally {
+      rectSpy.mockRestore()
+      if (originalScroll !== undefined) Object.defineProperty(HTMLElement.prototype, 'scrollHeight', originalScroll)
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight
+    }
   })
 })

@@ -105,6 +105,20 @@ try {
 
   await evaluate("document.querySelector('.lr-tutorTextarea').focus()")
   await evaluate(`(() => {
+    window.__inputLayout = { rectCalls: 0, scrollHeightReads: 0, mutations: 0 }
+    window.__origRect = Element.prototype.getBoundingClientRect
+    Element.prototype.getBoundingClientRect = function () { window.__inputLayout.rectCalls += 1; return window.__origRect.call(this) }
+    window.__origScrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')
+    Object.defineProperty(Element.prototype, 'scrollHeight', {
+      configurable: true,
+      get() { window.__inputLayout.scrollHeightReads += 1; return window.__origScrollHeight?.get?.call(this) ?? 0 },
+    })
+    const area = document.querySelector('.lr-tutorTextarea')
+    window.__inputMutations = new MutationObserver(records => { window.__inputLayout.mutations += records.length })
+    if (area) window.__inputMutations.observe(area, { attributes: true, childList: true, characterData: true, subtree: true })
+    return true
+  })()`)
+  await evaluate(`(() => {
     window.__inputLag = { frames: [], longtasks: [] }
     window.__inputLagStop = false
     let last = performance.now()
@@ -132,7 +146,14 @@ try {
   const ended = await evaluate('performance.now()')
   await send('Tracing.end')
   await Promise.race([traceDonePromise, sleep(3000)])
-  const raw = await evaluate(`(() => { window.__inputLagStop = true; window.__longTaskObserver.disconnect(); return { frames: window.__inputLag.frames, longtasks: window.__inputLag.longtasks, value: document.querySelector('.lr-tutorTextarea').value } })()`)
+  const raw = await evaluate(`(() => {
+    window.__inputLagStop = true
+    window.__longTaskObserver.disconnect()
+    window.__inputMutations.disconnect()
+    Element.prototype.getBoundingClientRect = window.__origRect
+    if (window.__origScrollHeight) Object.defineProperty(Element.prototype, 'scrollHeight', window.__origScrollHeight)
+    return { frames: window.__inputLag.frames, longtasks: window.__inputLag.longtasks, layout: window.__inputLayout, value: document.querySelector('.lr-tutorTextarea').value }
+  })()`)
   await sleep(200)
 
   const frames = raw.frames.slice(1).sort((a, b) => a - b)
@@ -152,6 +173,7 @@ try {
     longtaskTotalMs: round(raw.longtasks.reduce((a, b) => a + b.duration, 0)),
     longtaskMaxMs: round(raw.longtasks.reduce((a, b) => Math.max(a, b.duration), 0)),
     elapsedMs: round(ended - started),
+    layout: raw.layout,
     trace: summary(traceEvents),
   }
   const result = { label, timestamp: new Date().toISOString(), environment: { viewport: '1160x900', scenario: 'm3-bench', harness: 'Vite visual harness + Headless Chrome CDP (synthetic chat, no model calls)' }, counts, metrics, errors }

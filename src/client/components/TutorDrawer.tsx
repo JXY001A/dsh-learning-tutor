@@ -1,6 +1,6 @@
 import { AppendReadingNote, SaveReadingNote } from './ReadingNotes'
 import { TutorCatAvatar, type TutorCatState } from './TutorCatAvatar'
-import { referenceFromQuote } from '@/client/lib/annotation'
+import { TutorComposer } from './TutorComposer'
 import { notifyTutorLayout, onAnnotationLayout } from '@/client/lib/layout-events'
 import * as Dialog from '@radix-ui/react-dialog'
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
@@ -9,7 +9,7 @@ import { IconButton } from '@/client/components/IconButton'
 import { LessonMarkdown } from '@/client/components/LessonMarkdown'
 import { useT } from '@/client/i18n/context'
 import { copyText } from '@/client/lib/clipboard'
-import { compactTutorContext, quoteContextTitle, type TutorMessage, type TutorReference, type TutorThread } from '@/client/lib/tutor'
+import { compactTutorContext, type TutorMessage, type TutorReference, type TutorThread } from '@/client/lib/tutor'
 import {
   TUTOR_MIN_WIDTH,
   avoidRobotObstacles,
@@ -101,7 +101,7 @@ function catRobotMatrix(panel: HTMLElement, robot: MorphRect): string {
   return `matrix(${scale}, 0, 0, ${scale}, ${tx}, ${ty})`
 }
 
-interface TutorDrawerProps { onStop?: () => void; lesson: LibraryLesson | null; phase: string; busy?: boolean; thread: TutorThread; onSubmit: () => void; onLocate: (reference: TutorReference) => void; feedbacks?: TutorFeedback[]; onRetry?: () => void; onReleasePending?: () => void; getAnchor?: () => TutorAnchor | null; onComposerInput?: () => void; onComposerOpen?: () => void }
+interface TutorDrawerProps { onStop?: () => void; lesson: LibraryLesson | null; phase: string; busy?: boolean; thread: TutorThread; onSubmit: () => void; onLocate: (reference: TutorReference) => void; feedbacks?: TutorFeedback[]; onRetry?: () => void; onReleasePending?: () => void; getAnchor?: () => TutorAnchor | null; onComposerInput?: () => void; onComposerCommit?: () => void; onComposerOpen?: () => void }
 function fallbackViewport(): TutorRect {
   const width = typeof window === 'undefined' ? 1440 : (window.innerWidth || 1024)
   const height = typeof window === 'undefined' ? 900 : (window.innerHeight || 768)
@@ -205,8 +205,8 @@ const TutorStreamingAnswer = memo(function TutorStreamingAnswer({ streamingMarkd
 
 export function TutorDrawer(props: TutorDrawerProps) {
   const t = useT(); const store = useWorkspaceStore()
-  const aiOpen = useWorkspace(state => state.aiOpen); const aiQuote = useWorkspace(state => state.aiQuote); const aiInput = useWorkspace(state => state.aiInput)
-  const scrollerRef = useRef<HTMLDivElement>(null); const panelRef = useRef<HTMLDivElement>(null); const robotRef = useRef<HTMLDivElement>(null); const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const aiOpen = useWorkspace(state => state.aiOpen)
+  const scrollerRef = useRef<HTMLDivElement>(null); const panelRef = useRef<HTMLDivElement>(null); const robotRef = useRef<HTMLDivElement>(null)
   const lastUserKey = useRef<string | null>(null)
   const [away, setAway] = useState(false)
   const [transcriptReady, setTranscriptReady] = useState(false)
@@ -223,6 +223,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
   const [windowState, setWindowState] = useState<TutorWindowState>(() => createTutorWindowState(fallbackViewport()))
   const windowStateRef = useRef(windowState)
   const displayRobotRef = useRef<TutorWindowRobot>(windowState.robot)
+  const workbenchOriginRef = useRef({ left: 0, top: 0, scrollLeft: 0, scrollTop: 0 })
   const aiOpenRef = useRef(aiOpen); aiOpenRef.current = aiOpen
   const initializedRef = useRef(false)
   const prevOpenRef = useRef(aiOpen)
@@ -246,14 +247,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
   const tryStartOpeningMorphRef = useRef<() => boolean>(() => false)
   const robotHeadRef = useRef<SVGGElement>(null); const robotEyesRef = useRef<SVGGElement>(null)
   const headerHeadRef = useRef<SVGGElement>(null); const headerEyesRef = useRef<SVGGElement>(null)
-  const lesson = props.lesson; const quoteTitle = aiQuote?.source === 'code' && aiQuote.fileId ? quoteContextTitle({ ...aiQuote, heading: aiQuote.fileId }) : quoteContextTitle(aiQuote)
-  const composerReference: TutorReference | null = aiQuote === null || lesson === null ? null : (() => {
-    const base = referenceFromQuote(aiQuote)
-    if (base.fileId === null && base.source === 'code' && base.fileIndex !== null && aiQuote.lessonId === lesson.id) {
-      return { ...base, fileId: lesson.code[base.fileIndex]?.name ?? null }
-    }
-    return base
-  })()
+  const lesson = props.lesson
   const getAnchor = props.getAnchor
   const onComposerOpen = props.onComposerOpen
   const liveWindowState = windowStateRef.current
@@ -291,8 +285,9 @@ export function TutorDrawer(props: TutorDrawerProps) {
     const rect = host === undefined ? workbench?.getBoundingClientRect() ?? null : host.rect
     const scrollLeft = host === undefined ? workbench?.scrollLeft ?? 0 : host.scrollLeft
     const scrollTop = host === undefined ? workbench?.scrollTop ?? 0 : host.scrollTop
-    robot.style.left = `${robotState.left - (rect?.left ?? 0) + scrollLeft}px`
-    robot.style.top = `${robotState.top - (rect?.top ?? 0) + scrollTop}px`
+    workbenchOriginRef.current = { left: rect?.left ?? 0, top: rect?.top ?? 0, scrollLeft, scrollTop }
+    robot.style.left = `${robotState.left - workbenchOriginRef.current.left + scrollLeft}px`
+    robot.style.top = `${robotState.top - workbenchOriginRef.current.top + scrollTop}px`
     robot.style.width = `${robotState.size}px`
     robot.style.height = `${robotState.size}px`
     notifyTutorLayout()
@@ -866,17 +861,8 @@ export function TutorDrawer(props: TutorDrawerProps) {
     renderedScrollHeightRef.current = nextHeight
   }, [aiOpen, handoff, showTranscript, transcriptStart, props.thread.messages.length])
   useEffect(() => {
-    if (!aiOpen) return undefined
-    const frame = window.requestAnimationFrame(() => textareaRef.current?.focus())
-    return () => window.cancelAnimationFrame(frame)
-  }, [aiOpen, aiQuote])
-  useEffect(() => {
     if (aiOpen) onComposerOpen?.()
   }, [aiOpen, onComposerOpen])
-  useEffect(() => {
-    const area = textareaRef.current; if (area === null) return
-    area.style.height = 'auto'; area.style.height = Math.min(100, Math.max(43, area.scrollHeight)) + 'px'
-  }, [aiInput, aiOpen, effectiveWidth])
   useEffect(() => {
     const last = props.thread.messages[props.thread.messages.length - 1]
     if (last?.role === 'user' && lastUserKey.current !== last.key) {
@@ -896,6 +882,23 @@ export function TutorDrawer(props: TutorDrawerProps) {
     copyTimer.current = window.setTimeout(() => setCopyState(null), 1500)
     store.getState().showNotice(ok ? t('code.copied') : t('code.copyFailedRetry'), ok ? 'success' : 'error')
   }, [store, t])
+  const { onSubmit: onSubmitProp, onStop: onStopProp } = props
+  const composerSubmit = useCallback(() => {
+    suppressHappyRef.current = false
+    onSubmitProp()
+  }, [onSubmitProp])
+  const composerStop = useCallback(() => {
+    suppressHappyRef.current = true
+    onStopProp?.()
+  }, [onStopProp])
+  const returnLatest = useCallback(() => {
+    const node = scrollerRef.current
+    if (node) {
+      stickToBottom.current = true
+      node.scrollTop = node.scrollHeight
+      setAway(false)
+    }
+  }, [])
   if (lesson === null) return null
 
   const onBubbleDragStart = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -1032,19 +1035,6 @@ export function TutorDrawer(props: TutorDrawerProps) {
       viewport,
     ))
   }
-  const pending = props.feedbacks?.some(item => item.kind === 'pending') === true
-  const canSend = !running && !pending && aiInput.trim() !== ''
-  const canStop = running && props.onStop !== undefined
-  const send = () => {
-    if (!canSend || composingRef.current) return
-    suppressHappyRef.current = false
-    props.onSubmit()
-    textareaRef.current?.focus({ preventScroll: true })
-  }
-  const stop = () => {
-    suppressHappyRef.current = true
-    props.onStop?.()
-  }
   const toggleCollapse = () => {
     if (handoffRef.current) {
       handoffRef.current = false
@@ -1087,15 +1077,12 @@ export function TutorDrawer(props: TutorDrawerProps) {
     maxHeight: liveWindowState.bubble.height,
   }
   // The launcher is absolutely positioned inside the same .lr-workbench that owns reading.
-  // Convert viewport placement coordinates to local workbench coordinates; position:fixed inside
-  // the DSH pane did not paint at the same coordinates used by drag events.
-  const workbenchHost = robotRef.current?.closest<HTMLElement>('.lr-workbench')
-    ?? (typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('.lr-workbench'))
-  const workbenchRect = workbenchHost?.getBoundingClientRect()
+  // Layout effects keep the cached workbench origin fresh before paint, so render never forces layout.
+  const origin = workbenchOriginRef.current
   const displayRobot = displayRobotRef.current
   const robotStyle: CSSProperties = {
-    left: displayRobot.left - (workbenchRect?.left ?? 0) + (workbenchHost?.scrollLeft ?? 0),
-    top: displayRobot.top - (workbenchRect?.top ?? 0) + (workbenchHost?.scrollTop ?? 0),
+    left: displayRobot.left - origin.left + origin.scrollLeft,
+    top: displayRobot.top - origin.top + origin.scrollTop,
     width: displayRobot.size,
     height: displayRobot.size,
   }
@@ -1174,44 +1161,23 @@ export function TutorDrawer(props: TutorDrawerProps) {
               ) : null}
               {props.thread.streamingText === '' ? null : <TutorStreamingAnswer streamingMarkdown={streamingMarkdown} />}
             </div>
-            <div className={'lr-tutorDock' + (running ? ' is-busy' : '') + (hasError ? ' is-error' : '')}>
-              {(props.feedbacks ?? []).map(item => (
-                <div key={item.phase} className={'lr-tutorFeedback' + (item.kind === 'error' ? ' is-error' : '')} role={item.kind === 'error' ? 'alert' : 'status'}>
-                  <span className="lr-tutorFeedbackText">{item.message}</span>
-                  {item.kind === 'error' && props.onRetry !== undefined ? (
-                    <button type="button" className="lr-tutorFeedbackBtn" onClick={props.onRetry}>{item.phase === 'stop' ? t('ai.retryStop') : t('ai.retrySame')}</button>
-                  ) : null}
-                  {item.kind === 'pending' && item.recoverable === true && props.onReleasePending !== undefined ? (
-                    <button type="button" className="lr-tutorFeedbackBtn" onClick={props.onReleasePending}>{t('ai.releasePending')}</button>
-                  ) : null}
-                </div>
-              ))}
-              {away && <button type="button" className="lr-returnLatest" aria-label={t('ai.title') + ' ↓'} onClick={() => {
-                const node = scrollerRef.current
-                if (node) { stickToBottom.current = true; node.scrollTop = node.scrollHeight; setAway(false) }
-              }}>↓</button>}
-              {aiQuote === null ? null : (
-                <div className="lr-citation">
-                  <div className="lr-citationHead"><button type="button" className="lr-citationTitle" onClick={() => { if (composerReference !== null) handleLocate(composerReference) }} title={t('ai.locate')}>{quoteTitle}</button><button type="button" className="lr-citationClose" aria-label={t('ai.removeQuote')} title={t('ai.removeQuote')} onClick={() => store.getState().setAiQuote(null)}><Icon name="close" size={14} /></button></div>
-                  <div className={'lr-citationText' + (aiQuote.source === 'code' ? ' is-code' : '')} tabIndex={0} title={aiQuote.text}>{aiQuote.text}</div>
-                </div>
-              )}
-              <div className="lr-tutorComposer">
-                <textarea ref={textareaRef} className="lr-tutorTextarea" value={aiInput} rows={1} style={{ maxHeight: 100 }} placeholder={t('ai.placeholder')} aria-label={t('ai.inputLabel')} onChange={event => { props.onComposerInput?.(); store.getState().setAiInput(event.target.value) }} onCompositionStart={() => { composingRef.current = true }} onCompositionEnd={() => { composingRef.current = false }} onKeyDown={event => { if (composingRef.current || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return; if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send() } }} />
-                <div className="lr-tutorComposerFoot">
-                  <span className="lr-tutorHint" title={t('ai.enterHint')}>
-                    <Icon name="book" size={14} />
-                    {running ? <><span className="lr-tutorThinkingDots" aria-hidden="true"><i /><i /><i /></span>{t('ai.sending')}</> : t('ai.thisLesson')}
-                  </span>
-                  <button type="button" className="lr-sendBtn" onClick={canStop ? stop : send} disabled={!canStop && !canSend}
-                    aria-label={canStop ? t('draft.stop') : t('ai.send')} title={canStop ? t('draft.stop') : t('ai.send')}>
-                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      {canStop ? <rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" stroke="none" /> : <path d="M12 20V4M5 11l7-7 7 7" />}
-                    </svg>
-                  </button>
-                </div>
-              </div>
-            </div>
+            <TutorComposer
+              lesson={lesson}
+              running={running}
+              hasError={hasError}
+              away={away}
+              onReturnLatest={returnLatest}
+              feedbacks={props.feedbacks}
+              onRetry={props.onRetry}
+              onReleasePending={props.onReleasePending}
+              onLocate={handleLocate}
+              onComposerInput={props.onComposerInput}
+              onComposerCommit={props.onComposerCommit}
+              composingRef={composingRef}
+              effectiveWidth={effectiveWidth}
+              onSubmit={composerSubmit}
+              onStop={props.onStop === undefined ? undefined : composerStop}
+            />
           </div>
           </div>
           <div className="lr-tutorResizeNW" role="separator" aria-orientation="vertical" aria-label={t('ai.resizeTopLeft')} aria-valuenow={Math.round(effectiveWidth)} tabIndex={0} onPointerDown={onResizeStart('northwest')} onKeyDown={event => onResizeNWKeyDown(event)}>

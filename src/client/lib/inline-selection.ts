@@ -1,4 +1,5 @@
 import { useLayoutEffect, type RefObject } from 'react'
+import { isTypingInFormControl } from '@/client/lib/selection-guard'
 
 type Box = { left:number;right:number;top:number;bottom:number }
 // Merge only on the same visual line. Ignore inline element border boxes.
@@ -65,13 +66,17 @@ export function useInlineSelection(root:RefObject<HTMLElement|null>,quote:unknow
       }
     }
     function schedule(){if(alive&&!frame)frame=requestAnimationFrame(draw)}
+    function onSelectionChange(){
+      if(isTypingInFormControl())return
+      schedule()
+    }
     const observer=typeof ResizeObserver==='undefined'?null:new ResizeObserver(schedule)
     observer?.observe(host)
     host.querySelectorAll('.lr-article').forEach(el=>observer?.observe(el))
-    document.addEventListener('selectionchange',schedule)
+    document.addEventListener('selectionchange',onSelectionChange)
     window.addEventListener('resize',schedule)
     document.fonts?.ready.then(schedule)
     schedule()
-    return ()=>{alive=false;clear();cancelAnimationFrame(frame);observer?.disconnect();document.removeEventListener('selectionchange',schedule);window.removeEventListener('resize',schedule)}
+    return ()=>{alive=false;clear();cancelAnimationFrame(frame);observer?.disconnect();document.removeEventListener('selectionchange',onSelectionChange);window.removeEventListener('resize',schedule)}
   },[root,quote,view])
 }

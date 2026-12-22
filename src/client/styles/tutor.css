@@ -49,7 +49,7 @@
 .lr-citationClose:hover { color: var(--lr-text); }
 .lr-citationText { margin-top: 4px; color: var(--lr-muted); font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lr-tutorComposer { padding: 8px; border: 1px solid var(--lr-border); border-radius: 8px; background: var(--lr-surface2); }
-.lr-tutorTextarea { display: block; width: 100%; min-height: 36px; border: 0; outline: none; resize: none; background: transparent; padding: 0; color: var(--lr-text); font-family: var(--lr-font-body); font-size: 13px; line-height: 18px; }
+.lr-tutorTextarea { display: block; width: 100%; min-height: 36px; border: 0; outline: none; resize: none; background: transparent; padding: 0; color: var(--lr-text); font-family: var(--lr-font-body); font-size: 13px; line-height: 18px; field-sizing: content; overflow-y: auto; }
 .lr-tutorTextarea::placeholder { color: var(--lr-subtle); }
 .lr-tutorComposerFoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
 .lr-tutorHint { color: var(--lr-subtle); font-size: 12px; line-height: 18px; }
@@ -429,7 +429,7 @@ body .lr-tutor.lr-tutorBubble .lr-tutorComposer { background:none; padding:0; bo
 .lr-root .lr-tutor.lr-tutorBubble .lr-tutorTextarea:focus-visible {
   outline:none!important; box-shadow:none!important; border:0; background:none; color:#f4f5fa;
   font:inherit; font-size:14px; line-height:1.65; min-height:43px; padding:2px 1px; max-height:100px!important;
-  caret-color:#f4f5fa;
+  caret-color:#f4f5fa; field-sizing:content; overflow-y:auto;
 }
 body .lr-tutor.lr-tutorBubble .lr-tutorTextarea::placeholder { color:#93959f; opacity:1; }
 body .lr-tutor.lr-tutorBubble .lr-tutorComposerFoot { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:0; }

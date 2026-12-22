@@ -1,4 +1,5 @@
 import { extractNote } from '../lib/note-summary'
+import { isTypingInFormControl } from '@/client/lib/selection-guard'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import type { LibraryLesson } from '@/shared/types'
@@ -389,17 +390,21 @@ function NoteSelectionToolbar(props: {
       if (frameRef.current) return
       frameRef.current = window.requestAnimationFrame(() => { frameRef.current = 0; update() })
     }
+    const onSelectionChange = () => {
+      if (isTypingInFormControl()) return
+      schedule()
+    }
     popup.addEventListener('mouseup', schedule)
     popup.addEventListener('pointerup', schedule)
     popup.addEventListener('keyup', schedule)
-    document.addEventListener('selectionchange', schedule)
+    document.addEventListener('selectionchange', onSelectionChange)
     return () => {
       if (frameRef.current) window.cancelAnimationFrame(frameRef.current)
       frameRef.current = 0
       popup.removeEventListener('mouseup', schedule)
       popup.removeEventListener('pointerup', schedule)
       popup.removeEventListener('keyup', schedule)
-      document.removeEventListener('selectionchange', schedule)
+      document.removeEventListener('selectionchange', onSelectionChange)
     }
   }, [popupRef])
 

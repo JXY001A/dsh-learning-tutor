@@ -1,4 +1,4 @@
-import type { CSSProperties, Ref } from 'react'
+import { memo, type CSSProperties, type Ref } from 'react'
 
 export type TutorCatState = 'idle' | 'thinking' | 'happy' | 'unread' | 'error'
 
@@ -20,7 +20,7 @@ interface TutorCatAvatarProps {
  * prototype and the eyes/head groups are exposed so global gaze and thinking
  * motion can update the SVG transform without re-rendering React.
  */
-export function TutorCatAvatar({ size = 56, className = '', state = 'idle', headRef, eyesRef, style }: TutorCatAvatarProps) {
+export const TutorCatAvatar = memo(function TutorCatAvatar({ size = 56, className = '', state = 'idle', headRef, eyesRef, style }: TutorCatAvatarProps) {
   const happy = state === 'happy' || state === 'unread'
   const classes = ['lr-cat', 'lr-cat-' + state, happy ? 'is-happy' : '', state === 'thinking' ? 'is-thinking' : '', state === 'error' ? 'is-error' : '', className].filter(Boolean).join(' ')
   return (
@@ -37,4 +37,4 @@ export function TutorCatAvatar({ size = 56, className = '', state = 'idle', head
       </g>
     </svg>
   )
-}
+})

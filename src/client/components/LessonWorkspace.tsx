@@ -48,6 +48,7 @@ import {
 } from '@/client/lib/chapter-navigation'
 import { collectTutorThread, type TutorReference, type TutorThread } from '@/client/lib/tutor'
 import { useSharedTutorDraft } from '@/client/lib/tutor-draft'
+import { isTypingInFormControl } from '@/client/lib/selection-guard'
 import { buildTutorPrompt } from '@/client/lib/tutor-context'
 import {
   EMPTY_TUTOR_SEND_STATE,
@@ -788,6 +789,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     const clearAskWithSelection = () => {
       const current = store.getState().ask
       if (current === null) return
+      if (isTypingInFormControl()) return
       const selection = window.getSelection()
       if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) { store.getState().setAsk(null); return }
       const range = selection.getRangeAt(0)
@@ -1530,7 +1532,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
           onCaptureSelection={scheduleCaptureSelection}
           onCloseSplit={() => changeView('readme')}
         />
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerOpen={sharedTutorDraft.markComposerOpen} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerCommit={sharedTutorDraft.flushDraft} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else if (lesson !== null && actualView === 'split') {
@@ -1577,7 +1579,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
             />
           </section>
         </div>
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerOpen={sharedTutorDraft.markComposerOpen} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerCommit={sharedTutorDraft.flushDraft} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else if (lesson !== null) {
@@ -1604,7 +1606,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
             <LessonPager courseLessons={courseLessons} currentKey={lesson.key} onOpenLesson={openLesson} />
           </article>
         </main>
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerOpen={sharedTutorDraft.markComposerOpen} />
+        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerCommit={sharedTutorDraft.flushDraft} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else {
