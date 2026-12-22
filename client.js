@@ -849,27 +849,32 @@ window.__ModuleLoader__.load({
 
     // ── Host data ─────────────────────────────────────────────────────────
 
-    function lessonsUrl() {
+    /** Resolve a Host route against the page carrier (http, dsh-app, or transport). */
+    function hostRouteUrl(path) {
       try {
         const loc = globalThis.location
         if (loc && (loc.protocol === 'http:' || loc.protocol === 'https:')) {
-          return new URL(LESSONS_ROUTE, loc.origin).toString()
+          return new URL(path, loc.origin).toString()
         }
         // Desktop loads the app from dsh-app://app. That protocol forwards
         // same-origin requests to the local host with its auth cookie. Going
         // through __DSH_TRANSPORT__.streamBaseUrl directly would bypass that
         // bridge and fail CORS/auth ("Failed to fetch").
         if (loc && loc.protocol === 'dsh-app:') {
-          return new URL(LESSONS_ROUTE, loc.href).toString()
+          return new URL(path, loc.href).toString()
         }
         const transport = globalThis.__DSH_TRANSPORT__
         if (transport && typeof transport.streamBaseUrl === 'string' && transport.streamBaseUrl !== '') {
-          return new URL(LESSONS_ROUTE, transport.streamBaseUrl).toString()
+          return new URL(path, transport.streamBaseUrl).toString()
         }
       } catch (_error) {
         // Fall through to the absolute path; fetch resolves it against the page.
       }
-      return LESSONS_ROUTE
+      return path
+    }
+
+    function lessonsUrl() {
+      return hostRouteUrl(LESSONS_ROUTE)
     }
 
     async function loadLessons(signal) {
@@ -892,6 +897,478 @@ window.__ModuleLoader__.load({
       }
       return response.json()
     }
+
+    // ── Python runtime service (M3) ───────────────────────────────────────
+    //
+    // The reader never runs code automatically. This service is the single
+    // browser-contained entry point for explicit "Run" actions: it boots a
+    // pinned Pyodide build on demand inside a sandboxed, opaque-origin iframe
+    // (sandbox="allow-scripts" only), with a strict CSP inherited by a fresh
+    // one-shot Web Worker. Host Python, shell, Node process APIs and the DSH
+    // session bridge are never used. The Worker is not treated as the security
+    // boundary by itself; see docs/PYTHON_RUNTIME.md for the full threat model.
+
+    const RUNTIME_ROUTE = '/dsh-learning-tutor/runtime'
+    const PYODIDE_VERSION = '0.27.7'
+    const PYODIDE_PACKAGES = Object.freeze(['numpy'])
+    const PYODIDE_ASSET_NAMES = Object.freeze([
+      'pyodide.js',
+      'pyodide.asm.js',
+      'pyodide.asm.wasm',
+      'python_stdlib.zip',
+      'pyodide-lock.json',
+      'numpy-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl',
+    ])
+    const PYTHON_RUNTIME_LIMITS = Object.freeze({
+      maxCodeChars: 50000,
+      defaultTimeoutMs: 5000,
+      minTimeoutMs: 100,
+      maxTimeoutMs: 10000,
+      defaultOutputLimit: 16000,
+      minOutputLimit: 100,
+      maxOutputLimit: 64000,
+      startupTimeoutMs: 15000,
+      valueLimit: 2000,
+      errorLimit: 8000,
+    })
+
+    function clampInteger(value, fallback, min, max) {
+      if (typeof value !== 'number' || !Number.isFinite(value)) return fallback
+      const rounded = Math.floor(value)
+      if (rounded < min) return min
+      if (rounded > max) return max
+      return rounded
+    }
+
+    function secureRandomHex(byteCount) {
+      const cryptoApi = globalThis.crypto
+      if (!cryptoApi || typeof cryptoApi.getRandomValues !== 'function') {
+        throw new Error('A secure random source is unavailable.')
+      }
+      const bytes = new Uint8Array(byteCount)
+      cryptoApi.getRandomValues(bytes)
+      let out = ''
+      for (let index = 0; index < bytes.length; index += 1) {
+        out += bytes[index].toString(16).padStart(2, '0')
+      }
+      return out
+    }
+
+    function runtimeCsp(nonce) {
+      return [
+        "default-src 'none'",
+        "script-src 'nonce-" + nonce + "' 'wasm-unsafe-eval' blob:",
+        "worker-src blob:",
+        "connect-src 'none'",
+        "img-src 'none'",
+        "style-src 'none'",
+        "font-src 'none'",
+        "media-src 'none'",
+        "object-src 'none'",
+        "frame-src 'none'",
+        "form-action 'none'",
+        "base-uri 'none'",
+      ].join('; ')
+    }
+
+    function buildRuntimeSrcdoc(bridgeSource, workerSource, nonce) {
+      const workerJson = JSON.stringify(String(workerSource))
+        .replace(/</g, '\\u003c')
+        .replace(/\u2028/g, '\\u2028')
+        .replace(/\u2029/g, '\\u2029')
+      const bridgeSafe = String(bridgeSource).replace(/<\/script/gi, '<\\/script')
+      const csp = runtimeCsp(nonce)
+        .replace(/&/g, '&amp;')
+        .replace(/"/g, '&quot;')
+      return '<!doctype html><html><head><meta charset="utf-8">'
+        + '<meta http-equiv="Content-Security-Policy" content="' + csp + '">'
+        + '</head><body>'
+        + '<script nonce="' + nonce + '">window.__PYODIDE_WORKER_SOURCE__ = ' + workerJson + ';</script>'
+        + '<script nonce="' + nonce + '">' + bridgeSafe + '</script>'
+        + '</body></html>'
+    }
+
+    function runtimeAssetUrl(name) {
+      return hostRouteUrl(RUNTIME_ROUTE + '/' + name)
+    }
+
+    async function fetchRuntimeText(name, signal) {
+      const response = await fetch(runtimeAssetUrl(name), {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'default',
+        headers: { accept: 'text/javascript, text/plain, */*' },
+        signal,
+      })
+      if (!response.ok) throw new Error('Runtime asset ' + name + ' failed with HTTP ' + response.status)
+      return response.text()
+    }
+
+    async function fetchRuntimeBlob(name, signal) {
+      const response = await fetch(runtimeAssetUrl(name), {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'default',
+        headers: { accept: 'application/octet-stream, */*' },
+        signal,
+      })
+      if (!response.ok) throw new Error('Runtime asset ' + name + ' failed with HTTP ' + response.status)
+      return response.blob()
+    }
+
+    /**
+     * Create a browser-contained Python runtime service.
+     *
+     * Interface (also documented in docs/PYTHON_RUNTIME.md):
+     *   runtime.run(code, { timeoutMs?, outputLimit? }) -> Promise<Result>
+     *   runtime.cancel()
+     *   runtime.dispose()
+     *   runtime.limits / runtime.engine
+     *
+     * `run` always resolves with a structured Result whose `status` is one of
+     * 'ok' | 'error' | 'timeout' | 'rejected' | 'unavailable' | 'cancelled'.
+     * Runs are serialized per service instance; a fresh sandboxed iframe and
+     * worker are created for each run and torn down afterwards.
+     */
+    function createPythonRuntime() {
+      const limits = PYTHON_RUNTIME_LIMITS
+      const engine = Object.freeze({ name: 'pyodide', version: PYODIDE_VERSION, packages: PYODIDE_PACKAGES })
+      let sourcesPromise = null
+      let assetAbort = null
+      let active = null
+      let disposed = false
+      let queue = Promise.resolve()
+
+      function loadSources() {
+        if (sourcesPromise !== null) return sourcesPromise
+        const controller = new AbortController()
+        assetAbort = controller
+        const timer = setTimeout(() => {
+          try { controller.abort() } catch (_error) { /* ignore */ }
+        }, limits.startupTimeoutMs)
+        const request = (async () => {
+          try {
+            const signal = controller.signal
+            const [bridge, worker, ...blobs] = await Promise.all([
+              fetchRuntimeText('frame-bridge.js', signal),
+              fetchRuntimeText('worker.js', signal),
+              ...PYODIDE_ASSET_NAMES.map(name => fetchRuntimeBlob(name, signal)),
+            ])
+            const assets = {}
+            PYODIDE_ASSET_NAMES.forEach((name, index) => { assets[name] = blobs[index] })
+            return { bridge, worker, assets }
+          } finally {
+            clearTimeout(timer)
+            if (assetAbort === controller) assetAbort = null
+          }
+        })()
+        sourcesPromise = request
+        request.catch(() => {
+          if (sourcesPromise === request) sourcesPromise = null
+        })
+        return request
+      }
+
+      function makeResult(status, startedAt, timeoutMs, outputLimit, fields) {
+        const source = fields !== null && typeof fields === 'object' ? fields : {}
+        const rawStdout = typeof source.stdout === 'string' ? source.stdout : ''
+        const rawStderr = typeof source.stderr === 'string' ? source.stderr : ''
+        const stdout = rawStdout.slice(0, outputLimit)
+        const stderr = rawStderr.slice(0, Math.max(0, outputLimit - stdout.length))
+        const rawError = source.error !== null && typeof source.error === 'object' ? source.error : null
+        return {
+          status,
+          stdout,
+          stderr,
+          value: typeof source.value === 'string' ? source.value.slice(0, limits.valueLimit) : '',
+          error: rawError === null ? null : {
+            type: String(rawError.type || 'Error').slice(0, 120),
+            message: String(rawError.message || 'Execution failed.').slice(0, limits.errorLimit),
+          },
+          truncated: source.truncated === true || stdout.length < rawStdout.length || stderr.length < rawStderr.length,
+          durationMs: Math.max(0, Math.round(Date.now() - startedAt)),
+          timeoutMs,
+          outputLimit,
+          engine,
+        }
+      }
+
+      function normalizeOptions(options) {
+        const raw = options !== null && typeof options === 'object' ? options : {}
+        return {
+          timeoutMs: clampInteger(raw.timeoutMs, limits.defaultTimeoutMs, limits.minTimeoutMs, limits.maxTimeoutMs),
+          outputLimit: clampInteger(raw.outputLimit, limits.defaultOutputLimit, limits.minOutputLimit, limits.maxOutputLimit),
+        }
+      }
+
+      function execute(code, timeoutMs, outputLimit) {
+        const startedAt = Date.now()
+        return new Promise((resolve) => {
+          let settled = false
+          let iframe = null
+          let phase = 'connecting'
+          let safetyTimer = null
+          let runId = ''
+          let record = null
+
+          function cleanup() {
+            if (safetyTimer !== null) { clearTimeout(safetyTimer); safetyTimer = null }
+            if (typeof window !== 'undefined') window.removeEventListener('message', onMessage)
+            if (iframe !== null) {
+              try {
+                if (iframe.contentWindow) iframe.contentWindow.postMessage({ type: 'terminate' }, '*')
+              } catch (_error) { /* frame may already be gone */ }
+              try {
+                if (iframe.parentNode) iframe.parentNode.removeChild(iframe)
+                else if (typeof iframe.remove === 'function') iframe.remove()
+              } catch (_error) { /* ignore */ }
+              iframe = null
+            }
+            if (active === record) active = null
+          }
+
+          function finish(status, fields) {
+            if (settled) return
+            settled = true
+            cleanup()
+            resolve(makeResult(status, startedAt, timeoutMs, outputLimit, fields))
+          }
+
+          try {
+            runId = 'run-' + secureRandomHex(8)
+          } catch (error) {
+            finish('unavailable', {
+              error: {
+                type: 'RuntimeUnavailable',
+                message: error instanceof Error ? error.message : String(error),
+              },
+            })
+            return
+          }
+
+          function postToFrame(message) {
+            try {
+              if (iframe === null || !iframe.contentWindow) throw new Error('frame unavailable')
+              iframe.contentWindow.postMessage(message, '*')
+            } catch (_error) {
+              finish('unavailable', { error: { type: 'RuntimeUnavailable', message: 'Could not reach the Python runtime frame.' } })
+            }
+          }
+
+          function handlePayload(payload) {
+            if (payload === null || typeof payload !== 'object') {
+              finish('error', { error: { type: 'RuntimeError', message: 'The Python runtime returned an invalid result.' } })
+              return
+            }
+            const stdout = typeof payload.stdout === 'string' ? payload.stdout : ''
+            const stderr = typeof payload.stderr === 'string' ? payload.stderr : ''
+            const value = typeof payload.value === 'string' ? payload.value : ''
+            const truncated = payload.truncated === true
+            if (payload.ok === true) {
+              finish('ok', { stdout, stderr, value, truncated })
+              return
+            }
+            const rawError = payload.error !== null && typeof payload.error === 'object' ? payload.error : {}
+            const type = typeof rawError.type === 'string' && rawError.type !== '' ? rawError.type : 'Error'
+            const message = typeof rawError.message === 'string' && rawError.message !== '' ? rawError.message : 'Execution failed.'
+            if (payload.timedOut === true || type === 'TimeoutError') {
+              finish('timeout', {
+                stdout,
+                stderr,
+                value,
+                truncated,
+                error: { type: 'TimeoutError', message: 'Execution exceeded ' + timeoutMs + ' ms and was terminated.' },
+              })
+              return
+            }
+            const infrastructure = type === 'RuntimeInitError' || type === 'RuntimeStartupTimeout'
+            finish(infrastructure ? 'unavailable' : 'error', {
+              stdout,
+              stderr,
+              value,
+              truncated,
+              error: { type, message },
+            })
+          }
+
+          function onMessage(event) {
+            if (settled || iframe === null || event.source !== iframe.contentWindow) return
+            const message = event.data
+            if (message === null || typeof message !== 'object') return
+            if (message.type === 'frame-ready') {
+              if (phase !== 'connecting') return
+              phase = 'booting'
+              postToFrame({ type: 'boot' })
+              return
+            }
+            if (message.type === 'worker-ready') {
+              if (phase !== 'booting') return
+              phase = 'assets'
+              postToFrame({ type: 'assets', assets: sources.assets })
+              return
+            }
+            if (message.type === 'assets-ready') {
+              if (phase !== 'assets') return
+              phase = 'run-sent'
+              postToFrame({
+                type: 'run',
+                id: runId,
+                code,
+                timeoutMs,
+                outputLimit,
+                startupTimeoutMs: limits.startupTimeoutMs,
+              })
+              return
+            }
+            if (message.type === 'run-started') {
+              if (message.id === runId) phase = 'running'
+              return
+            }
+            if (message.type === 'result') {
+              if (message.id !== runId) return
+              handlePayload(message.payload)
+              return
+            }
+            if (message.type === 'frame-error') {
+              finish('unavailable', {
+                error: {
+                  type: 'RuntimeFrameError',
+                  message: typeof message.message === 'string' && message.message !== ''
+                    ? message.message
+                    : 'The Python runtime frame failed.',
+                },
+              })
+            }
+          }
+
+          record = {
+            cancel() {
+              finish('cancelled', { error: { type: 'Cancelled', message: 'Execution was cancelled.' } })
+            },
+          }
+          active = record
+
+          const overallBudget = limits.startupTimeoutMs + timeoutMs + 3000
+          safetyTimer = setTimeout(() => {
+            if (settled) return
+            if (phase === 'running') {
+              finish('timeout', { error: { type: 'TimeoutError', message: 'Execution exceeded ' + timeoutMs + ' ms and was terminated.' } })
+            } else {
+              finish('unavailable', {
+                error: {
+                  type: 'RuntimeStartupTimeout',
+                  message: 'Python runtime startup exceeded its ' + limits.startupTimeoutMs + ' ms budget.',
+                },
+              })
+            }
+          }, overallBudget)
+
+          if (disposed) {
+            finish('unavailable', { error: { type: 'RuntimeDisposed', message: 'This Python runtime has been disposed.' } })
+            return
+          }
+          if (typeof document === 'undefined' || typeof document.createElement !== 'function'
+            || typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+            finish('unavailable', { error: { type: 'RuntimeUnavailable', message: 'The Python runtime requires a browser document.' } })
+            return
+          }
+
+          let sources
+          loadSources().then((loaded) => {
+            if (settled) return
+            if (disposed) {
+              finish('unavailable', { error: { type: 'RuntimeDisposed', message: 'This Python runtime has been disposed.' } })
+              return
+            }
+            sources = loaded
+            let nonce
+            try {
+              nonce = secureRandomHex(16)
+            } catch (error) {
+              finish('unavailable', { error: { type: 'RuntimeUnavailable', message: error instanceof Error ? error.message : String(error) } })
+              return
+            }
+            const host = document.body || document.documentElement
+            if (!host) {
+              finish('unavailable', { error: { type: 'RuntimeUnavailable', message: 'The page has no mount point for the Python runtime.' } })
+              return
+            }
+            iframe = document.createElement('iframe')
+            iframe.setAttribute('sandbox', 'allow-scripts')
+            iframe.setAttribute('referrerpolicy', 'no-referrer')
+            iframe.setAttribute('aria-hidden', 'true')
+            iframe.setAttribute('tabindex', '-1')
+            iframe.setAttribute('title', 'Python runtime')
+            iframe.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;border:0;pointer-events:none;opacity:0'
+            window.addEventListener('message', onMessage)
+            phase = 'connecting'
+            host.appendChild(iframe)
+            iframe.srcdoc = buildRuntimeSrcdoc(sources.bridge, sources.worker, nonce)
+          }, (error) => {
+            if (settled) return
+            if (disposed) {
+              finish('cancelled', { error: { type: 'Cancelled', message: 'Execution was cancelled.' } })
+              return
+            }
+            finish('unavailable', {
+              error: {
+                type: 'RuntimeAssetsUnavailable',
+                message: error instanceof Error ? error.message : String(error),
+              },
+            })
+          })
+        })
+      }
+
+      function run(code, options) {
+        const normalized = normalizeOptions(options)
+        const startedAt = Date.now()
+        if (disposed) {
+          return Promise.resolve(makeResult('unavailable', startedAt, normalized.timeoutMs, normalized.outputLimit, {
+            error: { type: 'RuntimeDisposed', message: 'This Python runtime has been disposed.' },
+          }))
+        }
+        if (typeof code !== 'string') {
+          return Promise.resolve(makeResult('rejected', startedAt, normalized.timeoutMs, normalized.outputLimit, {
+            error: { type: 'InvalidCode', message: 'Python code must be a string.' },
+          }))
+        }
+        if (code.length > limits.maxCodeChars) {
+          return Promise.resolve(makeResult('rejected', startedAt, normalized.timeoutMs, normalized.outputLimit, {
+            error: { type: 'CodeTooLarge', message: 'Python code exceeds the ' + limits.maxCodeChars + ' character limit.' },
+          }))
+        }
+        const task = queue.then(() => execute(code, normalized.timeoutMs, normalized.outputLimit))
+        queue = task.then(() => undefined, () => undefined)
+        return task
+      }
+
+      function cancel() {
+        if (active !== null) active.cancel()
+      }
+
+      function dispose() {
+        if (disposed) return
+        disposed = true
+        if (active !== null) active.cancel()
+        if (assetAbort !== null) {
+          try { assetAbort.abort() } catch (_error) { /* ignore */ }
+          assetAbort = null
+        }
+        sourcesPromise = null
+      }
+
+      return {
+        run,
+        cancel,
+        dispose,
+        limits,
+        engine,
+      }
+    }
+
+    /** Lazily used shared service: nothing is fetched or created until run() is called. */
+    const pythonRuntime = createPythonRuntime()
 
     // ── Reader component ──────────────────────────────────────────────────
 
@@ -2398,6 +2875,12 @@ body[data-ds-dark-theme] .lr-root {
         renderBlocks,
         loadLessons,
         lessonsUrl,
+        hostRouteUrl,
+        pythonRuntime,
+        createPythonRuntime,
+        PYTHON_RUNTIME_LIMITS,
+        PYODIDE_VERSION,
+        RUNTIME_ROUTE,
         KIND,
         NS,
       },

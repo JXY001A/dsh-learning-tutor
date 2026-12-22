@@ -9,9 +9,10 @@
  * Set DSH_LEARNING_TUTOR_LESSONS_DIR to use a different course directory
  * (useful for local development and the fixture-based check script).
  */
-import { readdir, readFile } from 'node:fs/promises'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 /** Human-readable plugin name for diagnostics. */
 export const name = 'dsh-learning-tutor'
@@ -22,9 +23,35 @@ export const inject = ['webServer']
 /** Exact same-origin GET route read by the browser half. Requires an authenticated Peer. */
 export const LESSONS_ROUTE = '/dsh-learning-tutor/lessons.json'
 
+/** Authenticated same-origin prefix for the bundled Python runtime assets. */
+export const RUNTIME_ROUTE_PREFIX = '/dsh-learning-tutor/runtime'
+
 /** Source directory. Read at request time; never created or modified. */
 export const LESSONS_DIR = process.env.DSH_LEARNING_TUTOR_LESSONS_DIR
   || join(homedir(), 'Desktop', 'learn-embedding')
+
+/** Bundled runtime files live next to this Host entry. */
+const RUNTIME_DIR = join(dirname(fileURLToPath(import.meta.url)), 'runtime')
+
+/**
+ * The complete allowlist of runtime files the browser half may fetch. Every
+ * route is an exact, read-only GET/HEAD route; there is no directory listing,
+ * no arbitrary path resolution, and no write path. The Pyodide distribution is
+ * vendored and pinned (see runtime/pyodide/SHA256SUMS).
+ */
+export const RUNTIME_ASSETS = Object.freeze({
+  'pyodide.js': { file: 'pyodide/pyodide.js', type: 'text/javascript; charset=utf-8' },
+  'pyodide.asm.js': { file: 'pyodide/pyodide.asm.js', type: 'text/javascript; charset=utf-8' },
+  'pyodide.asm.wasm': { file: 'pyodide/pyodide.asm.wasm', type: 'application/wasm' },
+  'python_stdlib.zip': { file: 'pyodide/python_stdlib.zip', type: 'application/zip' },
+  'pyodide-lock.json': { file: 'pyodide/pyodide-lock.json', type: 'application/json; charset=utf-8' },
+  'numpy-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl': {
+    file: 'pyodide/numpy-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl',
+    type: 'application/zip',
+  },
+  'frame-bridge.js': { file: 'frame-bridge.js', type: 'text/javascript; charset=utf-8' },
+  'worker.js': { file: 'worker.js', type: 'text/javascript; charset=utf-8' },
+})
 
 /** Only the numbered lesson folders 01 through 10 belong to this page. */
 const LESSON_DIR_RE = /^(0[1-9]|10)_[^/]+$/
@@ -169,26 +196,83 @@ function jsonResponse(status, value) {
   })
 }
 
+/** Build a bounded, cache-revalidated response for one allowlisted runtime asset. */
+async function runtimeAssetResponse(request, name) {
+  const asset = RUNTIME_ASSETS[name]
+  if (asset === undefined) return jsonResponse(404, { error: 'runtime-asset-not-known' })
+  const target = join(RUNTIME_DIR, asset.file)
+  try {
+    const info = await stat(target)
+    const etag = '"' + info.size.toString(16) + '-' + Math.floor(info.mtimeMs).toString(16) + '"'
+    const baseHeaders = {
+      'content-type': asset.type,
+      'cache-control': 'private, no-cache',
+      etag,
+      'x-content-type-options': 'nosniff',
+      'cross-origin-resource-policy': 'same-origin',
+    }
+    if (request.headers.get('if-none-match') === etag) {
+      return new Response(null, { status: 304, headers: baseHeaders })
+    }
+    const headers = { ...baseHeaders, 'content-length': String(info.size) }
+    if (request.method === 'HEAD') return new Response(null, { status: 200, headers })
+    const bytes = await readFile(target)
+    return new Response(bytes, { status: 200, headers })
+  } catch (error) {
+    const code = error && typeof error === 'object' ? error.code : undefined
+    const message = error instanceof Error ? error.message : String(error)
+    return jsonResponse(code === 'ENOENT' ? 404 : 500, {
+      error: code === 'ENOENT' ? 'runtime-asset-not-found' : 'runtime-asset-unavailable',
+      message,
+    })
+  }
+}
+
 /**
- * Cordis entry: register the read-only lessons route for the lifetime of the plugin.
+ * Cordis entry: register the read-only lessons route and the exact runtime
+ * asset routes for the lifetime of the plugin. All routes require an
+ * authenticated same-origin peer; none of them execute code or write files.
  * @param ctx Host context carrying webServer.
  */
 export function apply(ctx) {
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'exact',
-    path: LESSONS_ROUTE,
-    auth: 'required',
-    async resource(request) {
-      try {
-        return jsonResponse(200, await collectLessons(LESSONS_DIR))
-      } catch (error) {
-        const code = error && typeof error === 'object' ? error.code : undefined
-        const message = error instanceof Error ? error.message : String(error)
-        return jsonResponse(code === 'ENOENT' ? 404 : 500, {
-          error: code === 'ENOENT' ? 'lessons-not-found' : 'lessons-unavailable',
-          message,
-        })
+  ctx.effect(() => {
+    const disposers = []
+    try {
+      disposers.push(ctx.webServer.register({
+        kind: 'exact',
+        path: LESSONS_ROUTE,
+        auth: 'required',
+        async resource(request) {
+          try {
+            return jsonResponse(200, await collectLessons(LESSONS_DIR))
+          } catch (error) {
+            const code = error && typeof error === 'object' ? error.code : undefined
+            const message = error instanceof Error ? error.message : String(error)
+            return jsonResponse(code === 'ENOENT' ? 404 : 500, {
+              error: code === 'ENOENT' ? 'lessons-not-found' : 'lessons-unavailable',
+              message,
+            })
+          }
+        },
+      }))
+      for (const name of Object.keys(RUNTIME_ASSETS)) {
+        disposers.push(ctx.webServer.register({
+          kind: 'exact',
+          path: RUNTIME_ROUTE_PREFIX + '/' + name,
+          auth: 'required',
+          resource: (request) => runtimeAssetResponse(request, name),
+        }))
       }
-    },
-  }), 'dsh-learning-tutor: lessons route')
+    } catch (error) {
+      for (const dispose of disposers.reverse()) {
+        try { dispose() } catch (_ignored) { /* best effort */ }
+      }
+      throw error
+    }
+    return () => {
+      for (const dispose of disposers.reverse()) {
+        try { dispose() } catch (_ignored) { /* best effort */ }
+      }
+    }
+  }, 'dsh-learning-tutor: read-only Host routes')
 }

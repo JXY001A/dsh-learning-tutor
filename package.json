@@ -16,6 +16,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
+    "runtime",
     "README.md",
     "LICENSE",
     "scripts",
@@ -24,7 +25,8 @@
   ],
   "scripts": {
     "check": "node scripts/check.mjs",
-    "test": "node scripts/check.mjs"
+    "check:runtime": "node scripts/runtime-check.mjs",
+    "test": "node scripts/check.mjs && node scripts/runtime-check.mjs"
   },
   "engines": {
     "node": "^22.19.0 || >=24.0.0",
