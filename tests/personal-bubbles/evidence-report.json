@@ -1,0 +1,90 @@
+{
+  "reportType": "personal-bubbles-baseline",
+  "harness": "standalone-node-no-dependencies",
+  "baselineStatus": "BASELINE_OK",
+  "integrationMarker": "PERSONAL_BUBBLES_UNAVAILABLE",
+  "fixedSampleEvidence": {
+    "text20CodePoints": 20,
+    "text21CodePoints": 21,
+    "emojiSamplePresent": true,
+    "palette": [
+      "yellow",
+      "blue",
+      "green",
+      "pink",
+      "purple"
+    ],
+    "deterministicPerformanceCounts": [
+      100,
+      500
+    ]
+  },
+  "browserAvailability": "NOT_PROBED_BY_BASELINE",
+  "results": [
+    {
+      "id": "text-20-and-21",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "emoji-text",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "hover-actions",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "five-colors",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "body-and-code-positioning",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "drag-and-refresh",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "global-visibility-toggle",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "edit-delete-undo",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "ask-tutor-context-no-auto-send",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "narrow-screen-clustering",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "light-dark-themes",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "100-bubble-frame-scroll-drag-timing",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    },
+    {
+      "id": "500-bubble-frame-scroll-drag-timing",
+      "status": "PENDING_INTEGRATION",
+      "reason": "PersonalBubbles acceptance adapter is not installed"
+    }
+  ]
+}
