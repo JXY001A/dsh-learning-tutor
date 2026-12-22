@@ -108,4 +108,16 @@ describe('tutor composer input isolation', () => {
       else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollHeight
     }
   })
+
+  it('does not re-render the lesson markdown when the tutor popup opens or closes', async () => {
+    await renderOpenedLesson()
+    const baseline = lessonMarkdownRenders.count
+    fireEvent.click(screen.getByRole('button', { name: t('ai.toggle') }))
+    await waitFor(() => expect(document.querySelector('.lr-tutor')).not.toBeNull())
+    await new Promise(resolve => setTimeout(resolve, 250))
+    expect(lessonMarkdownRenders.count).toBe(baseline)
+    fireEvent.click(screen.getByRole('button', { name: t('ai.close') }))
+    await waitFor(() => expect(document.querySelector('.lr-tutor')).toBeNull())
+    expect(lessonMarkdownRenders.count).toBe(baseline)
+  })
 })

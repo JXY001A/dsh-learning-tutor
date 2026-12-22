@@ -218,6 +218,7 @@ interface TutorRegistration {
   creating: boolean
   issue: string | null
   profileKey: string | null
+  restoreExisting: () => void
   requestActions: () => Promise<InputActions>
 }
 
@@ -226,7 +227,7 @@ interface TutorRegistration {
  * existing mapped session on course open; a new DSH session is created exclusively by requestActions
  * on the first real send.
  */
-function useTutorSession(api: MainPageProps['api'], courseId: string | null, courseTitle: string, list: SessionsSnapshot | null | undefined, enabled: boolean): TutorRegistration {
+function useTutorSession(api: MainPageProps['api'], courseId: string | null, courseTitle: string, list: SessionsSnapshot | null | undefined): TutorRegistration {
   const [identity, setIdentity] = useState<ProfileIdentityState>(() => getProfileIdentityState())
   const [binding, setBinding] = useState<TutorBinding | null>(null)
   const [creating, setCreating] = useState(false)
@@ -319,29 +320,27 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
     return task
   }, [api.sessions, api.uiSession])
 
-  // Restore an existing tutor conversation when its course is reopened. Never create here.
-  useEffect(() => {
-    if (!enabled || courseId === null || profileKey === null) return undefined
+  // Restore an existing tutor conversation only when the caller asks to open the drawer. Never create here.
+  const restoreExisting = useCallback(() => {
+    if (courseId === null || profileKey === null) return
     const key = tutorMappingKey(profileKey, courseId)
     const entry = readStore()[key]
-    if (entry === undefined) return undefined
+    if (entry === undefined) return
     const knownNow = knownRef.current
     if (knownNow !== undefined && !Object.prototype.hasOwnProperty.call(knownNow, entry.sessionId) && !recentlyCreatedSessions.has(entry.sessionId)) {
       const store = readStore(); delete store[key]; writeStore(store)
-      return undefined
+      return
     }
-    let cancelled = false
     void attach(entry.sessionId, courseId).catch(error => {
-      if (cancelled || (error instanceof TutorAttachError && error.code === 'course-switched')) return
+      if (activeCourseRef.current !== courseId || (error instanceof TutorAttachError && error.code === 'course-switched')) return
       // A mapping whose session cannot be bound is stale; forget it so the next real send creates a fresh one.
       const store = readStore()
       if (store[key]?.sessionId === entry.sessionId) { delete store[key]; writeStore(store) }
       recentlyCreatedSessions.delete(entry.sessionId)
       setSessionIssue('无法恢复该课程的学习助教会话：' + messageOf(error))
     })
-    return () => { cancelled = true }
     // Deliberately no session-list dependency here: retain() changes retainedBy and republishes the list.
-  }, [enabled, courseId, profileKey, attach])
+  }, [courseId, profileKey, attach])
 
   const requestActions = useCallback(async (): Promise<InputActions> => {
     const targetCourse = courseId
@@ -398,6 +397,7 @@ function useTutorSession(api: MainPageProps['api'], courseId: string | null, cou
     creating,
     issue,
     profileKey,
+    restoreExisting,
     requestActions,
   }
 }
@@ -459,16 +459,26 @@ function TutorWorkspace(props: MainPageProps & { courseList?: SessionsSnapshot |
   const t = props.t
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null)
   const [activeTitle, setActiveTitle] = useState('')
-  const [tutorOpen, setTutorOpen] = useState(false)
+  const tutorOpenRef = useRef(false)
   const handleCourse = useCallback((courseId: string | null, title?: string) => {
     setActiveCourseId(courseId)
     if (courseId !== null) setActiveTitle(title && title !== '' ? title : courseId)
   }, [])
+  const tutor = useTutorSession(props.api, activeCourseId, activeTitle, props.courseList)
+  const restoreExisting = tutor.restoreExisting
+  const restoreExistingRef = useRef(restoreExisting)
+  restoreExistingRef.current = restoreExisting
   const handleTutorOpen = useCallback((open: boolean) => {
-    setTutorOpen(open && activeCourseId !== null)
+    const next = open && activeCourseId !== null
+    tutorOpenRef.current = next
+    if (next) restoreExistingRef.current()
   }, [activeCourseId])
-  useEffect(() => { setTutorOpen(false) }, [activeCourseId])
-  const tutor = useTutorSession(props.api, activeCourseId, activeTitle, props.courseList, tutorOpen)
+  useEffect(() => {
+    tutorOpenRef.current = false
+  }, [activeCourseId])
+  useEffect(() => {
+    if (tutorOpenRef.current) restoreExistingRef.current()
+  }, [restoreExisting])
   useEffect(() => {
     if (tutor.issue !== null) console.warn('dsh-learning-tutor: dedicated tutor session unavailable', tutor.issue)
   }, [tutor.issue])

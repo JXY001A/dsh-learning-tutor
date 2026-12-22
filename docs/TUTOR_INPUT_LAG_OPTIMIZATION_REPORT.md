@@ -49,3 +49,14 @@
 - 在隔离真实 Electron 中复制真实课程并注入 8 条标注后复现：渲染进程约 25–28% CPU；CDP trace 显示每秒约 60 次 PrePaint/Commit、132 次 Paint，整页（2560×1640）每帧重绘；当前唯一运行动画是猫咪 SVG `<g>` 的 `lr-cat-wink` 无限 `transform` 动画，同时页面存在 17 个 `::highlight(lr-saved-excerpt)` 范围。暂停该动画后 CPU 立即降到约 0%。
 - 修复：移除 `.lr-catBlink` 的静置循环眨眼动画和 `.lr-cat.is-thinking .lr-catHead` 的持续 SVG 位移动画，保留静态眼睛、happy/unread/thinking 状态类与其它一次性/HTML 动画；新增静态 CSS 回归测试 `keeps continuous SVG cat animations disabled to avoid document-wide repaints`。
 - 重载真实 DSH 插件后，在同一课程、8 条标注仍显示的情况下：渲染进程 CPU **0.0–0.3%**（原先 32–41%），输入卡顿的持续主线程占用已消除。
+
+## 6. 追加：弹窗打开路径优化
+
+真实 DSH 打开弹窗仍会出现一次性主线程尖峰（55k DOM 下约 3–4 秒高 CPU），定位到三类问题并已修复：
+
+- `LessonWorkspace` 原来订阅 `aiOpen` 导致打开弹窗重渲染整棵课程工作区；改为命令式 store 订阅通知。`TutorWorkspace` 的 `tutorOpen` state 会重渲染外层 `LessonReader/LessonWorkspace`，改为 ref + 命令式 `restoreExisting()`。`LessonMarkdown` 的 `askMarkdownCode/jumpToHeading` 改为稳定 ref 包装，避免 memo 失效。
+- 打开动画只保留 `opacity/transform` 的 WAAPI 过渡（160ms），移除标题猫的 `filter: invert()` 动画、`lr-tutorDock` 的 border/box-shadow transition、`.lr-cat` 的 width/height/filter transition 和 `.lr-catEyes` transition；不再在打开路径读取布局。
+- `.lr-tutorShell`/`.lr-tutorSurface` 增加 layout/paint containment，降低面板样式/绘制影响范围。
+- 新增 `does not re-render the lesson markdown when the tutor popup opens or closes` 回归测试。
+
+隔离 Electron 42k DOM + 7 条标注的复测中，打开弹窗只剩一次约 160ms 的长任务（主要为 Radix/Dialog 挂载引起的样式重算）；进一步隔离该全页重算作为后续 P0-3 观察项。真实 DSH 中打开/关闭不再触发工作区 Markdown 与笔记子树重渲染。

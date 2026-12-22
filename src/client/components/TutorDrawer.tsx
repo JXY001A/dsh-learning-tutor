@@ -48,58 +48,9 @@ function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches === true
 }
 
-interface MorphRect { left: number; top: number; width: number; height: number }
-
-function domRectToMorph(rect: DOMRect | null | undefined): MorphRect | null {
-  if (!rect || rect.width <= 0 || rect.height <= 0) return null
-  return { left: rect.left, top: rect.top, width: rect.width, height: rect.height }
-}
-
-const IDENTITY_MATRIX = 'matrix(1, 0, 0, 1, 0, 0)'
 const LONG_TRANSCRIPT_THRESHOLD = 8
 const INITIAL_TRANSCRIPT_TAIL = 2
 const TRANSCRIPT_BATCH = 2
-
-function readCssTransform(element: Element | null): string {
-  if (element === null || typeof window === 'undefined') return IDENTITY_MATRIX
-  const value = window.getComputedStyle(element).transform
-  return value && value !== 'none' ? value : IDENTITY_MATRIX
-}
-
-function readCssOpacity(element: Element | null): number {
-  if (element === null || typeof window === 'undefined') return 1
-  const value = Number.parseFloat(window.getComputedStyle(element).opacity)
-  return Number.isFinite(value) ? value : 1
-}
-
-function readCssInvert(element: Element | null): number {
-  if (element === null || typeof window === 'undefined') return 1
-  const value = window.getComputedStyle(element).filter
-  if (!value || value === 'none') return 0
-  const match = /invert\(([-\d.]+)\)/.exec(value)
-  return match ? Number(match[1]) : 0
-}
-
-/** GPU-only shell morph: final panel geometry stays untouched; the clipped shell scales/translates from the launcher. */
-function shellRobotMatrix(panel: HTMLElement, robot: MorphRect): string {
-  const rect = panel.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) return IDENTITY_MATRIX
-  const sx = robot.width / rect.width
-  const sy = robot.height / rect.height
-  return `matrix(${sx}, 0, 0, ${sy}, ${robot.left - rect.left}, ${robot.top - rect.top})`
-}
-
-/** Header cat (33px SVG in 48px hit area) starts centered/filled over the 56px launcher cat. */
-function catRobotMatrix(panel: HTMLElement, robot: MorphRect): string {
-  const button = panel.querySelector<HTMLElement>('.lr-tutorHeadCatBtn')
-  if (button === null) return IDENTITY_MATRIX
-  const rect = button.getBoundingClientRect()
-  if (rect.width <= 0 || rect.height <= 0) return IDENTITY_MATRIX
-  const scale = robot.width / 33
-  const tx = robot.left + robot.width / 2 - (rect.left + rect.width / 2)
-  const ty = robot.top + robot.height / 2 - (rect.top + rect.height / 2)
-  return `matrix(${scale}, 0, 0, ${scale}, ${tx}, ${ty})`
-}
 
 interface TutorDrawerProps { onStop?: () => void; lesson: LibraryLesson | null; phase: string; busy?: boolean; thread: TutorThread; onSubmit: () => void; onLocate: (reference: TutorReference) => void; feedbacks?: TutorFeedback[]; onRetry?: () => void; onReleasePending?: () => void; getAnchor?: () => TutorAnchor | null; onComposerInput?: () => void; onComposerCommit?: () => void; onComposerOpen?: () => void }
 function fallbackViewport(): TutorRect {
@@ -390,41 +341,21 @@ export function TutorDrawer(props: TutorDrawerProps) {
     window.setTimeout(() => robotRef.current?.focus({ preventScroll: true }), 0)
   }, [clearReverseHits, setMorphDom, store])
 
-  const startMorph = useCallback((mode: 'opening' | 'closing', fromCurrent = false) => {
+  const startMorph = useCallback((mode: 'opening' | 'closing') => {
     const panel = panelRef.current
     const shell = shellRef.current
     if (panel === null || shell === null || typeof shell.animate !== 'function') return false
-    const catButton = panel.querySelector<HTMLElement>('.lr-tutorHeadCatBtn')
-    const currentShell = readCssTransform(shell)
-    const currentCat = readCssTransform(catButton)
-    const currentOpacity = readCssOpacity(shell)
-    const currentInvert = readCssInvert(catButton)
-    const darkTheme = typeof document !== 'undefined' && document.body.hasAttribute('data-ds-dark-theme')
-    const closedInvert = darkTheme ? 1 : 0
-    const robot = domRectToMorph(robotRef.current?.getBoundingClientRect())
-      ?? { left: windowStateRef.current.robot.left, top: windowStateRef.current.robot.top, width: windowStateRef.current.robot.size, height: windowStateRef.current.robot.size }
     clearPanelAnimations()
     if (mode === 'closing') openingPendingRef.current = false
-    const targetShell = shellRobotMatrix(panel, robot)
-    const targetCat = catRobotMatrix(panel, robot)
     morphingRef.current = mode
     setMorphDom(mode)
-    const duration = mode === 'closing' ? 220 : 250
+    const duration = mode === 'closing' ? 140 : 160
     const easing = 'cubic-bezier(.2,.8,.2,1)'
-    const fromShell = mode === 'closing' ? currentShell : fromCurrent ? currentShell : targetShell
-    const toShell = mode === 'closing' ? targetShell : IDENTITY_MATRIX
-    const fromCat = mode === 'closing' ? currentCat : fromCurrent ? currentCat : targetCat
-    const toCat = mode === 'closing' ? targetCat : IDENTITY_MATRIX
-    const fromShellOpacity = mode === 'closing' ? currentOpacity : fromCurrent ? currentOpacity : 0
-    const toShellOpacity = mode === 'closing' ? 0 : 1
-    const fromInvert = mode === 'closing' ? currentInvert : fromCurrent ? currentInvert : closedInvert
-    const toInvert = mode === 'closing' ? closedInvert : 1
     const fill = mode === 'closing' ? 'forwards' : 'none'
     const animation = shell.animate(
-      [
-        { transform: fromShell, opacity: fromShellOpacity },
-        { transform: toShell, opacity: toShellOpacity },
-      ],
+      mode === 'closing'
+        ? [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(6px)' }]
+        : [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
       { duration, easing, fill },
     )
     panelAnimRef.current = animation
@@ -441,27 +372,10 @@ export function TutorDrawer(props: TutorDrawerProps) {
         document.body.appendChild(hit)
         reverseHitsRef.current.push(hit)
       }
-      addReverseHit(catButton?.getBoundingClientRect() ?? null)
-      addReverseHit({ left: robot.left, top: robot.top, width: robot.width, height: robot.height })
-    }
-    if (catButton !== null && typeof catButton.animate === 'function') {
-      catButton.animate(
-        [{ transform: fromCat }, { transform: toCat }],
-        { duration, easing, fill },
-      )
-      if (fromInvert !== toInvert) {
-        const themedSwitch = !fromCurrent
-          && ((mode === 'closing' && fromInvert === 1 && toInvert === 0) || (mode === 'opening' && fromInvert === 0 && toInvert === 1))
-        const filterKeyframes = themedSwitch
-          ? [
-              { filter: `invert(${mode === 'closing' ? 1 : 0})`, offset: 0 },
-              { filter: `invert(${mode === 'closing' ? 1 : 0})`, offset: 0.14 },
-              { filter: `invert(${mode === 'closing' ? 0 : 1})`, offset: 0.32 },
-              { filter: `invert(${mode === 'closing' ? 0 : 1})`, offset: 1 },
-            ]
-          : [{ filter: `invert(${fromInvert})` }, { filter: `invert(${toInvert})` }]
-        catButton.animate(filterKeyframes, { duration, easing, fill })
-      }
+      const catRect = panel.querySelector<HTMLElement>('.lr-tutorHeadCatBtn')?.getBoundingClientRect() ?? null
+      const robotRect = robotRef.current?.getBoundingClientRect() ?? null
+      addReverseHit(catRect)
+      addReverseHit(robotRect === null ? null : { left: robotRect.left, top: robotRect.top, width: robotRect.width, height: robotRect.height })
     }
     animation.finished.then(() => {
       if (panelAnimRef.current !== animation) return
@@ -478,7 +392,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
     const panel = panelRef.current
     if (morphingRef.current === 'closing') {
       if (panel === null) { finishClose(); return }
-      startMorph('opening', true)
+      startMorph('opening')
       return
     }
     if (prefersReducedMotion() || panel === null || shellRef.current === null || typeof shellRef.current.animate !== 'function') {
@@ -1042,7 +956,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
       setTranscriptReady(false)
       setVisibleFrom(null)
       if (morphingRef.current !== null) cancelMorph()
-      if (!startMorph('opening', true)) store.getState().setTutorOpen(false)
+      if (!startMorph('opening')) store.getState().setTutorOpen(false)
       return
     }
     if (morphingRef.current === 'closing') requestClose()

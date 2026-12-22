@@ -212,7 +212,6 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const outlineDraftId = useWorkspace(state => state.outlineDraftId)
   const firstPreviewDraftId = useWorkspace(state => state.firstPreviewDraftId)
   const view = useWorkspace(state => state.view)
-  const aiOpen = useWorkspace(state => state.aiOpen)
   const notesOpen = useWorkspace(state => state.notesOpen)
   // aiInput is intentionally not selected here: it changes on every keystroke and the
   // composer (TutorDrawer) owns that high-frequency render. Reading it here re-rendered
@@ -302,8 +301,12 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   }, [activeCourseId, activeCourseTitle, onCourseChange])
 
   useEffect(() => {
-    onTutorOpenChange?.(aiOpen && activeCourseId !== null)
-  }, [aiOpen, activeCourseId, onTutorOpenChange])
+    const publish = () => onTutorOpenChange?.(store.getState().aiOpen && activeCourseId !== null)
+    publish()
+    return store.subscribe((state, previous) => {
+      if (state.aiOpen !== previous.aiOpen) publish()
+    })
+  }, [store, onTutorOpenChange, activeCourseId])
 
   const formalCourse = lesson === null || load.status !== 'ready'
     ? undefined
@@ -635,6 +638,10 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     frame = window.requestAnimationFrame(checkArrival)
     scroller.scrollTo({ top: destination, behavior: reduceMotion ? 'auto' : 'smooth' })
   }
+
+  const jumpToHeadingRef = useRef(jumpToHeading)
+  jumpToHeadingRef.current = jumpToHeading
+  const stableJumpToHeading = useCallback((id: string) => jumpToHeadingRef.current(id), [])
 
   // A click or scroll can outlive view/lesson switches; release its listener + rAF scope.
   useEffect(() => () => {
@@ -1244,6 +1251,9 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     store.getState().setTutorAnchor(null)
     sendAsk(code, heading, t('ask.codeInstruction'), info)
   }
+  const askMarkdownCodeRef = useRef(askMarkdownCode)
+  askMarkdownCodeRef.current = askMarkdownCode
+  const stableAskMarkdownCode = useCallback((code: string, heading: string, headingId: string) => askMarkdownCodeRef.current(code, heading, headingId), [])
 
   const submitTutorQuestion = () => {
     const state = store.getState()
@@ -1538,7 +1548,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   } else if (lesson !== null && actualView === 'split') {
     body = (
       <div className="lr-workbench lr-splitWorkbench">
-        <Toc headings={toc} onJump={jumpToHeading} />
+        <Toc headings={toc} onJump={stableJumpToHeading} />
         <div
           className="lr-split"
           ref={splitRef}
@@ -1556,8 +1566,8 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
               key={lesson.key}
               markdown={lesson.readme}
               idPrefix={ARTICLE_ID_PREFIX}
-              onAskCode={askMarkdownCode}
-              onJumpHeading={jumpToHeading}
+              onAskCode={stableAskMarkdownCode}
+              onJumpHeading={stableJumpToHeading}
               anchorLabel={t('heading.anchor')}
             />
             {noteProfile && <ReadingNotes key={JSON.stringify([noteProfile,lesson.key])} profile={noteProfile} lesson={lesson} courseTitle={activeCourseTitle} onFollowUp={stageAnnotationFollowUp} onIntent={sendAnnotationIntent} />}
@@ -1585,7 +1595,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   } else if (lesson !== null) {
     body = (
       <div className="lr-workbench">
-        <Toc headings={toc} onJump={jumpToHeading} />
+        <Toc headings={toc} onJump={stableJumpToHeading} />
         <main className="lr-readerMain" ref={readerScrollRef} onScroll={onReaderScroll}>
           <article
             className="lr-article"
@@ -1598,8 +1608,8 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
               key={lesson.key}
               markdown={lesson.readme}
               idPrefix={ARTICLE_ID_PREFIX}
-              onAskCode={askMarkdownCode}
-              onJumpHeading={jumpToHeading}
+              onAskCode={stableAskMarkdownCode}
+              onJumpHeading={stableJumpToHeading}
               anchorLabel={t('heading.anchor')}
             />
             {noteProfile && <ReadingNotes key={JSON.stringify([noteProfile,lesson.key])} profile={noteProfile} lesson={lesson} courseTitle={activeCourseTitle} onFollowUp={stageAnnotationFollowUp} onIntent={sendAnnotationIntent} />}
