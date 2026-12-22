@@ -105,10 +105,11 @@ try {
     }
     return [...document.querySelectorAll('.lr-cat')].filter(visible).map(el => {
       const r = el.getBoundingClientRect()
-      const body = el.querySelector('.lr-catBody')
-      const eyes = el.querySelector('[data-cat-eyes]')
-      const blink = el.querySelector('.lr-catBlink')
-      const happy = el.querySelector('.lr-catHappy')
+      const root = el.shadowRoot ?? el
+      const body = root.querySelector('.lr-catBody')
+      const eyes = root.querySelector('[data-cat-eyes]')
+      const blink = root.querySelector('.lr-catBlink')
+      const happy = root.querySelector('.lr-catHappy')
       const holder = el.closest('.lr-tutorRobot,.lr-tutorBubble')
       return {
         cls: el.getAttribute('class'), state: el.getAttribute('data-cat-state'),
@@ -153,15 +154,28 @@ try {
   // 1. Light collapsed cat.
   await openLesson('light')
   const lightCat = (await catInfo())[0]
+  const blinkObserved = await evaluate(`new Promise(resolve => {
+    const started = performance.now()
+    const tick = () => {
+      const host = document.querySelector('.lr-tutorRobot .lr-cat')
+      const target = host?.shadowRoot?.querySelector('.lr-catBlink')
+      if (target && target.getAnimations().length > 0) return resolve(true)
+      if (performance.now() - started > 4200) return resolve(false)
+      requestAnimationFrame(tick)
+    }
+    tick()
+  })`)
   checks.lightCollapsed = {
     visibleCats: (await catInfo()).length,
     size: lightCat ? { w: round(lightCat.w), h: round(lightCat.h) } : null,
     filter: lightCat?.filter,
     bodyFill: lightCat?.bodyFill,
     bodyPath: lightCat?.bodyPath,
-    blinkAnimation: await evaluate("getComputedStyle(document.querySelector('.lr-catBlink')).animationName"),
-    blinkDuration: await evaluate("getComputedStyle(document.querySelector('.lr-catBlink')).animationDuration"),
-    eyeTransition: await evaluate("getComputedStyle(document.querySelector('[data-cat-eyes]')).transitionDuration"),
+    shadowCat: await evaluate("!!document.querySelector('.lr-tutorRobot .lr-cat')?.shadowRoot"),
+    blinkObserved,
+    blinkAnimation: await evaluate("(()=>{const b=document.querySelector('.lr-cat')?.shadowRoot?.querySelector('.lr-catBlink'); return b?getComputedStyle(b).animationName:null})()"),
+    continuousShadowAnimations: await evaluate("document.querySelector('.lr-tutorRobot .lr-cat')?.shadowRoot?.getAnimations({subtree:true}).length ?? -1"),
+    eyeTransition: await evaluate("(()=>{const e=document.querySelector('.lr-cat')?.shadowRoot?.querySelector('[data-cat-eyes]'); return e?getComputedStyle(e).transitionDuration:null})()"),
     robotBg: await evaluate("getComputedStyle(document.querySelector('.lr-tutorRobot')).backgroundColor"),
     robotBorder: await evaluate("getComputedStyle(document.querySelector('.lr-tutorRobot')).borderTopWidth"),
     robotShadow: await evaluate("getComputedStyle(document.querySelector('.lr-tutorRobot')).boxShadow"),
@@ -169,8 +183,8 @@ try {
   checks.lightCollapsed.ok = lightCat !== undefined
     && Math.round(lightCat.w) === 56 && Math.round(lightCat.h) === 56
     && !lightCat.filter.includes('invert') && lightCat.bodyPath?.startsWith('M5 35')
-    && checks.lightCollapsed.blinkAnimation === 'lr-cat-wink'
-    && checks.lightCollapsed.blinkDuration === '6.5s'
+    && checks.lightCollapsed.shadowCat === true && checks.lightCollapsed.blinkObserved === true
+    && checks.lightCollapsed.blinkAnimation === 'none'
     && checks.lightCollapsed.eyeTransition === '0.105s'
     && checks.lightCollapsed.robotBg === 'rgba(0, 0, 0, 0)'
     && checks.lightCollapsed.robotBorder === '0px'
@@ -194,7 +208,7 @@ try {
     gazeLight[name] = await gazeAt(point.x, point.y)
     await captureFrame()
   }
-  const headPoint = await evaluate("(()=>{const e=document.querySelector('.lr-tutorRobot [data-cat-head]');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
+  const headPoint = await evaluate("(()=>{const e=document.querySelector('.lr-tutorRobot .lr-cat')?.shadowRoot?.querySelector('[data-cat-head]');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
   const nearCenter = await gazeAt(headPoint.x, headPoint.y)
   await evaluate("window.dispatchEvent(new PointerEvent('pointerout', { relatedTarget: null }))")
   await sleep(160)
@@ -246,7 +260,7 @@ try {
     robotVisible: await evaluate("getComputedStyle(document.querySelector('.lr-tutorRobot')).visibility"),
     headerCatSize: openCats[0] ? { w: round(openCats[0].w), h: round(openCats[0].h) } : null,
     robotHiddenWhileOpen: await evaluate("getComputedStyle(document.querySelector('.lr-tutorRobot')).visibility"),
-    openCats: openCats.map(cat => ({ holder: cat.holder, w: round(cat.w), h: round(cat.h), filter: cat.filter })),
+    openCats: openCats.map(cat => ({ holder: cat.holder, w: round(cat.w), h: round(cat.h), filter: cat.filter, bodyFill: cat.bodyFill })),
     title: await evaluate(`(()=>{const n=document.querySelector('.lr-tutorName');const s=document.querySelector('.lr-tutorSubtitle');const r=n?.getBoundingClientRect();return {name:n?.textContent, role:s?.textContent, color:n?getComputedStyle(n).color:null, rect:r?{x:r.x,y:r.y,w:r.width,h:r.height}:null, html:document.querySelector('.lr-tutorTitle')?.innerHTML}})()`),
   }
   checks.openMorph.hoverOk = /matrix\(0\.9945\d*, -0\.1045\d*, 0\.1045\d*, 0\.9945\d*, 0, -2\)/.test(hoverTransform)
@@ -266,7 +280,7 @@ try {
     && openFinal.overflow === 'visible'
     && openCats.length === 1 && openCats[0].holder?.includes('lr-tutorBubble')
     && Math.round(openCats[0].w) === 33 && Math.round(openCats[0].h) === 33
-    && openCats[0].filter.includes('invert(1)')
+    && openCats[0].filter === 'none' && openCats[0].bodyFill === 'rgb(228, 227, 225)'
     && checks.openMorph.robotHiddenWhileOpen === 'hidden'
   checks.openMorph.conditions = {
     hover: checks.openMorph.hoverOk, press: checks.openMorph.pressOk, title: checks.openMorph.titleOk,
@@ -277,7 +291,7 @@ try {
     panelOverflow: openFinal.overflow === 'visible',
     cats: openCats.length === 1, holder: openCats[0].holder?.includes('lr-tutorBubble'),
     catW: Math.round(openCats[0].w) === 33, catH: Math.round(openCats[0].h) === 33,
-    filter: openCats[0].filter.includes('invert(1)'), hidden: checks.openMorph.robotHiddenWhileOpen === 'hidden',
+    filter: openCats[0].filter === 'none' && openCats[0].bodyFill === 'rgb(228, 227, 225)', hidden: checks.openMorph.robotHiddenWhileOpen === 'hidden',
   }
   await screenshot('04-open-empty-light')
 
@@ -291,7 +305,7 @@ try {
     expandedGaze[name] = { raw: cat?.eyeTransform ?? '', ...eyeOffset(cat?.eyeTransform) }
   }
   const panelAfterDrag = await panelFrame()
-  const headerCenter = await evaluate("(()=>{const e=document.querySelector('.lr-tutorHeadCatBtn [data-cat-head]');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
+  const headerCenter = await evaluate("(()=>{const e=document.querySelector('.lr-tutorHeadCatBtn .lr-cat')?.shadowRoot?.querySelector('[data-cat-head]');const r=e.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()")
   await move(headerCenter.x + 120, headerCenter.y + 40, 150)
   // Begin resizing: eyes should center and stay stable until finished.
   const rightHandle = await evaluate("(()=>{const d=document.querySelector('.lr-tutorResize').getBoundingClientRect();return {x:d.x+d.width/2,y:d.y+d.height/2}})()")
@@ -408,7 +422,7 @@ try {
     robotBorder: await evaluate("getComputedStyle(document.querySelector('.lr-tutorRobot')).borderTopWidth"),
     robotShadow: await evaluate("getComputedStyle(document.querySelector('.lr-tutorRobot')).boxShadow"),
   }
-  checks.darkCollapsed.ok = darkCat !== undefined && darkCat.filter.includes('invert(1)') && (await catInfo()).length === 1
+  checks.darkCollapsed.ok = darkCat !== undefined && !darkCat.filter.includes('invert') && darkCat.bodyFill === 'rgb(228, 227, 225)' && (await catInfo()).length === 1
     && checks.darkCollapsed.robotBg === 'rgba(0, 0, 0, 0)' && checks.darkCollapsed.robotBorder === '0px' && checks.darkCollapsed.robotShadow === 'none'
   await screenshot('07-dark-collapsed-cat')
   await clickRobot(380)
@@ -466,7 +480,7 @@ try {
     dockBusy: document.querySelector('.lr-tutorDock')?.classList.contains('is-busy'),
     dots: !!document.querySelector('.lr-tutorThinkingDots'),
     sendLabel: document.querySelector('.lr-sendBtn')?.getAttribute('aria-label'),
-    thinkAnim: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-catHead')).animationName,
+    thinkAnim: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-cat')?.shadowRoot?.querySelector('.lr-catAnim')).animationName,
     userMessage: document.querySelector('.lr-tutorQuestion')?.textContent ?? '',
   }))()`)
   await captureFrame()
@@ -492,8 +506,8 @@ try {
           katex: !!document.querySelector('.lr-tutorMarkdown .katex'),
           code: !!document.querySelector('.lr-tutorMarkdown .lr-codeBlock'),
           table: !!document.querySelector('.lr-tutorMarkdown .lr-mdTable'),
-          happyOpacity: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-catHappy')).opacity,
-          blinkOpacity: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-catBlink')).opacity,
+          happyOpacity: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-cat')?.shadowRoot?.querySelector('.lr-catHappy')).opacity,
+          blinkOpacity: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-cat')?.shadowRoot?.querySelector('.lr-catBlink')).opacity,
           saveNote: !!document.querySelector('.lr-saveNote'),
           copy: [...document.querySelectorAll('.lr-tutorAction')].some(b => /复制|Copy/.test(b.textContent || '')),
         }
@@ -518,8 +532,8 @@ try {
         if (!panel) return null
         return {
           state: panel.getAttribute('data-cat-state'),
-          happyOpacity: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-catHappy')).opacity,
-          blinkOpacity: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-catBlink')).opacity,
+          happyOpacity: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-cat')?.shadowRoot?.querySelector('.lr-catHappy')).opacity,
+          blinkOpacity: getComputedStyle(document.querySelector('.lr-tutorHeadCatBtn .lr-cat')?.shadowRoot?.querySelector('.lr-catBlink')).opacity,
         }
       })()`)
       if (snapshot && (snapshot.state === 'happy' || snapshot.happyOpacity === '1')) happyState = snapshot
@@ -560,8 +574,8 @@ try {
         return {
           state: robot.getAttribute('data-cat-state'),
           dialogOpen: !!document.querySelector('.lr-tutor'),
-          happyOpacity: getComputedStyle(robot.querySelector('.lr-catHappy')).opacity,
-          blinkOpacity: getComputedStyle(robot.querySelector('.lr-catBlink')).opacity,
+          happyOpacity: getComputedStyle(robot.querySelector('.lr-cat')?.shadowRoot?.querySelector('.lr-catHappy')).opacity,
+          blinkOpacity: getComputedStyle(robot.querySelector('.lr-cat')?.shadowRoot?.querySelector('.lr-catBlink')).opacity,
         }
       }
       return null
@@ -641,8 +655,8 @@ try {
   const reducedReader = await readerRect()
   await move(reducedReader.x + reducedReader.w * 0.08, reducedReader.y + reducedReader.h * 0.10, 180)
   const reducedCat = (await catInfo())[0]
-  const reducedBlink = await evaluate("getComputedStyle(document.querySelector('.lr-catBlink')).animationName")
-  const reducedEyeTransition = await evaluate("getComputedStyle(document.querySelector('[data-cat-eyes]')).transitionDuration")
+  const reducedBlink = await evaluate("(()=>{const b=document.querySelector('.lr-cat')?.shadowRoot?.querySelector('.lr-catBlink'); return b?getComputedStyle(b).animationName:null})()")
+  const reducedEyeTransition = await evaluate("(()=>{const e=document.querySelector('.lr-cat')?.shadowRoot?.querySelector('[data-cat-eyes]'); return e?getComputedStyle(e).transitionDuration:null})()")
   await clickRobot(140)
   const reducedPanel = await panelFrame()
   const reducedCats = await catInfo()

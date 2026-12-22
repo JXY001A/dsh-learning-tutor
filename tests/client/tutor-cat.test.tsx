@@ -37,7 +37,8 @@ afterEach(() => {
 describe('TutorCatAvatar and gaze math', () => {
   it('renders the exact prototype SVG, eyes and state classes', () => {
     const { container, rerender } = render(<TutorCatAvatar size={56} state="idle" />)
-    const svg = container.querySelector('svg') as SVGSVGElement
+    const host = container.querySelector('.lr-cat') as HTMLElement
+    const svg = host.shadowRoot?.querySelector('svg') as SVGSVGElement
     expect(svg.getAttribute('viewBox')).toBe('0 0 64 64')
     expect(svg.getAttribute('width')).toBe('56')
     expect(svg.querySelector('.lr-catBody')?.getAttribute('d')).toBe(TUTOR_CAT_BODY_PATH)

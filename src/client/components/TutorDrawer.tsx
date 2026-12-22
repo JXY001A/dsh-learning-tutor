@@ -2,8 +2,7 @@ import { AppendReadingNote, SaveReadingNote } from './ReadingNotes'
 import { TutorCatAvatar, type TutorCatState } from './TutorCatAvatar'
 import { TutorComposer } from './TutorComposer'
 import { notifyTutorLayout, onAnnotationLayout } from '@/client/lib/layout-events'
-import * as Dialog from '@radix-ui/react-dialog'
-import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useId, useRef, useState, type CSSProperties, type MouseEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Icon } from '@/client/components/Icon'
 import { IconButton } from '@/client/components/IconButton'
 import { LessonMarkdown } from '@/client/components/LessonMarkdown'
@@ -46,6 +45,21 @@ export function TutorRobotArt({ size = 56, className = '' }: { size?: number; cl
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)')?.matches === true
+}
+
+/** Deterministic launcher->panel transform derived only from stored geometry (zero layout reads). */
+function shellMatrixFromRobot(state: TutorWindowState): string {
+  const { bubble, robot } = state
+  if (bubble.width <= 0 || bubble.height <= 0) return 'matrix(1,0,0,1,0,0)'
+  return `matrix(${(robot.size / bubble.width).toFixed(5)},0,0,${(robot.size / bubble.height).toFixed(5)},${(robot.left - bubble.left).toFixed(2)},${(robot.top - bubble.top).toFixed(2)})`
+}
+
+function catMatrixFromRobot(state: TutorWindowState): string {
+  const { bubble, robot } = state
+  const scale = robot.size / 33
+  const tx = robot.left + robot.size / 2 - (bubble.left + 29)
+  const ty = robot.top + robot.size / 2 - (bubble.top + 28)
+  return `matrix(${scale.toFixed(5)},0,0,${scale.toFixed(5)},${tx.toFixed(2)},${ty.toFixed(2)})`
 }
 
 const LONG_TRANSCRIPT_THRESHOLD = 8
@@ -156,6 +170,7 @@ const TutorStreamingAnswer = memo(function TutorStreamingAnswer({ streamingMarkd
 
 export function TutorDrawer(props: TutorDrawerProps) {
   const t = useT(); const store = useWorkspaceStore()
+  const titleId = useId()
   const aiOpen = useWorkspace(state => state.aiOpen)
   const scrollerRef = useRef<HTMLDivElement>(null); const panelRef = useRef<HTMLDivElement>(null); const robotRef = useRef<HTMLDivElement>(null)
   const lastUserKey = useRef<string | null>(null)
@@ -174,7 +189,6 @@ export function TutorDrawer(props: TutorDrawerProps) {
   const [windowState, setWindowState] = useState<TutorWindowState>(() => createTutorWindowState(fallbackViewport()))
   const windowStateRef = useRef(windowState)
   const displayRobotRef = useRef<TutorWindowRobot>(windowState.robot)
-  const workbenchOriginRef = useRef({ left: 0, top: 0, scrollLeft: 0, scrollTop: 0 })
   const aiOpenRef = useRef(aiOpen); aiOpenRef.current = aiOpen
   const initializedRef = useRef(false)
   const prevOpenRef = useRef(aiOpen)
@@ -227,18 +241,11 @@ export function TutorDrawer(props: TutorDrawerProps) {
     notifyTutorLayout()
   }, [])
 
-  const applyRobotPosition = useCallback((robotState: TutorWindowRobot, host?: { rect: DOMRect | null; scrollLeft: number; scrollTop: number }) => {
+  const applyRobotPosition = useCallback((robotState: TutorWindowRobot) => {
     const robot = robotRef.current
     if (robot === null) return
-    const workbench = host === undefined
-      ? robot.closest<HTMLElement>('.lr-workbench') ?? (typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('.lr-workbench'))
-      : null
-    const rect = host === undefined ? workbench?.getBoundingClientRect() ?? null : host.rect
-    const scrollLeft = host === undefined ? workbench?.scrollLeft ?? 0 : host.scrollLeft
-    const scrollTop = host === undefined ? workbench?.scrollTop ?? 0 : host.scrollTop
-    workbenchOriginRef.current = { left: rect?.left ?? 0, top: rect?.top ?? 0, scrollLeft, scrollTop }
-    robot.style.left = `${robotState.left - workbenchOriginRef.current.left + scrollLeft}px`
-    robot.style.top = `${robotState.top - workbenchOriginRef.current.top + scrollTop}px`
+    robot.style.left = `${robotState.left}px`
+    robot.style.top = `${robotState.top}px`
     robot.style.width = `${robotState.size}px`
     robot.style.height = `${robotState.size}px`
     notifyTutorLayout()
@@ -249,15 +256,13 @@ export function TutorDrawer(props: TutorDrawerProps) {
    * user's remembered drag position. Scroll updates only touch this DOM layer (rAF),
    * so the expanded window never moves and scrolling never triggers React renders.
    */
-  const refreshRobotAvoidance = useCallback((host?: { rect: DOMRect | null; scrollLeft: number; scrollTop: number }) => {
+  const refreshRobotAvoidance = useCallback(() => {
     if (aiOpenRef.current) return
     const robot = robotRef.current
     if (robot !== null && robot.dataset.dragging === 'true') return
     const workbench = robot?.closest<HTMLElement>('.lr-workbench')
       ?? (typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('.lr-workbench'))
-    const rect = host === undefined ? workbench?.getBoundingClientRect() ?? null : host.rect
-    const scrollLeft = host === undefined ? workbench?.scrollLeft ?? 0 : host.scrollLeft
-    const scrollTop = host === undefined ? workbench?.scrollTop ?? 0 : host.scrollTop
+    const rect = workbench?.getBoundingClientRect() ?? null
     const viewportWidth = typeof window === 'undefined' ? 1024 : (window.innerWidth || 1024)
     const viewportHeight = typeof window === 'undefined' ? 768 : (window.innerHeight || 768)
     const visual = typeof window === 'undefined' ? null : window.visualViewport
@@ -288,7 +293,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
     const canonical = windowStateRef.current.robot
     const display = avoidRobotObstacles(canonical, viewport, obstacles)
     displayRobotRef.current = display
-    applyRobotPosition(display, { rect, scrollLeft, scrollTop })
+    applyRobotPosition(display)
   }, [applyRobotPosition])
 
   const setMorphDom = useCallback((mode: 'opening' | 'closing' | null) => {
@@ -349,15 +354,32 @@ export function TutorDrawer(props: TutorDrawerProps) {
     if (mode === 'closing') openingPendingRef.current = false
     morphingRef.current = mode
     setMorphDom(mode)
-    const duration = mode === 'closing' ? 140 : 160
+    const state = windowStateRef.current
+    const robotTransform = shellMatrixFromRobot(state)
+    const catRobotTransform = catMatrixFromRobot(state)
+    const identity = 'matrix(1,0,0,1,0,0)'
+    const duration = mode === 'closing' ? 180 : 220
     const easing = 'cubic-bezier(.2,.8,.2,1)'
     const fill = mode === 'closing' ? 'forwards' : 'none'
+    const fromTransform = mode === 'opening' ? robotTransform : identity
+    const toTransform = mode === 'opening' ? identity : robotTransform
     const animation = shell.animate(
-      mode === 'closing'
-        ? [{ opacity: 1, transform: 'translateY(0)' }, { opacity: 0, transform: 'translateY(6px)' }]
-        : [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+      [
+        { transform: fromTransform, opacity: mode === 'opening' ? 0.4 : 1 },
+        { transform: toTransform, opacity: mode === 'opening' ? 1 : 0.35 },
+      ],
       { duration, easing, fill },
     )
+    const catButton = panel.querySelector<HTMLElement>('.lr-tutorHeadCatBtn')
+    if (catButton !== null && typeof catButton.animate === 'function') {
+      catButton.animate(
+        [
+          { transform: mode === 'opening' ? catRobotTransform : identity },
+          { transform: mode === 'opening' ? identity : catRobotTransform },
+        ],
+        { duration, easing, fill },
+      )
+    }
     panelAnimRef.current = animation
     if (mode === 'closing' && typeof document !== 'undefined') {
       const addReverseHit = (box: { left: number; top: number; width: number; height: number } | null) => {
@@ -369,7 +391,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
           event.preventDefault(); event.stopPropagation()
           reverseCloseRef.current()
         })
-        document.body.appendChild(hit)
+        ;(panel.parentElement ?? document.body).appendChild(hit)
         reverseHitsRef.current.push(hit)
       }
       const catRect = panel.querySelector<HTMLElement>('.lr-tutorHeadCatBtn')?.getBoundingClientRect() ?? null
@@ -403,6 +425,17 @@ export function TutorDrawer(props: TutorDrawerProps) {
     if (!startMorph('closing')) { cancelMorph(); finishClose() }
   }, [cancelMorph, finishClose, startMorph, store])
   reverseCloseRef.current = requestClose
+  useEffect(() => {
+    if (!aiOpen) return undefined
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      if (composingRef.current || event.isComposing || morphingRef.current === 'closing') return
+      event.preventDefault(); event.stopPropagation()
+      reverseCloseRef.current()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [aiOpen])
 
   // Consume the opening pending flag only once the dialog DOM is mounted and the morph actually starts.
   const tryStartOpeningMorph = useCallback(() => {
@@ -631,7 +664,6 @@ export function TutorDrawer(props: TutorDrawerProps) {
       x: number; y: number; moved: boolean
       base: TutorWindowState
       viewport: TutorRect
-      host: { rect: DOMRect | null; scrollLeft: number; scrollTop: number }
       left: number; top: number
     } | null = null
     const move = (event: PointerEvent | MouseEvent) => {
@@ -644,7 +676,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
       const draft = moved.pinned ? moved : { ...moved, pinned: true }
       windowStateRef.current = draft
       displayRobotRef.current = draft.robot
-      applyRobotPosition(draft.robot, drag.host)
+      applyRobotPosition(draft.robot)
     }
     const remove = () => {
       window.removeEventListener('pointermove', move as EventListener, true); window.removeEventListener('mousemove', move as EventListener, true)
@@ -669,9 +701,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
       const base: TutorWindowState = display.left === canonical.robot.left && display.top === canonical.robot.top
         ? canonical
         : { ...canonical, robot: { ...canonical.robot, left: display.left, top: display.top } }
-      const workbench = robot.closest<HTMLElement>('.lr-workbench') ?? (typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('.lr-workbench'))
-      const host = { rect: workbench?.getBoundingClientRect() ?? null, scrollLeft: workbench?.scrollLeft ?? 0, scrollTop: workbench?.scrollTop ?? 0 }
-      active = { x: event.clientX, y: event.clientY, moved: false, base, viewport: getViewport(), host, left: base.robot.left, top: base.robot.top }
+      active = { x: event.clientX, y: event.clientY, moved: false, base, viewport: getViewport(), left: base.robot.left, top: base.robot.top }
       try { if ('pointerId' in event) robot.setPointerCapture(event.pointerId) } catch { /* window listeners remain the fallback */ }
       window.addEventListener('pointermove', move as EventListener, true); window.addEventListener('mousemove', move as EventListener, true)
       window.addEventListener('pointerup', finish as EventListener, true); window.addEventListener('mouseup', finish as EventListener, true)
@@ -990,13 +1020,11 @@ export function TutorDrawer(props: TutorDrawerProps) {
     height: liveWindowState.bubble.height,
     maxHeight: liveWindowState.bubble.height,
   }
-  // The launcher is absolutely positioned inside the same .lr-workbench that owns reading.
-  // Layout effects keep the cached workbench origin fresh before paint, so render never forces layout.
-  const origin = workbenchOriginRef.current
+  // The launcher lives in the persistent overlay host and uses viewport coordinates directly.
   const displayRobot = displayRobotRef.current
   const robotStyle: CSSProperties = {
-    left: displayRobot.left - origin.left + origin.scrollLeft,
-    top: displayRobot.top - origin.top + origin.scrollTop,
+    left: displayRobot.left,
+    top: displayRobot.top,
     width: displayRobot.size,
     height: displayRobot.size,
   }
@@ -1022,20 +1050,21 @@ export function TutorDrawer(props: TutorDrawerProps) {
       >
         <TutorCatAvatar size={displayRobot.size} state={catState} headRef={robotHeadRef} eyesRef={robotEyesRef} />
       </div>
-      <Dialog.Root open={aiOpen} onOpenChange={open => { if (!open) { if (aiOpen) requestClose() } else if (!aiOpen) store.getState().setTutorOpen(true) }} modal={false}>
-        <Dialog.Content
+      {aiOpen ? (
+        <div
           ref={setPanelRef}
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby={titleId}
           className={'lr-tutor lr-tutorBubble' + (liveWindowState.direction === 'sheet' ? ' is-sheet' : '') + (maximized ? ' is-maximized' : '') + (pinned ? ' is-pinned' : '')}
           style={bubbleStyle}
+          data-state="open"
           data-direction={liveWindowState.direction}
           data-mode={maximized ? 'expanded' : liveWindowState.direction === 'sheet' ? 'sheet' : liveWindowState.direction === 'default' ? 'default' : 'floating'}
           data-pinned={pinned}
           data-dragging={dragging === 'bubble' ? 'true' : undefined}
           data-resizing={resizing ? 'true' : undefined}
           data-cat-state={catDataState}
-          onPointerDownOutside={event => event.preventDefault()}
-          onInteractOutside={event => event.preventDefault()}
-          onEscapeKeyDown={event => { event.preventDefault(); if (!composingRef.current && morphingRef.current !== 'closing') requestClose() }}
         >
           <button type="button" className="lr-tutorHeadCatBtn" aria-label={t('ai.collapse')} title={t('ai.collapse')} aria-expanded={aiOpen} onClick={() => {
             if (Date.now() - suppressReverseClickRef.current < 400) return
@@ -1050,14 +1079,14 @@ export function TutorDrawer(props: TutorDrawerProps) {
           </button>
           <div ref={shellRef} className="lr-tutorShell">
           <div ref={surfaceRef} className="lr-tutorSurface">
-            <Dialog.Title className="lr-srOnly">{t('ai.title')}</Dialog.Title>
-            <Dialog.Description className="lr-srOnly">{t('ai.emptyBody')}</Dialog.Description>
+            <span id={titleId} className="lr-srOnly">{t('ai.title')}</span>
+            <span className="lr-srOnly">{t('ai.emptyBody')}</span>
             <div className="lr-tutorHead" data-drag-handle="" title={t('ai.dragPanel')} onMouseDown={onBubbleDragStart}>
               <span className="lr-tutorTitle"><span className="lr-tutorName">{t('ai.catName')}</span><small className="lr-tutorSubtitle">{t('ai.catRole')}</small></span>
               <span className="lr-tutorHeadActions">
                 <button type="button" className="lr-tutorPinBtn" aria-label={pinned ? t('ai.unpin') : t('ai.pin')} title={pinned ? t('ai.unpin') : t('ai.pin')} aria-pressed={pinned} onClick={togglePinned}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={pinned ? 'M12 17v4M7 3h10l-1.5 7H8.5L7 3ZM8.5 10h7l1 7h-9l1-7Z' : 'M12 17v4M7 3h10l-1.5 7H8.5L7 3ZM8.5 10h7l1 7h-9l1-7Z'} /></svg></button>
                 <button type="button" className="lr-tutorMaxBtn" aria-label={maximized ? t('ai.restoreSize') : t('ai.maximize')} title={maximized ? t('ai.restoreSize') : t('ai.maximize')} aria-pressed={maximized} onClick={toggleMaximized}><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={maximized ? 'M10 4V10H4M14 20V14H20M10 10L4 4M14 14L20 20' : 'M4 10V4H10M14 20H20V14M4 4L10 10M20 20L14 14'} /></svg></button>
-                <Dialog.Close asChild><IconButton icon="close" label={t('ai.close')} tooltip={false} className="lr-tutorClose" /></Dialog.Close>
+                <IconButton icon="close" label={t('ai.close')} tooltip={false} className="lr-tutorClose" onClick={requestClose} />
               </span>
             </div>
             <div className="lr-tutorBody" ref={scrollerRef} aria-live="polite" onScroll={() => { const scroller = scrollerRef.current; if (scroller === null) return; savedScrollTop.current = scroller.scrollTop; renderedScrollHeightRef.current = scroller.scrollHeight; stickToBottom.current = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 36; setAway(!stickToBottom.current) }}>
@@ -1100,8 +1129,8 @@ export function TutorDrawer(props: TutorDrawerProps) {
           <div className="lr-tutorResize" role="separator" aria-orientation="vertical" aria-label={t('ai.resize')} aria-valuemin={TUTOR_MIN_WIDTH} aria-valuemax={TUTOR_RESIZE_MAX_WIDTH} aria-valuenow={effectiveWidth} tabIndex={0} onPointerDown={onResizeStart('width')} onKeyDown={event => onResizeKeyDown('width', event)}><span /></div>
           <div className="lr-tutorResizeHeight" role="separator" aria-orientation="horizontal" aria-label={t('ai.resizeHeight')} aria-valuemin={TUTOR_RESIZE_MIN_HEIGHT} aria-valuemax={Math.max(liveWindowState.bubble.height, TUTOR_RESIZE_MIN_HEIGHT)} aria-valuenow={liveWindowState.bubble.height} tabIndex={0} onPointerDown={onResizeStart('height')} onKeyDown={event => onResizeKeyDown('height', event)}><span /></div>
           <div className="lr-tutorResizeCorner" role="separator" aria-orientation="vertical" aria-label={t('ai.resizeCorner')} aria-valuenow={Math.round(effectiveWidth)} tabIndex={0} onPointerDown={onResizeStart('both')} onKeyDown={event => onResizeKeyDown('width', event)} />
-        </Dialog.Content>
-      </Dialog.Root>
+        </div>
+      ) : null}
     </>
   )
 }

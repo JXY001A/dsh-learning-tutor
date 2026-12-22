@@ -1542,7 +1542,6 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
           onCaptureSelection={scheduleCaptureSelection}
           onCloseSplit={() => changeView('readme')}
         />
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerCommit={sharedTutorDraft.flushDraft} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else if (lesson !== null && actualView === 'split') {
@@ -1589,7 +1588,6 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
             />
           </section>
         </div>
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerCommit={sharedTutorDraft.flushDraft} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else if (lesson !== null) {
@@ -1616,7 +1614,6 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
             <LessonPager courseLessons={courseLessons} currentKey={lesson.key} onOpenLesson={openLesson} />
           </article>
         </main>
-        <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerCommit={sharedTutorDraft.flushDraft} onComposerOpen={sharedTutorDraft.markComposerOpen} />
       </div>
     )
   } else {
@@ -1626,6 +1623,11 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const sourcePath = load.status === 'ready' && typeof load.data.source === 'string' ? load.data.source : ''
   const busy = load.status === 'loading' || (load.status === 'ready' && load.refreshing)
   const actualLesson = lesson
+  const tutorOverlay = lesson === null ? null : (
+    <div className="lr-tutorOverlayHost" data-lr-tutor-host="">
+      <TutorDrawer lesson={lesson} phase={phase} thread={thread} busy={drawerBusy} onSubmit={submitTutorQuestion} onLocate={locateReference} onStop={drawerStop} feedbacks={tutorFeedbacks} onRetry={retryTutor} onReleasePending={releasePending} getAnchor={resolveTutorAnchor} onComposerInput={sharedTutorDraft.markLocalDraftEdit} onComposerCommit={sharedTutorDraft.flushDraft} onComposerOpen={sharedTutorDraft.markComposerOpen} />
+    </div>
+  )
 
   return (
     <div
@@ -1646,6 +1648,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
         onOpenNotes={() => store.getState().openNotes()}
       /> : null}
       {body}
+      {tutorOverlay}
       {notesOpen ? (
         <NotesCenter
           context={lesson === null ? null : {

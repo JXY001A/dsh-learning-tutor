@@ -60,3 +60,50 @@
 - 新增 `does not re-render the lesson markdown when the tutor popup opens or closes` 回归测试。
 
 隔离 Electron 42k DOM + 7 条标注的复测中，打开弹窗只剩一次约 160ms 的长任务（主要为 Radix/Dialog 挂载引起的样式重算）；进一步隔离该全页重算作为后续 P0-3 观察项。真实 DSH 中打开/关闭不再触发工作区 Markdown 与笔记子树重渲染。
+
+## 7. 架构重构：常驻隔离浮层 + Shadow DOM 猫咪动画
+
+在保留视觉与交互语义的前提下，对团子浮层做了结构级调整：
+
+- **常驻浮层宿主**：`TutorDrawer` 从 `.lr-workbench` 内部移到 `.lr-root` 末尾的 `.lr-tutorOverlayHost` 中，使用视口坐标（不再换算 workbench 原点）；宿主固定满屏、`pointer-events:none`、`contain:layout style paint`，面板和机器人作为子层独立定位。机器人/面板打开不再插入课程工作区 DOM。
+- **去掉助教浮层的 Radix Dialog**：改为原生非模态 `role="dialog" aria-modal="false"` + `aria-labelledby`，保留 Esc 关闭（输入法组合输入时忽略）、关闭后焦点回到机器人、外部点击不关闭；面板仍在关闭时卸载，保持既有测试和内存语义。
+- **恢复并重写猫咪动画**：
+  - 恢复静置眨眼：改为每 6.5s 触发一次约 150ms 的 WAAPI 动画（JS 定时、无持续 CSS 动画），不再让浏览器每帧重绘 SVG。
+  - 恢复思考动画 `lr-cat-ponder`：放在 Shadow DOM 内的 HTML 包装层上用 `transform` 驱动，避免 SVG 动画在长讲义 + CSS 高亮下引发整页重绘。
+  - 恢复打开/关闭放大/回缩动画：由已保存的 `TutorWindowState` 直接计算机器人到面板的 `matrix()`（零布局读取），替代旧的 `getBoundingClientRect()` 测量式 FLIP；并恢复机器人表情眼睛过渡、Dock 聚焦过渡。
+  - 猫咪颜色改为 Shadow DOM 内的 CSS 变量（`--lr-cat-body/--lr-cat-eye`），不再对动画祖先使用 `filter:invert()`；面板打开时隐藏的机器人停止思考动画；`prefers-reduced-motion` 下全部降级。
+- 新增/更新的回归断言位于 `tests/client/tutor-cat.test.tsx`、`tests/client/tutor-placement.test.ts`、`scripts/m3-cat-check.mjs`。
+
+## 8. 重构后验证数据
+
+### 8.1 隔离 DSH Desktop 0.3.0-rc.4（Electron 44 / Chrome 152）
+
+环境：隔离 `DSH_HOME=/tmp/dsh-sb-home` + 隔离 `--user-data-dir`，真实课程 fixture，注入 48,000 个噪声节点（页面总计约 50,617 个元素）和 `lr-saved-excerpt` CSS 高亮；无真实模型调用。
+
+| 场景 | 结果 |
+|---|---|
+| 关闭静置 5s CPU 采样 | `0, 0, 0.2, 0, 3, 0.8`（3s 内 `TaskDuration=0`、`RecalcStyleCount=0`） |
+| 打开弹窗后 5s CPU 采样 | `0, 2.4, 5.7, 11.2, 5.3, 5.0`；平均 **4.9%**，峰值 **11.2%** |
+| 打开路径 Long Task / >50ms 帧 | **0 个 / 0 个**；最大帧 **25.3ms** |
+| 打开路径 `UpdateLayoutTree` | 最大 **17.1ms / 6,790 元素**（不再整页 5 万+ 元素重算） |
+| 打开后静置 3s | `TaskDuration=0.079s`，`RecalcStyleCount=1`，`LayoutCount=1` |
+| 强制思考状态 3s | 只运行 1 个 Shadow DOM 内 `transform` 动画；CPU 采样约 5–14%，`LayoutCount=0` |
+| 关闭后 5s CPU 采样 | 初始关闭清理后稳定到 `0.2%` |
+
+说明：页面刷新后的**第一次点击**若发生在团子机器人上，DSH 宿主自身会因设置 `html[data-input-modality="pointer"]` 触发一次整页样式重算（trace 中命中宿主选择器 `html[data-input-modality="pointer"] body :focus-visible:not(:read-write)`，注入噪声后约 140ms）。先在页面任意位置点击一次、让宿主输入模态落定后，再测打开路径即上表结果；这不是插件浮层的布局/样式开销。
+
+### 8.2 Vite harness
+
+- 输入性能：`Input.insertText` 平均 **3.1ms** / 最大 **9.2ms**，帧 p95 **16.8ms**，Long Task **0**，`getBoundingClientRect` / `scrollHeight` 均为 **0 次**（`scripts/m3-input-perf-check.mjs after`）。
+- `scripts/m3-cat-check.mjs`：17/17 通过（含 Shadow DOM 眨眼观测、思考动画、打开/关闭、深色、草稿、减少动效）。
+- `scripts/m3-cat-motion-check.mjs after`：21/21 通过。
+- `npm run check`：52 个测试文件 / 403 项测试通过；typecheck、lint（0 error，仅 2 条既有 warning）、build、check:package、check:runtime（16 项）通过。
+- `npm run visual:check`：7 个视口/主题、13 个场景、16 项断言、0 errors；`npm run navigation:check`：48/48，0 errors。
+
+### 8.3 本轮修改文件
+
+- `src/client/components/LessonWorkspace.tsx`：浮层移出工作区，挂载到唯一常驻宿主。
+- `src/client/components/TutorDrawer.tsx`：原生非模态浮层、视口坐标定位、零测量 morph、Esc/关闭语义。
+- `src/client/components/TutorCatAvatar.tsx`：Shadow DOM 猫咪、WAAPI 眨眼、HTML 包装层思考动画、主题变量。
+- `src/client/styles/tutor.css`：常驻宿主 containment、去除全局 SVG 动画与动画祖先 filter、恢复过渡。
+- `tests/client/tutor-cat.test.tsx`、`tests/client/tutor-placement.test.ts`、`scripts/m3-cat-check.mjs`：适配 Shadow DOM 与动画回归。
