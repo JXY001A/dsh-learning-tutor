@@ -127,4 +127,6 @@ const payload = await response.json()
 assert.equal(payload.lessons.length, 3)
 assert.equal(payload.lessons[0].code[0].name, 'hello.py')
 
-console.log('check ok: package, patch, locales, icon, Host route and sample lesson payloads')
+execFileSync(process.execPath, ['--test', join(root, 'tests/practice-editor.test.mjs')], { stdio: 'inherit' })
+
+console.log('check ok: package, patch, locales, icon, Host route, sample lessons and practice editor')

@@ -6,7 +6,7 @@
 
 > **当前状态：早期原型（0.1.0）。** 已有能力是一套 Stitch 风格的学习工作台 + 本地课程阅读器。课程目前仍从固定的 `~/Desktop/learn-embedding` 读取。规划中的「通用课程库、课程生成、历史课程导入」见 [ROADMAP.md](ROADMAP.md)。
 
-**当前实现代码：** [`client.js`](client.js)（126 KB，浏览器端全宽学习页 / 右侧栏 / 阅读器 / AI 抽屉）、[`index.js`](index.js)（Host 只读课程路由）、[`scripts/check.mjs`](scripts/check.mjs)（自检）、[`tests/fixtures/sample-course`](tests/fixtures/sample-course)（自检样例）。包入口与 DSH 配置见 [`package.json`](package.json) 和 [`cordis.patch.yml`](cordis.patch.yml)。
+**当前实现代码：** [`client.js`](client.js)（浏览器端学习工作台、阅读器、AI 抽屉与练习编辑器）、[`index.js`](index.js)（Host 只读课程路由）、[`scripts/check.mjs`](scripts/check.mjs)（自检）、[`tests/fixtures/sample-course`](tests/fixtures/sample-course)（自检样例）。包入口与 DSH 配置见 [`package.json`](package.json) 和 [`cordis.patch.yml`](cordis.patch.yml)。
 
 ![课程总览与全宽学习工作台](docs/images/overview.jpg)
 
@@ -15,6 +15,7 @@
 - **左侧一级入口**：`学习教程` 与「插件」「自动化任务」「上下文洞察」并列；点击后占据主区域，保留左侧导航。右侧栏原标签页继续可用。
 - **课程总览**：从本地编号课程目录生成总览；显示课名、摘要、参考代码数量。
 - **阅读工作台**：52px 顶栏、可折叠章节目录、Markdown 讲义、参考代码、可拖动分屏对照。
+- **Python 练习副本**：从参考代码打开独立可编辑副本，显示行号并提供运行 / 停止 / 重置与 stdout / stderr / 状态区域；原始课程文件保持只读。
 - **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把引用与问题送入当前 DSH 会话。
 - **AI 助教抽屉**：展示当前会话中由本插件发起的真实提问、流式回答和追问；提示词带 `【学习教程助教】` 标记以区分普通对话。
 - **主题**：跟随 DSH 的浅色 / 深色主题信号，不改宿主主题。
@@ -80,6 +81,8 @@ cp -R tests/fixtures/sample-course/* ~/Desktop/learn-embedding/
 
 - 当前版本只读取 `~/Desktop/learn-embedding/` 下编号为 `01_`…`10_` 的目录。
 - 只读取每课 `README.md` 和同层 `.py` 文件；不进入子目录，不读取 `.pt` / `.npy` 等数据文件，不修改原文件。
+- 练习编辑器只保留当前工作台内存中的草稿，不写回课程文件；项目目前没有适合的草稿持久化抽象。
+- 练习运行不由插件执行。`Run` 通过可选 `execution` 注入接口调用外部 runner，未连接 runner 时按钮禁用。
 - Host 半边只注册一个需要已登录 Peer 的同源只读 GET 路由：`/dsh-learning-tutor/lessons.json`。浏览器半边不访问其它数据源、不联网。
 - AI 面板不建立独立会话，也不调用额外模型；它读取当前会话已有消息，并通过现有输入动作让助教在当前会话回答。
 - 插件发出的提问带可见标记 `【学习教程助教】`；AI 抽屉只展示带该标记的提问及其后连续的助手正文。在主聊天里直接发送的消息不会进入该抽屉。
@@ -92,7 +95,9 @@ cp -R tests/fixtures/sample-course/* ~/Desktop/learn-embedding/
 - 全宽页绑定当前选中的会话（`dsh.sessions.current` / `mainView`）；没有可用会话时会显示提示，可先新建会话或点左侧会话返回。
 - 课程 / 模式状态保留在学习页或右侧栏标签内存中，刷新或重新打开回到课程总览。
 - 字体声明 `Inter` / `Noto Sans SC` / `JetBrains Mono`；未打包字体，缺失时回退到 DSH 字体变量和系统中文字体。
-- 页面不执行生成内容中的代码；参考代码只读展示。
+- 参考代码只读展示；练习编辑器只修改独立副本，不会自行执行代码。只有显式注入的 runner 能接收运行请求。
+- Runner 接口为 `execution.run(code, { language: 'python', signal })`，返回 `{ stdout: string, stderr: string, status: string | number }`；停止操作会 abort 该 signal。接入方需在页面 slot props 上提供该 `execution` 对象。
+- 练习副本目前仅在当前工作台生命周期内保留；离开或刷新页面会丢失，尚未接入持久化。
 - 章节内容仅作为可读 Markdown 展示；链接不会被执行。
 
 ## 开发
@@ -100,7 +105,7 @@ cp -R tests/fixtures/sample-course/* ~/Desktop/learn-embedding/
 ```bash
 node --check index.js
 node --check client.js
-node scripts/check.mjs        # 或 npm test
+node scripts/check.mjs        # 或 npm test；包含练习编辑器交互测试
 ```
 
 `scripts/check.mjs` 使用 `tests/fixtures/sample-course`，不依赖个人 Desktop 内容，也不需要安装依赖；GitHub Actions 中的 `check` 会运行同一脚本。
@@ -146,6 +151,6 @@ ROADMAP.md            后续方向
 
 ## English summary
 
-**dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. It renders numbered Markdown lessons from `~/Desktop/learn-embedding` (with optional Python reference files), supports a resizable split view, and turns selected text or code into quoted questions sent to the current DSH session. The AI drawer shows only messages originating from this plugin, marked `【学习教程助教】`.
+**dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. It renders numbered Markdown lessons from `~/Desktop/learn-embedding` (with optional Python reference files), supports a resizable split view and an in-memory practice copy for Python examples, and turns selected text or code into quoted questions sent to the current DSH session. Practice execution requires an injected runner; source examples stay read-only.
 
 A generic unified course library, course authoring prompts, guided generation, and historical-course import are planned and not implemented yet. Current checks are self-contained: `node scripts/check.mjs`.

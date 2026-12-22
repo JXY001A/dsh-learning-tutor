@@ -46,6 +46,26 @@ window.__ModuleLoader__.load({
       'code.emptyHint': '第 10 课是选学阅读，只有讲义。',
       'code.lines': '共 {count} 行',
       'code.selectFile': '选择参考代码文件',
+      'practice.open': '打开练习副本',
+      'practice.reference': '查看参考代码',
+      'practice.title': '练习副本',
+      'practice.notice': '这是独立副本；课程中的参考代码不会被修改。',
+      'practice.editorLabel': '练习代码编辑器：{filename}',
+      'practice.editHint': '可直接编辑代码；按 Tab 插入四个空格。',
+      'practice.lines': '练习副本 · {count} 行',
+      'practice.run': '运行',
+      'practice.stop': '停止',
+      'practice.reset': '重置',
+      'practice.stdout': '标准输出',
+      'practice.stderr': '错误输出',
+      'practice.status': '运行状态',
+      'practice.status.ready': '就绪',
+      'practice.status.unavailable': '运行器尚未连接',
+      'practice.status.running': '正在运行…',
+      'practice.status.stopped': '已停止',
+      'practice.status.error': '运行失败',
+      'practice.output.empty': '（无输出）',
+      'practice.error.result': '运行器必须返回 stdout、stderr 和 status。',
       'ask.label': '问助教',
       'ask.instruction': '请助教讲解上面引用的这段内容。',
       'ask.codeInstruction': '请助教解释上面引用的这段代码。',
@@ -126,6 +146,26 @@ window.__ModuleLoader__.load({
       'code.emptyHint': 'Lesson 10 is optional reading and contains only notes.',
       'code.lines': '{count} lines',
       'code.selectFile': 'Choose a reference code file',
+      'practice.open': 'Open practice copy',
+      'practice.reference': 'View reference',
+      'practice.title': 'Practice copy',
+      'practice.notice': 'This is a separate copy; the lesson reference will not be changed.',
+      'practice.editorLabel': 'Practice code editor: {filename}',
+      'practice.editHint': 'Edit the code directly; press Tab to insert four spaces.',
+      'practice.lines': 'Practice copy · {count} lines',
+      'practice.run': 'Run',
+      'practice.stop': 'Stop',
+      'practice.reset': 'Reset',
+      'practice.stdout': 'stdout',
+      'practice.stderr': 'stderr',
+      'practice.status': 'Run status',
+      'practice.status.ready': 'Ready',
+      'practice.status.unavailable': 'Runner not connected',
+      'practice.status.running': 'Running…',
+      'practice.status.stopped': 'Stopped',
+      'practice.status.error': 'Run failed',
+      'practice.output.empty': '(no output)',
+      'practice.error.result': 'The runner must return stdout, stderr, and status.',
       'ask.label': 'Ask the tutor',
       'ask.instruction': 'Please explain the quoted lesson passage above.',
       'ask.codeInstruction': 'Please explain the quoted code above.',
@@ -745,6 +785,156 @@ window.__ModuleLoader__.load({
             h('span', { key: 't', className: 'lr-codeText' }, highlightCode(line, block.lang)))))))
     }
 
+    /**
+     * The injected runner receives Python source and an AbortSignal, and must
+     * resolve to { stdout: string, stderr: string, status: string | number }.
+     * The editor never evaluates code itself.
+     */
+    function PracticeEditor(props) {
+      const source = typeof props.source === 'string' ? props.source : ''
+      const execution = props.execution
+      const t = props.t
+      const [code, setCode] = useState(typeof props.initialCode === 'string' ? props.initialCode : source)
+      const [runState, setRunState] = useState({ phase: 'idle', stdout: '', stderr: '', status: '' })
+      const [scrollTop, setScrollTop] = useState(0)
+      const activeRun = useRef(null)
+      const runSequence = useRef(0)
+      const canRun = execution !== null && execution !== undefined && typeof execution.run === 'function'
+      const lines = code.split('\n')
+
+      const cancelActiveRun = () => {
+        const current = activeRun.current
+        if (current === null) return false
+        activeRun.current = null
+        current.controller.abort()
+        return true
+      }
+
+      useEffect(() => () => {
+        cancelActiveRun()
+      }, [])
+
+      const updateCode = (nextCode) => {
+        cancelActiveRun()
+        setCode(nextCode)
+        if (typeof props.onChange === 'function') props.onChange(nextCode)
+        setRunState({ phase: 'idle', stdout: '', stderr: '', status: '' })
+      }
+
+      const runCode = async () => {
+        if (!canRun || activeRun.current !== null) return
+        const controller = new AbortController()
+        const sequence = ++runSequence.current
+        activeRun.current = { controller, sequence }
+        setRunState({
+          phase: 'running',
+          stdout: '',
+          stderr: '',
+          status: t('practice.status.running'),
+        })
+        try {
+          const result = await execution.run(code, { language: 'python', signal: controller.signal })
+          if (activeRun.current === null || activeRun.current.sequence !== sequence) return
+          if (result === null || typeof result !== 'object'
+            || typeof result.stdout !== 'string' || typeof result.stderr !== 'string'
+            || !((typeof result.status === 'string' && result.status.trim() !== '')
+              || (typeof result.status === 'number' && Number.isFinite(result.status)))) {
+            throw new Error(t('practice.error.result'))
+          }
+          activeRun.current = null
+          setRunState({
+            phase: 'finished',
+            stdout: result.stdout,
+            stderr: result.stderr,
+            status: String(result.status),
+          })
+        } catch (error) {
+          if (activeRun.current === null || activeRun.current.sequence !== sequence) return
+          activeRun.current = null
+          if (controller.signal.aborted) {
+            setRunState({ phase: 'stopped', stdout: '', stderr: '', status: t('practice.status.stopped') })
+          } else {
+            setRunState({
+              phase: 'error',
+              stdout: '',
+              stderr: error instanceof Error ? error.message : String(error),
+              status: t('practice.status.error'),
+            })
+          }
+        }
+      }
+
+      const stopCode = () => {
+        if (!cancelActiveRun()) return
+        setRunState({ phase: 'stopped', stdout: '', stderr: '', status: t('practice.status.stopped') })
+      }
+
+      const resetCode = () => {
+        cancelActiveRun()
+        updateCode(source)
+      }
+
+      const status = runState.phase === 'idle'
+        ? (canRun ? t('practice.status.ready') : t('practice.status.unavailable'))
+        : runState.status
+      const editorLabel = t('practice.editorLabel', { filename: props.filename })
+      const gutter = h('div', {
+        className: 'lr-practiceGutter',
+        'aria-hidden': 'true',
+        style: { transform: `translateY(-${scrollTop}px)` },
+      }, lines.map((_, index) => h('span', { key: index }, String(index + 1))))
+      return h('section', { className: 'lr-practiceEditor', 'aria-label': t('practice.title') },
+        h('div', { className: 'lr-practiceHead' },
+          h('div', { className: 'lr-practiceHeading' },
+            h('strong', null, t('practice.title')),
+            h('span', { className: 'lr-practiceNotice' }, t('practice.notice'))),
+          h('div', { className: 'lr-practiceControls' },
+            h('button', {
+              type: 'button', className: 'lr-practiceBtn lr-practiceRun',
+              onClick: runCode, disabled: !canRun || runState.phase === 'running',
+            }, t('practice.run')),
+            h('button', {
+              type: 'button', className: 'lr-practiceBtn',
+              onClick: stopCode, disabled: runState.phase !== 'running',
+            }, t('practice.stop')),
+            h('button', {
+              type: 'button', className: 'lr-practiceBtn',
+              onClick: resetCode,
+            }, t('practice.reset')))),
+        h('p', { className: 'lr-practiceHint', id: 'lr-practice-hint' }, t('practice.editHint')),
+        h('div', { className: 'lr-practiceCode' },
+          gutter,
+          h('textarea', {
+            className: 'lr-practiceTextarea',
+            value: code,
+            spellCheck: false,
+            autoCapitalize: 'off',
+            autoCorrect: 'off',
+            wrap: 'off',
+            'aria-label': editorLabel,
+            'aria-describedby': 'lr-practice-hint',
+            onChange: event => updateCode(event.target.value),
+            onScroll: event => setScrollTop(event.currentTarget.scrollTop),
+            onKeyDown: event => {
+              if (event.key !== 'Tab') return
+              event.preventDefault()
+              const area = event.currentTarget
+              area.setRangeText('    ', area.selectionStart, area.selectionEnd, 'end')
+              updateCode(area.value)
+            },
+          })),
+        h('div', { className: 'lr-practiceStatus', role: runState.phase === 'error' ? 'alert' : 'status', 'aria-live': 'polite' },
+          h('span', null, t('practice.status')),
+          h('span', null, status)),
+        h('div', { className: 'lr-practiceOutput' },
+          h('section', { className: 'lr-practiceOutputPanel', 'aria-label': t('practice.stdout') },
+            h('h4', null, t('practice.stdout')),
+            h('pre', null, runState.stdout || t('practice.output.empty'))),
+          h('section', { className: 'lr-practiceOutputPanel', 'aria-label': t('practice.stderr') },
+            h('h4', null, t('practice.stderr')),
+            h('pre', null, runState.stderr || t('practice.output.empty')))))
+    }
+
 
     /**
      * Render blocks while tracking the current H2/H3 path. Every selectable
@@ -1000,7 +1190,7 @@ window.__ModuleLoader__.load({
       if (binding === null || binding.sessionId !== sessionId) {
         return h(LearningMainNotice, { title: t('main.loading') })
       }
-      return h(ConnectedLessonReader, { source: binding.source, t })
+      return h(ConnectedLessonReader, { source: binding.source, t, execution: props.execution })
     }
 
     function ConnectedLessonReader(props) {
@@ -1017,6 +1207,7 @@ window.__ModuleLoader__.load({
       if (!ready) return h(LearningMainNotice, { title: props.t('main.loading') })
       return h(LessonReaderBridge, {
         t: props.t,
+        execution: props.execution,
         chat: hooks.chat,
         input: hooks.input,
         inputActions: actions,
@@ -1044,6 +1235,7 @@ window.__ModuleLoader__.load({
       }
       return h(LessonReader, {
         t: props.t,
+        execution: props.execution,
         useChat,
         useInput,
         inputActions: props.inputActions,
@@ -1066,6 +1258,8 @@ window.__ModuleLoader__.load({
       const [lessonId, setLessonId] = useState(null)
       const [view, setView] = useState('catalog')
       const [fileIndex, setFileIndex] = useState(0)
+      const [practiceOpen, setPracticeOpen] = useState(false)
+      const [practiceDrafts, setPracticeDrafts] = useState(() => new Map())
       const [ask, setAsk] = useState(null)
       const [notice, setNotice] = useState(null)
       const [activeHeading, setActiveHeading] = useState('')
@@ -1123,6 +1317,7 @@ window.__ModuleLoader__.load({
         setActiveHeading('')
         setTocCollapsed(false)
         setFileIndex(0)
+        setPracticeOpen(false)
         setSplitRatio(0.5)
         setView('readme')
       }, [lessonId])
@@ -1633,24 +1828,49 @@ window.__ModuleLoader__.load({
             onClick: () => { setFileIndex(candidateIndex); setAsk(null) },
           }, h(FileIcon, { size: 14 }), h('span', null, candidate.name))))
 
+        const practiceKey = lessonId + '\u0000' + (file === null ? '' : file.name)
+        const practiceSource = file === null
+          ? ''
+          : (practiceDrafts.has(practiceKey) ? practiceDrafts.get(practiceKey) : file.content)
+        const displayedCode = file === null ? '' : (practiceOpen ? practiceSource : file.content)
         const codeViewer = hasFiles ? h('div', { className: 'lr-codeFrame' },
           h('div', { className: 'lr-fileBar' },
             fileTabs,
             h('div', { className: 'lr-fileBarActions' },
-              h('span', { className: 'lr-fileMeta' }, h(LockIcon, { size: 14 }), t('code.meta', { count: String(file.content).split('\n').length })),
+              h('span', { className: 'lr-fileMeta' },
+                practiceOpen ? null : h(LockIcon, { size: 14 }),
+                practiceOpen
+                  ? t('practice.lines', { count: String(practiceSource).split('\n').length })
+                  : t('code.meta', { count: String(file.content).split('\n').length })),
               h('span', { className: 'lr-vrule' }),
               h('button', {
-                type: 'button', className: 'lr-textBtn', onClick: () => askWholeFile(file, index),
+                type: 'button', className: 'lr-textBtn',
+                'aria-pressed': practiceOpen,
+                onClick: () => setPracticeOpen(value => !value),
+              }, practiceOpen ? t('practice.reference') : t('practice.open')),
+              h('button', {
+                type: 'button', className: 'lr-textBtn',
+                onClick: () => askWholeFile({ ...file, content: displayedCode }, index),
               }, h(SparkIcon, { size: 15 }), t('ask.wholeFile')),
               h('button', {
-                type: 'button', className: 'lr-textBtn lr-mutedBtn', onClick: (event) => copyText(file.content, event),
+                type: 'button', className: 'lr-textBtn lr-mutedBtn', onClick: (event) => copyText(displayedCode, event),
               }, h(CopyIcon, { size: 15 }), t('code.copyAll'))),
           ),
-          h('div', { className: 'lr-codeScroll', ref: codeScrollRef, 'data-lr-selectable': '', 'data-lr-source': 'code', onMouseUp: captureSelection, onKeyUp: captureSelection },
-            h(CodeBlock, {
-              block: { lang: file.name.split('.').pop() || '', code: file.content },
-              heading: file.name, headingId: '', t, onAsk: (code, heading) => sendAsk(code, heading, t('ask.codeInstruction'), { text: code, heading, headingId: '', lessonId, source: 'code', fileIndex: index, lineStart: 1, lineEnd: String(code).split('\n').length }),
-            }))) : h('div', { className: 'lr-state lr-emptyCode' },
+          practiceOpen
+            ? h(PracticeEditor, {
+                key: practiceKey,
+                filename: file.name,
+                source: file.content,
+                initialCode: practiceSource,
+                execution: props.execution,
+                t,
+                onChange: code => setPracticeDrafts(current => new Map(current).set(practiceKey, code)),
+              })
+            : h('div', { className: 'lr-codeScroll', ref: codeScrollRef, 'data-lr-selectable': '', 'data-lr-source': 'code', onMouseUp: captureSelection, onKeyUp: captureSelection },
+                h(CodeBlock, {
+                  block: { lang: file.name.split('.').pop() || '', code: file.content },
+                  heading: file.name, headingId: '', t, onAsk: (code, heading) => sendAsk(code, heading, t('ask.codeInstruction'), { text: code, heading, headingId: '', lessonId, source: 'code', fileIndex: index, lineStart: 1, lineEnd: String(code).split('\n').length }),
+                }))) : h('div', { className: 'lr-state lr-emptyCode' },
               h('div', { className: 'lr-stateTitle' }, t('code.empty')),
               h('div', { className: 'lr-stateText' }, t('code.emptyHint')))
 
@@ -2087,6 +2307,30 @@ body[data-ds-dark-theme] .lr-root {
 .lr-mutedBtn { color: var(--lr-muted); }
 .lr-mutedBtn:hover { color: var(--lr-text); background: var(--lr-hover); }
 .lr-codeScroll { flex: 1 1 auto; min-height: 0; overflow: auto; background: var(--lr-code); }
+.lr-practiceEditor { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--lr-surface); }
+.lr-practiceHead { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--lr-border); background: var(--lr-surface); }
+.lr-practiceHeading { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 18px; }
+.lr-practiceHeading strong { font-weight: 600; }
+.lr-practiceNotice, .lr-practiceHint { color: var(--lr-muted); font-size: 12px; line-height: 18px; }
+.lr-practiceControls { flex: none; display: flex; align-items: center; gap: 6px; }
+.lr-practiceBtn { appearance: none; display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 4px 10px; border: 1px solid var(--lr-border); border-radius: 6px; background: var(--lr-surface); color: var(--lr-text); font-size: 12px; line-height: 18px; }
+.lr-practiceBtn:hover:not(:disabled) { background: var(--lr-hover); }
+.lr-practiceBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+.lr-practiceRun { background: var(--lr-primary); border-color: transparent; color: var(--lr-onPrimary); }
+.lr-practiceRun:hover:not(:disabled) { opacity: 0.9; background: var(--lr-primary); }
+.lr-practiceHint { flex: none; margin: 0; padding: 6px 14px; border-bottom: 1px solid var(--lr-borderSubtle); }
+.lr-practiceCode { flex: 1 1 auto; min-height: 100px; display: flex; overflow: hidden; background: var(--lr-code); }
+.lr-practiceGutter { flex: none; min-width: 48px; padding: 16px 10px 16px 0; overflow: hidden; border-right: 1px solid var(--lr-borderSubtle); color: var(--lr-subtle); text-align: right; user-select: none; font-family: var(--lr-font-code); font-size: 13px; line-height: 22px; }
+.lr-practiceGutter span { display: block; height: 22px; }
+.lr-practiceTextarea { flex: 1 1 auto; min-width: 0; min-height: 100%; padding: 16px; border: 0; border-radius: 0; outline: 0; resize: none; overflow: auto; background: var(--lr-code); color: var(--lr-text); font-family: var(--lr-font-code); font-size: 13px; line-height: 22px; tab-size: 4; white-space: pre; }
+.lr-practiceTextarea:focus-visible { outline: 2px solid var(--lr-primary); outline-offset: -2px; }
+.lr-practiceStatus { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 14px; border-top: 1px solid var(--lr-border); color: var(--lr-muted); font-size: 12px; line-height: 18px; }
+.lr-practiceStatus span:last-child { color: var(--lr-text); }
+.lr-practiceOutput { flex: none; max-height: 220px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--lr-border); background: var(--lr-surface); }
+.lr-practiceOutputPanel { min-width: 0; overflow: auto; }
+.lr-practiceOutputPanel + .lr-practiceOutputPanel { border-left: 1px solid var(--lr-border); }
+.lr-practiceOutputPanel h4 { margin: 0; padding: 5px 12px; border-bottom: 1px solid var(--lr-borderSubtle); color: var(--lr-muted); font-size: 11px; line-height: 16px; font-weight: 500; }
+.lr-practiceOutputPanel pre { min-height: 38px; margin: 0; padding: 8px 12px; overflow: auto; color: var(--lr-text); font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lr-codeFrame .lr-codeBlock { margin: 0; border: 0; border-radius: 0; background: transparent; }
 .lr-codeFrame .lr-codeHead { display: none; }
 .lr-codeFrame .lr-codePre { overflow: visible; padding: 16px; background: var(--lr-code); }
@@ -2247,6 +2491,11 @@ body[data-ds-dark-theme] .lr-root {
   .lr-tutor { position: absolute; z-index: 25; top: 0; right: 0; bottom: 0; width: min(388px, 100%); box-shadow: -8px 0 24px rgba(16,24,40,.12); }
   .lr-article { padding: 24px 18px 48px; }
   .lr-codeMain { padding: 12px; }
+  .lr-practiceHead { align-items: flex-start; flex-direction: column; }
+  .lr-practiceControls { width: 100%; }
+  .lr-practiceControls .lr-practiceBtn { flex: 1 1 auto; }
+  .lr-practiceOutput { grid-template-columns: minmax(0, 1fr); max-height: 180px; }
+  .lr-practiceOutputPanel + .lr-practiceOutputPanel { border-top: 1px solid var(--lr-border); border-left: 0; }
   .lr-fileMeta { display: none; }
   .lr-fileBarActions .lr-vrule { display: none; }
   .lr-textBtn span { display: none; }
@@ -2398,6 +2647,7 @@ body[data-ds-dark-theme] .lr-root {
         renderBlocks,
         loadLessons,
         lessonsUrl,
+        PracticeEditor,
         KIND,
         NS,
       },
