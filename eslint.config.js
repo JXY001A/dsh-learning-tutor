@@ -12,6 +12,7 @@ export default tseslint.config(
       'docs/**',
       '.npm-cache/**',
       '.pnpm-store/**',
+      'runtime/**',
     ],
   },
   js.configs.recommended,

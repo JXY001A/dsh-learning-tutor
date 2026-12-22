@@ -42,4 +42,12 @@ describe('streaming Markdown stabilization', () => {
     expect(stabilizeStreamingMarkdown('A | B\n| --- | --- |\n| 1')).toBe('A | B\n| --- | --- |')
     expect(stabilizeStreamingMarkdown('A | B\n| --- | --- |\n| 1 | 2 |')).toBe('A | B\n| --- | --- |\n| 1 | 2 |')
   })
+
+  it('hides a trailing unpaired inline math fragment while streaming and keeps complete or escaped dollars', () => {
+    expect(stabilizeStreamingMarkdown('> **易错点**：不要漏掉第二项 $x')).toBe('> **易错点**：不要漏掉第二项')
+    const complete = '> **易错点**：不要漏掉第二项 $x^2\\cos x$；两项都要保留。'
+    expect(stabilizeStreamingMarkdown(complete)).toBe(complete)
+    expect(stabilizeStreamingMarkdown('价格是 \\$5，公式 $x')).toBe('价格是 \\$5，公式')
+    expect(stabilizeStreamingMarkdown('行内代码 `$x` 和公式 $y$')).toBe('行内代码 `$x` 和公式 $y$')
+  })
 })

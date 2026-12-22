@@ -86,6 +86,10 @@ body[data-ds-dark-theme] .lr-root {
 .lr-root .lr-selectionBar .lr-selDivider { height:14px; margin:0 3px; background:var(--pick-rule) }
 .lr-root .lr-selectionBar .lr-selAskBtn { color:var(--pick-accent); background:var(--pick-tint); font-weight:600 }
 .lr-root .lr-selectionBar .lr-selAskBtn:hover { background:var(--pick-hover); opacity:1 }
+.lr-root .lr-selectionBar .lr-selNoteBtn { color:var(--note-user,teal); background:color-mix(in srgb,var(--note-user,teal) 9%,transparent); font-weight:600 }
+.lr-root .lr-selectionBar .lr-selNoteBtn:hover { background:color-mix(in srgb,var(--note-user,teal) 16%,transparent); opacity:1 }
+.lr-root .lr-selectionBar .lr-selCaptureBtn { color:var(--pick-muted) }
+.lr-root .lr-selectionBar .lr-selCaptureBtn:hover { color:var(--pick-accent); background:var(--pick-tint) }
 .lr-root .lr-selectionBar .lr-selCopyBtn { color:var(--pick-muted); min-width:70px; padding:0 5px }
 .lr-root .lr-selectionBar .lr-selCopyBtn.is-copied { color:var(--pick-ok); background:var(--pick-soft) }
 .lr-root .lr-selectionBar .lr-selCopyBtn.is-failed { color:var(--lr-error) }

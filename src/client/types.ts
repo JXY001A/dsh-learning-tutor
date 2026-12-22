@@ -21,6 +21,26 @@ export interface TextSelection {
   top: number
 }
 
+/** Annotation context attached to a follow-up question asked from an annotation card. */
+export interface AnnotationContext {
+  id: string
+  author?: 'robot' | 'user'
+  /** Original passage the annotation is anchored to (may be empty for answer-only annotations). */
+  quote: string
+  /** Full annotation content sent as read-only context (never silently truncated). */
+  fullText: string
+  heading: string
+  headingId: string
+  source: SelectionSource
+  lineStart: number | null
+  lineEnd: number | null
+  fileIndex: number | null
+  fileId: string | null
+  /** Segment selected inside the annotation; omitted when asking about the whole annotation. */
+  selectedText?: string
+  summary?: string
+}
+
 /** Captured source context reused by the tutor composer and citation card. */
 export type QuoteSelection = Omit<TextSelection, 'left' | 'top'> & {
   courseId: string
@@ -28,6 +48,7 @@ export type QuoteSelection = Omit<TextSelection, 'left' | 'top'> & {
   fileId?: string | null
   lessonTitle: string
   lessonNumber: string
+  annotation?: AnnotationContext | null
 }
 
 export type NoticeTone = 'info' | 'success' | 'error'

@@ -42,4 +42,19 @@ describe('readable selection text and range lookup', () => {
     expect(recreated).not.toBeNull()
     expect(readableTextFromRange(recreated!)).toBe(text)
   })
+
+
+  it('extracts multi-line code selections without hidden line numbers or MathML duplicates', () => {
+    document.body.innerHTML = [
+      '<div class="lr-codeBlock"><code>',
+      '<span class="lr-codeLine"><span class="lr-ln" aria-hidden="true">1</span><span class="lr-codeText">w = w - lr * dw</span></span>',
+      '<span class="lr-codeLine"><span class="lr-ln" aria-hidden="true">2</span><span class="lr-codeText">b = b - lr * db</span></span>',
+      '</code></div>',
+    ].join('')
+    const block = document.querySelector('.lr-codeBlock')!
+    const range = document.createRange()
+    range.selectNodeContents(block)
+    expect(readableTextFromRange(range)).toBe('w = w - lr * dw\nb = b - lr * db')
+  })
+
 })

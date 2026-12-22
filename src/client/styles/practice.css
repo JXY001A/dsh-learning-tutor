@@ -1,0 +1,36 @@
+/* Practice copy editor and browser Python sandbox output. */
+.lr-practiceEditor { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--lr-surface); }
+.lr-practiceHead { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--lr-border); background: var(--lr-surface); }
+.lr-practiceHeading { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 13px; line-height: 18px; }
+.lr-practiceHeading strong { font-weight: 600; }
+.lr-practiceNotice, .lr-practiceHint { color: var(--lr-muted); font-size: 12px; line-height: 18px; }
+.lr-practiceControls { flex: none; display: flex; align-items: center; gap: 6px; }
+.lr-practiceBtn { appearance: none; display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 4px 10px; border: 1px solid var(--lr-border); border-radius: 6px; background: var(--lr-surface); color: var(--lr-text); font-size: 12px; line-height: 18px; }
+.lr-practiceBtn:hover:not(:disabled) { background: var(--lr-hover); }
+.lr-practiceBtn:disabled { opacity: 0.45; cursor: not-allowed; }
+.lr-practiceRun { background: var(--lr-primary); border-color: transparent; color: var(--lr-onPrimary); }
+.lr-practiceRun:hover:not(:disabled) { opacity: 0.9; background: var(--lr-primary); }
+.lr-practiceHint { flex: none; margin: 0; padding: 6px 14px; border-bottom: 1px solid var(--lr-borderSubtle); }
+.lr-practiceCode { flex: 1 1 auto; min-height: 100px; display: flex; overflow: hidden; background: var(--lr-code); }
+.lr-practiceGutter { flex: none; min-width: 48px; padding: 16px 10px 16px 0; overflow: hidden; border-right: 1px solid var(--lr-borderSubtle); color: var(--lr-subtle); text-align: right; user-select: none; font-family: var(--lr-font-code); font-size: 13px; line-height: 22px; }
+.lr-practiceGutter span { display: block; height: 22px; }
+.lr-practiceTextarea { flex: 1 1 auto; min-width: 0; min-height: 100%; padding: 16px; border: 0; border-radius: 0; outline: 0; resize: none; overflow: auto; background: var(--lr-code); color: var(--lr-text); font-family: var(--lr-font-code); font-size: 13px; line-height: 22px; tab-size: 4; white-space: pre; }
+.lr-practiceTextarea:focus-visible { outline: 2px solid var(--lr-primary); outline-offset: -2px; }
+.lr-practiceStatus { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 7px 14px; border-top: 1px solid var(--lr-border); color: var(--lr-muted); font-size: 12px; line-height: 18px; }
+.lr-practiceStatus span:nth-child(2) { color: var(--lr-text); }
+.lr-practiceMeta { color: var(--lr-muted); }
+.lr-practiceOutput { flex: none; max-height: 220px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--lr-border); background: var(--lr-surface); }
+.lr-practiceOutputPanel { min-width: 0; overflow: auto; }
+.lr-practiceOutputPanel + .lr-practiceOutputPanel { border-left: 1px solid var(--lr-border); }
+.lr-practiceOutputPanel h4, .lr-practiceValue h4 { margin: 0; padding: 5px 12px; border-bottom: 1px solid var(--lr-borderSubtle); color: var(--lr-muted); font-size: 11px; line-height: 16px; font-weight: 500; }
+.lr-practiceOutputPanel pre, .lr-practiceValue pre { min-height: 38px; margin: 0; padding: 8px 12px; overflow: auto; color: var(--lr-text); font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lr-practiceValue { flex: none; max-height: 120px; overflow: auto; border-top: 1px solid var(--lr-border); background: var(--lr-surface); }
+.lr-practiceValue pre { min-height: 0; }
+
+@container lr (max-width: 760px) {
+  .lr-practiceHead { align-items: flex-start; flex-direction: column; }
+  .lr-practiceControls { width: 100%; }
+  .lr-practiceControls .lr-practiceBtn { flex: 1 1 auto; }
+  .lr-practiceOutput { grid-template-columns: minmax(0, 1fr); max-height: 180px; }
+  .lr-practiceOutputPanel + .lr-practiceOutputPanel { border-top: 1px solid var(--lr-border); border-left: 0; }
+}

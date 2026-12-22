@@ -220,6 +220,30 @@ describe('DSH chat nodes', () => {
     expect(thread.streamingText).toBe('正在输出')
   })
 
+  it('extracts note metadata from a follow-up answer even when it has no textbook citation', () => {
+    const first = `${TUTOR_MARKER}
+【第 1 课】
+选中的原文
+
+解释一下`
+    const followUp = `${TUTOR_MARKER}
+【第 1 课】
+
+再详细一点`
+    const thread = collectTutorThread([
+      { kind: 'user', seq: 1, content: [{ type: 'text', text: first }] },
+      { kind: 'assistant', seq: 2, blocks: [{ kind: 'text', text: '第一轮解释。\n\n【LR_NOTE_V1】第一轮要点' }] },
+      { kind: 'user', seq: 3, content: [{ type: 'text', text: followUp }] },
+      { kind: 'assistant', seq: 4, blocks: [{ kind: 'text', text: '第二轮解释。\n\n【LR_NOTE_V1】第二轮要点' }] },
+    ], { blocks: [{ kind: 'text', text: '第三轮解释。\n\n【LR_NOTE_V1】第三轮要点' }] })
+    expect(thread.messages.filter(message => message.role === 'assistant').map(message => ({ text: message.text, summary: message.summary, reference: message.reference }))).toEqual([
+      { text: '第一轮解释。', summary: '第一轮要点', reference: null },
+      { text: '第二轮解释。', summary: '第二轮要点', reference: null },
+    ])
+    expect(thread.streamingText.trimEnd()).toBe('第三轮解释。')
+    expect(JSON.stringify(thread)).not.toContain('LR_NOTE_V1')
+  })
+
   it('closes the thread when a later ordinary user message appears', () => {
     const thread = collectTutorThread([
       { kind: 'user', seq: 1, content: [{ type: 'text', text: `${TUTOR_MARKER}\n问题` }] },

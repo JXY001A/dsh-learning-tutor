@@ -1,5 +1,5 @@
 import * as Tooltip from '@radix-ui/react-tooltip'
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Component, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
 import { LessonWorkspace } from '@/client/components/LessonWorkspace'
 import type { MainPageProps, SessionBindingSnapshot, SessionBindingSource, SessionReference, SessionsSnapshot, TutorSessionControl } from '@/client/dsh'
 import { I18nProvider } from '@/client/i18n/context'
@@ -27,6 +27,32 @@ export interface LessonReaderProps {
   tutorStop?: () => TutorStopResult | Promise<TutorStopResult> | void
 }
 
+/** Keep a render failure inside one lesson pane instead of blanking the pane with no recovery. */
+class LessonReaderErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state: { error: Error | null } = { error: null }
+
+  static getDerivedStateFromError(error: unknown): { error: Error } {
+    return { error: error instanceof Error ? error : new Error(String(error)) }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('dsh-learning-tutor: lesson workspace crashed', error, info.componentStack)
+  }
+
+  render(): ReactNode {
+    if (this.state.error === null) return this.props.children
+    const detail = `${this.state.error.message}\n${this.state.error.stack ?? ''}`.trim()
+    return (
+      <div role="alert" style={{ margin: 24, padding: 20, border: '1px solid #e0c9b3', borderRadius: 12, background: '#fffaf2', color: '#3b2f25', maxHeight: '80vh', overflow: 'auto' }}>
+        <div style={{ fontWeight: 700, marginBottom: 8 }}>学习工作台显示异常</div>
+        <div style={{ fontSize: 13, marginBottom: 10 }}>这次渲染出错了，内容没有丢。可点击重试；若仍然失败，请把下面的错误信息发给开发者。</div>
+        <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12, margin: '0 0 12px' }}>{detail}</pre>
+        <button type="button" onClick={() => this.setState({ error: null })}>重试</button>
+      </div>
+    )
+  }
+}
+
 /** Mounts one independent reader store and the shared tooltip/locale context. */
 export function LessonReader(props: LessonReaderProps) {
   const storeRef = useRef<WorkspaceStore | null>(null)
@@ -35,18 +61,20 @@ export function LessonReader(props: LessonReaderProps) {
     <I18nProvider t={props.t}>
       <WorkspaceProvider store={storeRef.current}>
         <Tooltip.Provider delayDuration={450} skipDelayDuration={200}>
-          <LessonWorkspace
-            useChat={props.useChat}
-            useInput={props.useInput}
-            inputActions={props.inputActions}
-            requestTutorActions={props.requestTutorActions}
-            standalone={props.standalone}
-            onCourseChange={props.onCourseChange}
-            onTutorOpenChange={props.onTutorOpenChange}
-            tutorIssue={props.tutorIssue}
-            profileKey={props.profileKey}
-            tutorStop={props.tutorStop}
-          />
+          <LessonReaderErrorBoundary>
+            <LessonWorkspace
+              useChat={props.useChat}
+              useInput={props.useInput}
+              inputActions={props.inputActions}
+              requestTutorActions={props.requestTutorActions}
+              standalone={props.standalone}
+              onCourseChange={props.onCourseChange}
+              onTutorOpenChange={props.onTutorOpenChange}
+              tutorIssue={props.tutorIssue}
+              profileKey={props.profileKey}
+              tutorStop={props.tutorStop}
+            />
+          </LessonReaderErrorBoundary>
         </Tooltip.Provider>
       </WorkspaceProvider>
     </I18nProvider>

@@ -12,6 +12,10 @@ export interface TutorReference {
   lineStart: number | null
   lineEnd: number | null
   selectionText: string
+  /** Annotation that this follow-up question originated from (stable annotation id). */
+  annotationId?: string
+  /** Segment selected inside the annotation when it differs from selectionText. */
+  selectedText?: string
 }
 
 /** Private, lossless locator persisted in the user-authored tutor message itself. */
@@ -31,6 +35,8 @@ export interface TutorMessage {
   question?: string
   text: string
   reference?: TutorReference | null
+  /** Exact request id of the user turn (assistant turns inherit it for safe append dedupe). */
+  requestId?: string | null
 }
 
 export interface TutorThread {
@@ -242,6 +248,8 @@ export function collectTutorThread(nodes: ChatNode[] | null | undefined, partial
   const messages: TutorMessage[] = []
   let open = false
   let currentReference: TutorReference | null = null
+  let currentQuestion = ''
+  let currentRequestId: string | null = null
   if (Array.isArray(nodes)) {
     for (const node of nodes) {
       if (node.kind === 'user' || node.kind === 'steering') {
@@ -249,19 +257,33 @@ export function collectTutorThread(nodes: ChatNode[] | null | undefined, partial
         open = text.includes(TUTOR_MARKER)
         if (open) {
           const prompt = splitTutorPrompt(text)
+          const requestId = extractTutorRequestId(text)
+          const question = prompt.question || prompt.quote || text
           messages.push({
             key: `u${node.seq ?? ''}`,
             role: 'user',
             context: prompt.context,
-            question: prompt.question || prompt.quote || text,
-            text: prompt.question || prompt.quote || text,
+            question,
+            text: question,
             reference: prompt.reference,
+            requestId,
           })
           currentReference = prompt.reference
+          currentQuestion = prompt.question || prompt.quote
+          currentRequestId = requestId
         }
       } else if (open && node.kind === 'assistant') {
         const text = nodeText(node)
-        if (text.trim() !== '') messages.push({ key: `a${node.seq ?? ''}`, role: 'assistant', ...(currentReference?.source==='readme'?splitNote(text):{text}), reference: currentReference })
+        if (text.trim() !== '') {
+          messages.push({
+            key: `a${node.seq ?? ''}`,
+            role: 'assistant',
+            ...splitNote(text),
+            reference: currentReference,
+            question: currentQuestion,
+            requestId: currentRequestId,
+          })
+        }
       }
     }
   }
@@ -269,7 +291,7 @@ export function collectTutorThread(nodes: ChatNode[] | null | undefined, partial
   if (open && partial && typeof partial === 'object') {
     streamingText = blockText((partial as { blocks?: unknown }).blocks, 'blocks')
   }
-  if(currentReference?.source==='readme')streamingText=streamingBody(streamingText)
+  streamingText = streamingBody(streamingText)
   return { open, messages, streamingText }
 }
 

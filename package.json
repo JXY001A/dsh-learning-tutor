@@ -16,6 +16,7 @@
     "locale/*.json",
     "icon.svg",
     "skills",
+    "runtime",
     "README.md",
     "LICENSE",
     "docs"
@@ -31,7 +32,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check:package": "node scripts/check-package.mjs",
-    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run check:package",
+    "check:runtime": "node scripts/runtime-check.mjs",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run check:package && npm run check:runtime",
     "prepare": "npm run build",
     "build:info": "node scripts/build-info.mjs",
     "visual:check": "node scripts/visual-check.mjs && node scripts/visual-scenarios.mjs",

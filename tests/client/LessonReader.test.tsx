@@ -48,6 +48,7 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   resetTutorSendRegistryForTests()
+  localStorage.clear()
 })
 
 async function renderOpenedLesson(overrides: {
@@ -473,6 +474,24 @@ describe('LessonReader in a DOM', () => {
     await waitFor(() => expect(screen.queryByText(t('ask.failed'))).toBeNull())
     expect(actions.insertQuote).toHaveBeenCalledTimes(2)
     expect(actions.insertQuote.mock.calls[1]?.[0]).toBe(actions.insertQuote.mock.calls[0]?.[0])
+  })
+
+  it('clears a retryable insert error when the composer draft is edited', async () => {
+    const snapshot: InputSnapshot = { phase: 'plain', draft: '', attachmentIds: [] }
+    const useInput: SnapshotHook<InputSnapshot> = selector => selector(snapshot)
+    const { actions, useChat } = acknowledgingActions()
+    actions.insertQuote.mockReturnValueOnce(false)
+    await renderOpenedLesson({ useInput, inputActions: actions, useChat })
+    fireEvent.click(screen.getByRole('button', { name: t('ai.toggle') }))
+    const textarea = await screen.findByRole('textbox', { name: t('ai.inputLabel') }) as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: '插入失败的问题' } })
+    fireEvent.click(screen.getByRole('button', { name: t('ai.send') }))
+    expect(await screen.findByText(t('ask.failed'))).toBeTruthy()
+    expect(textarea.value).toBe('插入失败的问题')
+
+    fireEvent.change(textarea, { target: { value: '改过的问题' } })
+    await waitFor(() => expect(screen.queryByText(t('ask.failed'))).toBeNull())
+    expect(textarea.value).toBe('改过的问题')
   })
 
   it('keeps the draft and retries the exact question in the same instance when submit throws', async () => {
@@ -1005,6 +1024,7 @@ describe('LessonReader in a DOM', () => {
     fireEvent.change(textarea, { target: { value: '保留草稿' } })
     const initial = document.querySelector('.lr-tutor') as HTMLElement
     const normalWidth = parseFloat(initial.style.width)
+    const normalHeight = parseFloat(initial.style.height)
     const normalMaxHeight = parseFloat(initial.style.maxHeight)
 
     fireEvent.click(screen.getByRole('button', { name: t('ai.pin') }))
@@ -1028,9 +1048,176 @@ describe('LessonReader in a DOM', () => {
     await waitFor(() => expect(document.querySelector('.lr-tutor')?.getAttribute('data-mode')).not.toBe('expanded'))
     const restored = document.querySelector('.lr-tutor') as HTMLElement
     expect(parseFloat(restored.style.width)).toBe(normalWidth)
-    expect(restored.style.height).toBe('')
+    expect(parseFloat(restored.style.height)).toBe(normalHeight)
     expect(restored.className).not.toContain('is-maximized')
     expect(textarea.value).toBe('保留草稿')
+  }, 15000)
+
+
+  it('resizes the tutor window rightward from the right handle and downward from the bottom handle while preserving pin', async () => {
+    await renderOpenedLesson();
+    const robot = document.querySelector('.lr-tutorRobot') as HTMLElement
+    fireEvent.click(robot)
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    const dialog = document.querySelector('.lr-tutor') as HTMLElement
+    const head = dialog.querySelector('.lr-tutorHead') as HTMLElement
+    // Move away from the right boundary so there is room to grow rightward.
+    fireEvent.mouseDown(head, { button: 0, clientX: 500, clientY: 300 })
+    fireEvent.mouseMove(window, { clientX: 380, clientY: 330 })
+    fireEvent.mouseUp(window, { clientX: 380, clientY: 330 })
+    const width0 = parseFloat(dialog.style.width)
+    const height0 = parseFloat(dialog.style.height)
+    const left0 = parseFloat(dialog.style.left)
+    const top0 = parseFloat(dialog.style.top)
+
+    // Dragging the window pins it; resizing must not clear that pin.
+    expect(dialog.getAttribute('data-pinned')).toBe('true')
+
+    const rightHandle = screen.getByRole('separator', { name: t('ai.resize') })
+    fireEvent.pointerDown(rightHandle, { button: 0, pointerId: 1, clientX: 500, clientY: 300 })
+    fireEvent.pointerMove(rightHandle, { pointerId: 1, clientX: 600, clientY: 300 })
+    fireEvent.pointerUp(rightHandle, { pointerId: 1, clientX: 600, clientY: 300 })
+    expect(parseFloat(dialog.style.width)).toBeGreaterThan(width0)
+    expect(parseFloat(dialog.style.width)).toBeCloseTo(width0 + 100, 0)
+    expect(parseFloat(dialog.style.left)).toBeCloseTo(left0, 0)
+    expect(dialog.getAttribute('data-pinned')).toBe('true')
+
+    // Dragging the right handle left must narrow it (the old formula was inverted).
+    const widthAfterGrow = parseFloat(dialog.style.width)
+    fireEvent.pointerDown(rightHandle, { button: 0, pointerId: 2, clientX: 600, clientY: 300 })
+    fireEvent.pointerMove(rightHandle, { pointerId: 2, clientX: 560, clientY: 300 })
+    fireEvent.pointerUp(rightHandle, { pointerId: 2, clientX: 560, clientY: 300 })
+    expect(parseFloat(dialog.style.width)).toBeLessThan(widthAfterGrow)
+    expect(dialog.getAttribute('data-pinned')).toBe('true')
+
+    const bottomHandle = screen.getByRole('separator', { name: t('ai.resizeHeight') })
+    fireEvent.pointerDown(bottomHandle, { button: 0, pointerId: 3, clientX: 500, clientY: 400 })
+    fireEvent.pointerMove(bottomHandle, { pointerId: 3, clientX: 500, clientY: 440 })
+    fireEvent.pointerUp(bottomHandle, { pointerId: 3, clientX: 500, clientY: 440 })
+    expect(parseFloat(dialog.style.height)).toBeGreaterThan(height0)
+    expect(parseFloat(dialog.style.height)).toBeCloseTo(height0 + 40, 0)
+    expect(parseFloat(dialog.style.top)).toBeCloseTo(top0, 0)
+    expect(dialog.getAttribute('data-pinned')).toBe('true')
+    expect(screen.getByRole('button', { name: t('ai.unpin') })).toBeTruthy()
+
+    // Top-left grip resizes both axes while keeping the bottom-right corner anchored.
+    const leftBeforeNW = parseFloat(dialog.style.left)
+    const topBeforeNW = parseFloat(dialog.style.top)
+    const widthBeforeNW = parseFloat(dialog.style.width)
+    const heightBeforeNW = parseFloat(dialog.style.height)
+    const rightBeforeNW = leftBeforeNW + widthBeforeNW
+    const bottomBeforeNW = topBeforeNW + heightBeforeNW
+    const nwHandle = screen.getByRole('separator', { name: t('ai.resizeTopLeft') })
+    fireEvent.pointerDown(nwHandle, { button: 0, pointerId: 6, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(nwHandle, { pointerId: 6, clientX: 276, clientY: 176 })
+    fireEvent.pointerUp(nwHandle, { pointerId: 6, clientX: 276, clientY: 176 })
+    expect(parseFloat(dialog.style.left)).toBeCloseTo(leftBeforeNW - 24, 0)
+    expect(parseFloat(dialog.style.top)).toBeCloseTo(topBeforeNW - 24, 0)
+    expect(parseFloat(dialog.style.width)).toBeCloseTo(widthBeforeNW + 24, 0)
+    expect(parseFloat(dialog.style.height)).toBeCloseTo(heightBeforeNW + 24, 0)
+    expect(parseFloat(dialog.style.left) + parseFloat(dialog.style.width)).toBeCloseTo(rightBeforeNW, 0)
+    expect(parseFloat(dialog.style.top) + parseFloat(dialog.style.height)).toBeCloseTo(bottomBeforeNW, 0)
+    fireEvent.pointerDown(nwHandle, { button: 0, pointerId: 7, clientX: 300, clientY: 200 })
+    fireEvent.pointerMove(nwHandle, { pointerId: 7, clientX: 324, clientY: 224 })
+    fireEvent.pointerUp(nwHandle, { pointerId: 7, clientX: 324, clientY: 224 })
+    expect(parseFloat(dialog.style.width)).toBeCloseTo(widthBeforeNW, 0)
+    expect(parseFloat(dialog.style.height)).toBeCloseTo(heightBeforeNW, 0)
+  }, 15000)
+
+  it('keeps the window position and size after close and reopen, and restores both after remount', async () => {
+    await renderOpenedLesson()
+    const robot = document.querySelector('.lr-tutorRobot') as HTMLElement
+    fireEvent.click(robot)
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    let dialog = document.querySelector('.lr-tutor') as HTMLElement
+    const head = dialog.querySelector('.lr-tutorHead') as HTMLElement
+    fireEvent.mouseDown(head, { button: 0, clientX: 500, clientY: 300 })
+    fireEvent.mouseMove(window, { clientX: 420, clientY: 270 })
+    fireEvent.mouseUp(window, { clientX: 420, clientY: 270 })
+    const rightHandle = screen.getByRole('separator', { name: t('ai.resize') })
+    fireEvent.pointerDown(rightHandle, { button: 0, pointerId: 4, clientX: 400, clientY: 300 })
+    fireEvent.pointerMove(rightHandle, { pointerId: 4, clientX: 480, clientY: 300 })
+    fireEvent.pointerUp(rightHandle, { pointerId: 4, clientX: 480, clientY: 300 })
+    const bottomHandle = screen.getByRole('separator', { name: t('ai.resizeHeight') })
+    fireEvent.pointerDown(bottomHandle, { button: 0, pointerId: 5, clientX: 400, clientY: 400 })
+    fireEvent.pointerMove(bottomHandle, { pointerId: 5, clientX: 400, clientY: 430 })
+    fireEvent.pointerUp(bottomHandle, { pointerId: 5, clientX: 400, clientY: 430 })
+    const saved = { left: dialog.style.left, top: dialog.style.top, width: dialog.style.width, height: dialog.style.height }
+    expect(saved.width).not.toBe('')
+    expect(saved.height).not.toBe('')
+
+    fireEvent.click(screen.getByRole('button', { name: t('ai.close') }))
+    expect(screen.queryByRole('dialog', { name: t('ai.title') })).toBeNull()
+    fireEvent.click(robot)
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    dialog = document.querySelector('.lr-tutor') as HTMLElement
+    expect({ left: dialog.style.left, top: dialog.style.top, width: dialog.style.width, height: dialog.style.height }).toEqual(saved)
+  }, 15000)
+
+  it('does not reposition the tutor window when the lesson is scrolled', async () => {
+    await renderOpenedLesson()
+    fireEvent.click(document.querySelector('.lr-tutorRobot') as HTMLElement)
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    const dialog = document.querySelector('.lr-tutor') as HTMLElement
+    const robot = document.querySelector('.lr-tutorRobot') as HTMLElement
+    const before = { left: dialog.style.left, top: dialog.style.top, width: dialog.style.width, height: dialog.style.height, robotLeft: robot.style.left, robotTop: robot.style.top }
+    const reader = document.querySelector('.lr-readerMain') as HTMLElement
+    reader.scrollTop = 400
+    fireEvent.scroll(reader)
+    fireEvent.scroll(document)
+    await new Promise(resolveTimer => setTimeout(resolveTimer, 40))
+    expect({ left: dialog.style.left, top: dialog.style.top, width: dialog.style.width, height: dialog.style.height, robotLeft: robot.style.left, robotTop: robot.style.top }).toEqual(before)
+  }, 15000)
+
+  it('keeps the outer window frame stable while an AI answer streams', async () => {
+    let chat: ChatSnapshot = { legacy: { nodes: [], partial: null } }
+    const listeners = new Set<() => void>()
+    const useChat: SnapshotHook<ChatSnapshot> = selector => selector(useSyncExternalStore(listener => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    }, () => chat))
+    await renderOpenedLesson({ useChat })
+    fireEvent.click(document.querySelector('.lr-tutorRobot') as HTMLElement)
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    const dialog = document.querySelector('.lr-tutor') as HTMLElement
+    const before = { width: dialog.style.width, height: dialog.style.height, left: dialog.style.left, top: dialog.style.top }
+    expect(parseFloat(before.height)).toBeGreaterThan(0)
+    chat = { legacy: { nodes: [{ kind: 'user', seq: 1, content: [{ type: 'text', text: TUTOR_MARKER + '\n【第 1 课】\n问题' }] }], partial: { blocks: [{ kind: 'text', text: '流式回答'.repeat(200) }] } } }
+    for (const listener of listeners) listener()
+    await waitFor(() => expect((document.querySelector('.lr-tutorStreaming')?.textContent ?? '').length).toBeGreaterThan(100))
+    expect({ width: dialog.style.width, height: dialog.style.height, left: dialog.style.left, top: dialog.style.top }).toEqual(before)
+  }, 15000)
+
+  it('keeps lesson content interactive while the non-modal tutor window is open', async () => {
+    await renderOpenedLesson()
+    fireEvent.click(document.querySelector('.lr-tutorRobot') as HTMLElement)
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    const reader = document.querySelector('.lr-readerMain') as HTMLElement
+    expect(reader.getAttribute('aria-hidden')).toBeNull()
+    expect(reader.hasAttribute('inert')).toBe(false)
+    expect(document.body.hasAttribute('data-scroll-locked')).toBe(false)
+    expect(document.querySelector('.lr-tutorOverlay')).toBeNull()
+  }, 15000)
+
+  it('keeps the floating robot position across close and reopen and docks the window inward from it', async () => {
+    await renderOpenedLesson()
+    const robot = document.querySelector('.lr-tutorRobot') as HTMLElement
+    fireEvent.mouseDown(robot, { button: 0, clientX: 900, clientY: 700 })
+    fireEvent.mouseMove(window, { clientX: 500, clientY: 360 })
+    fireEvent.mouseUp(window, { clientX: 500, clientY: 360 })
+    await new Promise(resolveTimer => setTimeout(resolveTimer, 10))
+    const robotPos = { left: robot.style.left, top: robot.style.top }
+    fireEvent.click(robot)
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    const dialog = document.querySelector('.lr-tutor') as HTMLElement
+    const frame = { left: dialog.style.left, top: dialog.style.top, width: dialog.style.width, height: dialog.style.height }
+    expect(parseFloat(frame.width)).toBe(420)
+    fireEvent.click(screen.getByRole('button', { name: t('ai.close') }))
+    expect({ left: robot.style.left, top: robot.style.top }).toEqual(robotPos)
+    fireEvent.click(robot)
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    const reopened = document.querySelector('.lr-tutor') as HTMLElement
+    expect({ left: reopened.style.left, top: reopened.style.top, width: reopened.style.width, height: reopened.style.height }).toEqual(frame)
   }, 15000)
 
 })

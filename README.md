@@ -4,7 +4,7 @@
 
 在 DSH 左侧导航点「学习教程」，打开全宽学习页；课程讲义、参考代码、分屏对照、划选提问和 AI 助教都在同一页完成。也可以把它当作右侧边栏标签使用，边聊天边读。
 
-> **当前状态：0.2.0 + M0 统一学习库 + M1.2 课程作者全量草稿与保存入学习库。** 真实 DSH Desktop 课程作者会话已完成三课 Embedding 课程生成、owner 确认/风格调整/停止恢复/保存、正式库阅读、参考代码、分屏、划选问教与浅深主题验证；实测指标与人工复核发现见 [M1.2 真实产品验收报告](docs/M1.2_REAL_ACCEPTANCE_REPORT.md)。 主会话输入学习目标后，Course Author Skill 生成课程大纲草稿；用户在插件 UI 确认后，Host 先请求原会话只生成第一课供预览；用户看过首课后点击「生成剩余课程」，会话按大纲顺序逐课生成剩余课时并逐课校验保存到草稿。全部课时完成后，用户可在插件预览完整草稿并点击「保存到学习库」，由 Host 再严格校验并原子写入正式 `courses/`。课程作者不会自行确认、继续或保存；代码只做静态/结构校验，不会自动运行。
+> **当前状态：0.2.0 + M0 统一学习库 + M1.2 课程作者全量草稿与保存入学习库 + M3.3 浏览器 Python/NumPy 练习沙箱。** 真实 DSH Desktop 课程作者会话已完成三课 Embedding 课程生成、owner 确认/风格调整/停止恢复/保存、正式库阅读、参考代码、分屏、划选问教与浅深主题验证；实测指标与人工复核发现见 [M1.2 真实产品验收报告](docs/M1.2_REAL_ACCEPTANCE_REPORT.md)。 主会话输入学习目标后，Course Author Skill 生成课程大纲草稿；用户在插件 UI 确认后，Host 先请求原会话只生成第一课供预览；用户看过首课后点击「生成剩余课程」，会话按大纲顺序逐课生成剩余课时并逐课校验保存到草稿。全部课时完成后，用户可在插件预览完整草稿并点击「保存到学习库」，由 Host 再严格校验并原子写入正式 `courses/`。课程作者不会自行确认、继续或保存；课程生成、导入和浏览都不会自动执行代码。阅读页的练习副本只在用户显式运行时于浏览器沙箱内运行 Python，细节见 [浏览器 Python 运行时](docs/PYTHON_RUNTIME.md)。
 
 ![课程总览与全宽学习工作台](docs/images/overview.jpg)
 
@@ -35,8 +35,10 @@
 - **课程作者（M1.2）**：主会话加载 `course-author` Skill；对应 `course-author` Agent preset 也可在新建会话时选择。Host 提供 8 个 `course_*` 工具：创建草稿、读取草稿、保存大纲、认领/写入第一课、认领/写入后续课、只读质量检查 `course_validate_draft`；确认、开始后续课和保存到学习库均为 owner-only 路由，没有对应 Agent 工具。学习库首页草稿卡展示完整大纲、每课生成进度、确认/继续/新建会话、预览完整草稿和「保存到学习库」按钮。未保存草稿及生成中的课时只在 `.drafts/` 和只读预览中，不会半发布到 `courses/`。
 - **旧版导入（M0）**：学习库首页的「导入旧版课程」先展示预览，确认后才能复制为 Course Pack；不会修改原目录。
 - **阅读工作台**：52px 顶栏、可折叠章节目录、Markdown 讲义、参考代码、可拖动分屏对照。
+- **Python 练习副本（M3.3）**：从参考代码打开独立可编辑副本（带行号，Tab 插入四个空格，Cmd/Ctrl+Enter 运行），提供运行 / 停止 / 重置与 stdout / stderr / 返回值 / 运行状态 / 耗时；重置或切回参考视图可恢复原样，课程参考源码始终只读、不被修改。代码只在显式点击时通过浏览器端沙箱执行（随包内置的固定 Pyodide 0.27.7 + NumPy 2.0.2，每次运行新建 `sandbox="allow-scripts"` 不透明源 iframe + 严格 CSP + 一次性 Worker，无网络、无宿主文件/Python/Shell/Node 路径，不自动运行）；在运行中编辑代码、切换参考/文件/视图或卸载会取消当前运行。首次运行会按需加载约 16 MB 的同源内置资源。运行边界、限制与 API 见 [docs/PYTHON_RUNTIME.md](docs/PYTHON_RUNTIME.md)。
 - **选中即问**：在讲义或代码中划选文本，浮出「问助教 / 复制」；点击「问助教」会把带局部上下文的引用与问题送入该课程独立的 `learning-tutor` 会话。
 - **AI 助教抽屉**：展示该课程独立学习会话的历史、流式回答与追问；首次真正发送时才创建会话，全宽与右栏共用同一映射。局部上下文有字符预算，不注入整篇讲义、Handoff 或课程作者历史。
+- **个人笔记（MVP）**：顶栏「笔记」打开独立笔记中心，支持新建、编辑、列表、搜索和删除；在讲义或代码中划选文字后可点「记到笔记」把选中文本连同课程 / 课时 / 章节 / 行号来源保存为笔记。笔记由 Host 持久化到当前 profile 的独立 `notes/` 目录，不修改课程源文件。
 - **主题**：跟随 DSH 的浅色 / 深色主题信号，不改宿主主题。
 - **Markdown / 数学**：GFM 表格、任务列表、代码块、表格、引用、`<details>` 折叠块、行内公式和块级公式；公式由 KaTeX 渲染。
 
@@ -122,6 +124,7 @@ export DSH_LEARNING_TUTOR_LIBRARY_DIR="$PWD/tests/fixtures/library"
 2. 在学习库首页选择课程和课时，或从右侧栏的 **学习教程** 标签页进入。
 3. 选中讲义文字或代码，点击浮出的 **问助教**；问题会进入该课程独立的 `learning-tutor` 会话，由助教结合当前课程局部上下文回答。
 4. 在讲义右侧打开 **AI 助教** 抽屉，可以恢复该课程已有学习对话并继续追问；右栏与全宽入口共用同一学习会话。
+5. 选中讲义或代码文字后点击工具栏的 **记到笔记**，或在顶栏点 **笔记** 打开笔记中心新建 / 搜索 / 编辑 / 删除个人笔记；从课时打开笔记中心新建的笔记可选择关联当前课时。
 
 全宽学习页和右侧栏标签共用同一个 `LessonReader`。全宽页通过当前选中的 DSH 会话桥接 `useChat` / `useInput` / `inputActions`，所以两种入口都能向真实会话提问。
 
@@ -136,7 +139,8 @@ pnpm lint
 pnpm test           # Vitest：Host、Markdown、store 与 DOM 交互测试
 pnpm visual:check   # 系统 Chrome + CDP 几何/截图检查（1440/820/640/480/360，浅/深主题）
 pnpm check:package  # 校验 manifest、patch、locale、图标与构建产物
-pnpm check          # typecheck + lint + test + build + package check
+pnpm build && pnpm check:runtime  # 无头 Chrome 端到端检查 Python 运行时、NumPy、沙箱与 CSP
+pnpm check          # typecheck + lint + test + build + package check + runtime check
 ```
 
 - `pnpm dev` 只做监听构建，不启动替代的 Web 服务器；页面仍由已安装的 DSH 提供，客户端变更通过 DSH 的 HMR 或刷新页面生效。
@@ -153,11 +157,13 @@ pnpm check          # typecheck + lint + test + build + package check
 src/
   host/
     index.ts               Cordis Host 入口：library / version / preview / import 路由
+    runtime-assets.ts      精确白名单的只读运行时资源路由（Pyodide/NumPy/桥接/Worker）
     course-pack.ts         Course Pack v1 校验与课程文件加载
     library.ts             统一学习库根目录、扫描与版本指纹
     import-legacy.ts       旧版目录识别、预览、复制导入
     lessons.ts             旧版编号目录读取器（仅导入预览时使用）
     author.ts              M1.1 草稿状态机、校验、文件结构与首课预览视图
+    notes.ts               个人笔记文件存储、搜索、revision 校验与原子写入
     course-author.ts       course_* 工具与 runtime Skill 注册
   shared/
     constants.ts           包名、路由、slot id、助教标记
@@ -165,18 +171,21 @@ src/
   client/
     main.ts                __ModuleLoader__ 的 apply / inject 导出
     apply.ts               locale、样式、左侧栏、main 与右侧栏注册
-    components/            Topbar / Catalog / AuthorDrafts / LessonMarkdown / CodePanel / TutorDrawer...
+    components/            Topbar / Catalog / AuthorDrafts / LessonMarkdown / CodePanel / TutorDrawer / NotesCenter...
+                           PracticeEditor（不可变练习副本、运行/停止/重置与输出）
     store/                 Zustand workspace store 与 context
-    lib/                   Markdown、tutor prompt、clipboard、selection 工具
+    lib/                   Markdown、tutor prompt、clipboard、selection、python-runtime、practice-execution、notes API
     i18n/                  注册用的中英文字典与 React context
-    styles/                tokens / shell / markdown / tutor / responsive
+    styles/                tokens / shell / markdown / tutor / responsive / notes
 tests/
   host/                    Host 路由与课程读取测试
   client/                  Markdown、tutor、store 与 DOM 交互测试
+  runtime/                 runtime-check 的浏览器运行时 harness 入口
   fixtures/library/        Course Pack v1 样例学习库
   fixtures/sample-course/  旧版目录样例（导入测试）
 scripts/
   check-package.mjs        manifest 与构建产物契约检查
+  runtime-check.mjs        无头 Chrome 运行时/沙箱/CSP 端到端检查（缺 Chrome 时跳过）
   visual-check.mjs         视觉/几何自动检查（Vite harness + 系统 Chrome CDP）
   clean.mjs               清理 dist
   dev.mjs                 Host + Client 监听构建
@@ -185,11 +194,13 @@ docs/
   design/                 产品交互动线讨论稿
   images/                 README 截图
   PRODUCT_PLAN_FOR_REVIEW.md
+  PYTHON_RUNTIME.md        浏览器 Python 沙箱边界、限制、路由与编辑器集成契约
 package.json               exports、dsh manifest、脚本与依赖
 vite.config.ts             Vite 6 / DSH module loader 包装
 cordis.patch.yml           DSH bundle patch
 locale/{zh,en}.json        插件展示元数据
 icon.svg                   插件图标
+runtime/                   随包内置的 Pyodide 0.27.7 + NumPy 2.0.2 资源、校验和与桥接/Worker
 ```
 
 ### 代码约定
@@ -205,14 +216,16 @@ icon.svg                   插件图标
 
 ## 数据与隐私
 
+- 个人笔记由 Host 写入 `$DSH_HOME/data/learning-tutor/<profileName>/notes/<noteId>.json`（与 `courses/` 同属 profile 学习库根目录但互不读写），按 profile 隔离；不写入课程源文件，插件更新不会清空笔记。每条笔记含 `schemaVersion: 1`、revision 与可选 `courseId`/`lessonId`/`source` 元数据；编辑与删除必须带 `expectedRevision`，冲突返回 409。
 - 学习库读取 `$DSH_HOME/data/learning-tutor/<profileName>/courses/` 下的 Course Pack v1；`provenance.source` 只记录来源标签，不写入个人绝对路径。阅读记录（仅正式课程实际打开过的课时）保存在浏览器 localStorage 的 `dsh.learning-tutor.reading.v1`，按 profileKey 隔离，供「继续学习」使用，不上传。课程创建待恢复状态保存在 localStorage 的 `dsh.learning-tutor.goalStart.v1`（按 profileKey 隔离，只含目标/偏好/请求与 session 标识，不含模型输出）；Host 幂等账本位于 `<library>/.author-start-requests/`，不进入 `courses/`。
 - 旧版目录（默认 `~/Desktop/learn-embedding`）只在用户点「导入旧版课程」时读取并预览；导入是复制，不修改原目录。
-- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`，POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1 的 owner-only POST `/dsh-learning-tutor/author/start`（从学习库首页目标创建课程作者会话；要求 `clientRequestId`，同 profile 幂等去重）、`/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`、`/author/generate-remaining`、`/author/publish`（保存必须 `confirm:true`），以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。`/author/continue` 会按草稿阶段续跑第一课或剩余课程；`/author/rebind` 也适用于两个阶段。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
+- Host 路由都必须已登录同源 Peer：GET `/dsh-learning-tutor/library.json`、GET `/dsh-learning-tutor/library/version`、GET `/dsh-learning-tutor/import/preview`、GET `/dsh-learning-tutor/notes.json`（支持 `q` 搜索）、POST `/dsh-learning-tutor/notes`（仅 owner Peer：`action` 为 `create` / `update` / `delete`），POST `/dsh-learning-tutor/import`（仅 owner Peer、`confirm:true`），M1 的 owner-only POST `/dsh-learning-tutor/author/start`（从学习库首页目标创建课程作者会话；要求 `clientRequestId`，同 profile 幂等去重）、`/dsh-learning-tutor/author/confirm`、`/author/continue`、`/author/rebind`、`/author/generate-remaining`、`/author/publish`（保存必须 `confirm:true`），以及同源认证的 GET `/dsh-learning-tutor/author/status`、`/author/drafts`。`/author/continue` 会按草稿阶段续跑第一课或剩余课程；`/author/rebind` 也适用于两个阶段。草稿正文由 Host 工具路由写入 `.drafts/`；浏览器半边不访问其它数据源、不联网。
 - AI 面板使用独立 `learning-tutor` 会话（不是当前主会话）：按 `profileKey::courseId` 映射，首次发送时懒创建，切换/返回课程恢复原学习对话；不向主会话或课程作者会话发送学习问题，也不调用额外模型。
 - 每个提问带 `【学习教程助教】` 标记与预算化局部上下文（当前章节/所选段落/函数定义等）；AI 抽屉仅展示该独立学习会话的线程。取消/停止只对 plugins 独占且可证明归属的生成会话生效，否则安全暂停。
 
 ## 行为说明与限制
 
+- 个人笔记 MVP 目前覆盖独立笔记中心和讲义 / 代码划选摘录；已有本地 `lr.notes.v1.*` 标注、助教回答一键转笔记、运行结果摘录、Markdown 预览 / 导出与整理复习稿尚未接入，留待后续。笔记搜索在客户端对当前 profile 已加载笔记做大小写不敏感匹配，Host 的 `GET /notes.json?q=` 同样支持搜索。
 - M1.2 支持已确认大纲 → 第一课预览 → 调整教学方式 → 顺序生成剩余课程草稿（逐课状态、停止/恢复、Host 有限重试）→ 只读 G0–G4 质量检查 → 完整草稿预览 → owner 保存到学习库。仍是草稿阶段的生成：没有 Mermaid 渲染、自动执行代码、独立模型审校、自动评分、已发布课程编辑/版本树、进度统计、后台队列或外部 ZIP 导入。保存后的课程是普通 Course Pack v1；再次生成同名课程会分配新课程 ID，不覆盖旧课程。教学方式反馈只固化风格约定并作用于之后生成的课时，不自动重写首课；如需重写首课需重新确认后重新生成草稿。「停止生成」使 Host 立即拒绝该任务后续提交，但不能撤回已进入 DSH 会话队列的模型调用，因此仍可能短暂看到会话继续输出后收到工具拒绝。同一绑定会话内的 transcript 还会累积历史工具响应；Host 只能控制自己返回的紧凑上下文（大纲、当前课目标、风格约定、相关 handoff），不能隔离 DSH 自身的会话历史，显式「新建会话继续」可切换到干净会话。离开页面后草稿和已完成课时会保留；重新加载可读取。生成活跃时只轮询轻量 `/author/status`，版本变化后才拉取草稿快照，不重读正式课程。失败时可用「继续生成」续跑当前阶段，或用「新建会话继续」让 Host 在用户主动点击后创建新的 Course Author 会话；已生成课时不丢失，旧 requestId/attemptId 的迟到提交仍被拒绝。
 - 学习库只读取已校验的 Course Pack v1；单门课程损坏会被隔离为警告，其余课程仍可阅读。
 - 发问前检查 DSH 输入状态：必须处于可输入状态、无草稿、无附件；否则提示，不覆盖用户草稿。引用通过 DSH 原有输入动作发送，有提交锁避免重复发送。
@@ -220,7 +233,7 @@ icon.svg                   插件图标
 - 全宽页绑定当前选中的会话（`dsh.sessions.current` / `mainView`）；没有可用会话时会显示提示，可先新建会话或点左侧会话返回。
 - 课程 / 模式状态保留在学习页或右侧栏标签内存中，刷新或重新打开回到学习库首页。
 - 字体声明 `Inter` / `Noto Sans SC` / `JetBrains Mono`；未打包字体，缺失时回退到 DSH 字体变量和系统中文字体。
-- 页面不执行生成内容中的代码；参考代码只读展示。原始 Markdown HTML 先经过白名单清洗；链接不会在宿主内执行。
+- 阅读页不会自动执行课程/用户代码；参考代码只读展示。原始 Markdown HTML 先经过白名单清洗；链接不会在宿主内执行。练习副本只在用户显式运行时由浏览器沙箱执行 Python（不使用 Host Python/Shell/Node，不联网、不启用 pip/包下载，时间/输出/代码长度有上限）；练习草稿只保存在当前工作台内存中，刷新后回到课程参考代码，且没有 stdin/持久化文件/任意第三方包。边界、限制与已知残余风险见 [docs/PYTHON_RUNTIME.md](docs/PYTHON_RUNTIME.md)。
 - 课程中的图片会按 Markdown 原样加载，来源由课程内容决定；当前阅读器不会主动请求外部资源。
 
 ## 产品路线（讨论中）
@@ -242,6 +255,6 @@ icon.svg                   插件图标
 
 ## English summary
 
-**dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. 0.2.0 moves it to a standard TypeScript + React + Vite 6 project with Radix UI primitives, a Zustand workspace store, Material Symbols Outlined icons, and `react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX for notes and formulas. It reads Course Pack v1 courses from the profile-scoped unified library (`$DSH_HOME/data/learning-tutor/<profileName>/courses/`), supports variable lesson counts, multilingual reference files, a minimal library home and legacy copy-import preview, and turns selected text or code into quoted questions sent to the current DSH session.
+**dsh-learning-tutor** is an early-stage DeepSeek Harness plugin: a full-width learning workspace opened from the left sidebar, plus an optional right-sidebar tab. 0.2.0 moves it to a standard TypeScript + React + Vite 6 project with Radix UI primitives, a Zustand workspace store, Material Symbols Outlined icons, and `react-markdown` + `remark-gfm` + `remark-math` + `rehype-katex` + KaTeX for notes and formulas. It reads Course Pack v1 courses from the profile-scoped unified library (`$DSH_HOME/data/learning-tutor/<profileName>/courses/`), supports variable lesson counts, multilingual reference files, a minimal library home and legacy copy-import preview, and turns selected text or code into quoted questions sent to the current DSH session. A read-only reference code panel can open an in-memory practice copy with explicit Run/Stop/Reset; Python runs only inside a browser sandbox built from vendored Pyodide 0.27.7 + NumPy 2.0.2 assets (sandboxed opaque-origin iframe, strict CSP, one-shot worker, no network/host execution, bounded time and output) and never modifies course files. See [docs/PYTHON_RUNTIME.md](docs/PYTHON_RUNTIME.md).
 
 M1.1 added a `course-author` Skill and specialized Agent preset, owner-confirmed outline drafts, first-lesson generation with host validation, and preview through the existing Reader. M1.2 extends the same draft ledger: after the first-lesson preview the owner can request the remaining lessons, the Agent claims and writes them one at a time with relevant handoffs, and the owner can save the fully validated draft atomically into `courses/`. Mermaid, code execution, independent model review, progress tracking and external ZIP import remain future work. Verify with `pnpm check`; package tests use only fixtures.

@@ -30,11 +30,14 @@ export interface WorkspaceState {
   splitRatio: number
   tocBeforeAi: boolean
   goalDraft: string
+  notesOpen: boolean
   libraryTab: LibraryTab
   outlineDraftId: string | null
   firstPreviewDraftId: string | null
   creationFlowToken: number
   importOpen: boolean
+  practiceOpen: boolean
+  practiceDrafts: Record<string, string>
 
   refresh: () => void
   beginLoad: () => void
@@ -64,6 +67,10 @@ export interface WorkspaceState {
   closeFirstPreview: () => void
   openImport: () => void
   closeImport: () => void
+  openNotes: () => void
+  closeNotes: () => void
+  setPracticeOpen: (open: boolean) => void
+  setPracticeDraft: (key: string, code: string) => void
 }
 
 export const initialWorkspaceState = {
@@ -83,11 +90,14 @@ export const initialWorkspaceState = {
   splitRatio: 0.5,
   tocBeforeAi: false,
   goalDraft: '',
+  notesOpen: false,
   libraryTab: 'all' as LibraryTab,
   outlineDraftId: null as string | null,
   firstPreviewDraftId: null as string | null,
   creationFlowToken: 0,
   importOpen: false,
+  practiceOpen: false,
+  practiceDrafts: {},
 } satisfies Partial<WorkspaceState>
 
 /** One store per mounted LessonReader, so the sidebar and full page stay independent. */
@@ -105,6 +115,7 @@ export function createWorkspaceStore(initial: Partial<Pick<WorkspaceState, 'spli
     loadFailure: (error) => set({ load: { status: 'error', error } }),
     openLesson: (id, preserveTutorDraft = false) => set(state => ({
       lessonId: id,
+      notesOpen: false,
       outlineDraftId: null,
       firstPreviewDraftId: null,
       view: 'readme',
@@ -113,12 +124,13 @@ export function createWorkspaceStore(initial: Partial<Pick<WorkspaceState, 'spli
       activeHeading: '',
       tocCollapsed: false,
       splitRatio: 0.5,
+      practiceOpen: false,
       tutorAnchor: null,
       aiQuote: preserveTutorDraft ? state.aiQuote : null,
       aiInput: preserveTutorDraft ? state.aiInput : '',
       tocBeforeAi: state.aiOpen ? false : state.tocBeforeAi,
     })),
-    showCatalog: () => set({ view: 'catalog', ask: null, tutorAnchor: null }),
+    showCatalog: () => set({ view: 'catalog', notesOpen: false, ask: null, tutorAnchor: null }),
     changeView: (next) => set(state => ({
       view: next,
       ask: null,
@@ -154,10 +166,16 @@ export function createWorkspaceStore(initial: Partial<Pick<WorkspaceState, 'spli
     setLibraryTab: (tab) => set({ libraryTab: tab }),
     openOutline: (draftId) => set(state => ({ outlineDraftId: draftId, firstPreviewDraftId: null, creationFlowToken: state.creationFlowToken + 1, ask: null, lessonId: null, view: 'catalog' })),
     closeOutline: () => set({ outlineDraftId: null }),
-    openFirstPreview: (draftId) => set(state => ({ firstPreviewDraftId: draftId, outlineDraftId: null, creationFlowToken: state.creationFlowToken + 1, lessonId: null, view: 'readme', fileIndex: 0, ask: null, activeHeading: '', aiOpen: false, tutorAnchor: null, aiQuote: null })),
+    openFirstPreview: (draftId) => set(state => ({ firstPreviewDraftId: draftId, outlineDraftId: null, creationFlowToken: state.creationFlowToken + 1, lessonId: null, view: 'readme', fileIndex: 0, practiceOpen: false, ask: null, activeHeading: '', aiOpen: false, tutorAnchor: null, aiQuote: null })),
     closeFirstPreview: () => set({ firstPreviewDraftId: null }),
     openImport: () => set({ importOpen: true }),
     closeImport: () => set({ importOpen: false }),
+    openNotes: () => set({ notesOpen: true, ask: null, tutorAnchor: null }),
+    closeNotes: () => set({ notesOpen: false }),
+    setPracticeOpen: (open) => set({ practiceOpen: open }),
+    setPracticeDraft: (key, code) => set(state => ({
+      practiceDrafts: { ...state.practiceDrafts, [key]: code },
+    })),
   }))
 }
 

@@ -10,6 +10,12 @@ export const LIBRARY_ROUTE = '/dsh-learning-tutor/library.json'
 /** Lightweight content-version route used by on-demand polling. */
 export const LIBRARY_VERSION_ROUTE = '/dsh-learning-tutor/library/version'
 
+/** Authenticated GET route listing and searching the profile's personal notes. */
+export const NOTES_ROUTE = '/dsh-learning-tutor/notes.json'
+
+/** Authenticated POST route for owner-only personal note create/update/delete actions. */
+export const NOTES_MUTATE_ROUTE = '/dsh-learning-tutor/notes'
+
 /** Authenticated preview of the legacy numbered desktop course directory. */
 export const IMPORT_PREVIEW_ROUTE = '/dsh-learning-tutor/import/preview'
 
@@ -36,6 +42,8 @@ export const AUTHOR_STYLE_ROUTE = '/dsh-learning-tutor/author/style'
 export const AUTHOR_STOP_ROUTE = '/dsh-learning-tutor/author/stop'
 /** Authenticated same-origin build/protocol diagnostics (read-only, no course contents). */
 export const DIAGNOSTICS_ROUTE = '/dsh-learning-tutor/diagnostics'
+/** Authenticated same-origin prefix for the bundled browser Python runtime assets. */
+export const RUNTIME_ROUTE = '/dsh-learning-tutor/runtime'
 export const PLUGIN_VERSION = '0.2.0'
 
 /** DSH-native authoring identities; the preset id is the session-visible value. */

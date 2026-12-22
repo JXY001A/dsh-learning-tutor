@@ -1,11 +1,13 @@
 import type { TutorAnchor } from '@/client/types'
 
-export const TUTOR_ROBOT_SIZE = 52
+export const TUTOR_ROBOT_SIZE = 56
 export const TUTOR_GAP = 14
 export const TUTOR_MARGIN = 12
-export const TUTOR_DEFAULT_WIDTH = 400
+export const TUTOR_DEFAULT_WIDTH = 420
+export const TUTOR_DEFAULT_HEIGHT = 540
 export const TUTOR_MAX_WIDTH = 520
 export const TUTOR_MIN_WIDTH = 280
+export const TUTOR_MIN_HEIGHT = 240
 export const TUTOR_SHEET_BREAKPOINT = 520
 export const TUTOR_MAX_HEIGHT_RATIO = 0.65
 export const TUTOR_EXPANDED_MAX_WIDTH = 760
@@ -299,9 +301,16 @@ function basePlacement(input: TutorPlacementInput): TutorPlacement {
   vertical('below', belowSpace)
   vertical('above', aboveSpace)
   if (candidates.length > 0) {
+    const obstacles = (input.obstacles ?? []).filter(rect => rect.width > 0 && rect.height > 0)
+    const bubbleBox = (bubble: TutorBubbleStyle) => {
+      const top = bubble.transform === 'translateY(-100%)' ? (bubble.top ?? 0) - bubble.maxHeight : (bubble.top ?? 0)
+      return { left: bubble.left, top, right: bubble.left + bubble.width, bottom: top + bubble.maxHeight }
+    }
+    const clear = candidates.filter(candidate => !obstacles.some(obstacle => overlaps(bubbleBox(candidate.bubble), obstacle)))
+    const pool = clear.length > 0 ? clear : candidates
     const tie = ['right', 'below', 'left', 'above']
-    candidates.sort((x, y) => (y.score - x.score) || (tie.indexOf(x.direction) - tie.indexOf(y.direction)))
-    const best = candidates[0]!
+    pool.sort((x, y) => (y.score - x.score) || (tie.indexOf(x.direction) - tie.indexOf(y.direction)))
+    const best = pool[0]!
     return {
       direction: best.direction,
       bubble: best.bubble,
@@ -326,41 +335,70 @@ function overlaps(a: { left: number; top: number; right: number; bottom: number 
   return a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5
 }
 
+/** Move a floating launcher to the nearest in-viewport spot that does not cover any interactive obstacle. */
+export function avoidRobotObstacles(
+  robot: { left: number; top: number; size: number },
+  viewport: TutorRect,
+  obstacles: readonly TutorRect[],
+  gap = TUTOR_GAP,
+  margin = TUTOR_MARGIN,
+): { left: number; top: number; size: number } {
+  const active = obstacles.filter(rect => rect.width > 0 && rect.height > 0)
+  if (active.length === 0) return robot
+  const size = robot.size
+  const hitRects = active.filter(obstacle => overlaps(
+    { left: robot.left, top: robot.top, right: robot.left + size, bottom: robot.top + size },
+    obstacle,
+  ))
+  if (hitRects.length === 0) return robot
+  const overlapsAny = (left: number, top: number) => active.some(obstacle => overlaps(
+    { left, top, right: left + size, bottom: top + size },
+    obstacle,
+  ))
+  const minTop = Math.min(...active.map(item => item.top))
+  const maxBottom = Math.max(...active.map(item => item.bottom))
+  const minLeft = Math.min(...active.map(item => item.left))
+  const maxRight = Math.max(...active.map(item => item.right))
+  const candidates = [
+    { left: robot.left, top: minTop - gap - size },
+    { left: robot.left, top: maxBottom + gap },
+    { left: minLeft - gap - size, top: robot.top },
+    { left: maxRight + gap, top: robot.top },
+    ...hitRects.flatMap(hit => [
+      { left: robot.left, top: hit.top - gap - size },
+      { left: robot.left, top: hit.bottom + gap },
+      { left: hit.left - gap - size, top: robot.top },
+      { left: hit.right + gap, top: robot.top },
+    ]),
+  ]
+  const boundsLeft = viewport.left + margin
+  const boundsTop = viewport.top + margin
+  const boundsRight = Math.max(boundsLeft, viewport.right - margin)
+  const boundsBottom = Math.max(boundsTop, viewport.bottom - margin)
+  let best: { left: number; top: number } | null = null
+  let bestDistance = Infinity
+  for (const candidate of candidates) {
+    const left = clamp(candidate.left, boundsLeft, Math.max(boundsLeft, boundsRight - size))
+    const top = clamp(candidate.top, boundsTop, Math.max(boundsTop, boundsBottom - size))
+    if (overlapsAny(left, top)) continue
+    const distance = Math.hypot(left - robot.left, top - robot.top)
+    if (distance < bestDistance) {
+      best = { left, top }
+      bestDistance = distance
+    }
+  }
+  return best === null ? robot : { left: best.left, top: best.top, size }
+}
+
 /** Keep the robot (and a default-anchored bubble) clear of visible interactive obstacles such as pager buttons. */
 function avoidObstacles(placement: TutorPlacement, input: TutorPlacementInput): TutorPlacement {
   const obstacles = (input.obstacles ?? []).filter(rect => rect.width > 0 && rect.height > 0)
   if (obstacles.length === 0) return placement
-  const size = placement.robot.size
   const gap = input.gap ?? TUTOR_GAP
   const margin = input.margin ?? TUTOR_MARGIN
   const viewport = input.viewport
-  let robot = { left: placement.robot.left, top: placement.robot.top }
-  const robotRect = () => ({ left: robot.left, top: robot.top, right: robot.left + size, bottom: robot.top + size })
-  if (!obstacles.some(obstacle => overlaps(robotRect(), obstacle))) return placement
-  const hits = obstacles.filter(obstacle => overlaps(robotRect(), obstacle))
-  const top = Math.min(...hits.map(item => item.top))
-  const left = Math.min(...hits.map(item => item.left))
-  const bottom = Math.max(...hits.map(item => item.bottom))
-  const right = Math.max(...hits.map(item => item.right))
-  const allTop = Math.min(...obstacles.map(item => item.top))
-  const candidates = [
-    { left: placement.robot.left, top: allTop - gap - size },
-    { left: placement.robot.left, top: top - gap - size },
-    { left: left - gap - size, top: placement.robot.top },
-    { left: placement.robot.left, top: bottom + gap },
-    { left: right + gap, top: placement.robot.top },
-  ]
-  const valid = candidates.find(candidate => {
-    const rect = { left: candidate.left, top: candidate.top, right: candidate.left + size, bottom: candidate.top + size }
-    if (rect.left < viewport.left + margin - 0.5 || rect.top < viewport.top + margin - 0.5) return false
-    if (rect.right > viewport.right - margin + 0.5 || rect.bottom > viewport.bottom - margin + 0.5) return false
-    return !obstacles.some(obstacle => overlaps(rect, obstacle))
-  })
-  if (valid !== undefined) robot = valid
-  else robot = {
-    left: clamp(placement.robot.left, viewport.left + margin, viewport.right - margin - size),
-    top: clamp(allTop - gap - size, viewport.top + margin, viewport.bottom - margin - size),
-  }
+  const robot = avoidRobotObstacles(placement.robot, viewport, obstacles, gap, margin)
+  if (robot.left === placement.robot.left && robot.top === placement.robot.top) return placement
   let bubble = placement.bubble
   if (placement.direction === 'default' && bubble.top !== undefined && bubble.transform === 'translateY(-100%)') {
     const newTop = robot.top - gap
@@ -370,7 +408,7 @@ function avoidObstacles(placement: TutorPlacement, input: TutorPlacementInput): 
       maxHeight: Math.max(120, Math.min(bubble.maxHeight, newTop - viewport.top - margin)),
     }
   }
-  return { ...placement, robot: { ...robot, size }, bubble }
+  return { ...placement, robot: { ...robot, size: robot.size }, bubble }
 }
 
 /** Move the floating robot icon with the pointer, clamped to the visible reading viewport. */

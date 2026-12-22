@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, type MouseEvent } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, type MouseEvent } from 'react'
 import type { Element, ElementContent } from 'hast'
 import type { PluggableList } from 'unified'
 import rehypeKatex from 'rehype-katex'
@@ -54,7 +54,7 @@ interface LessonMarkdownProps {
 }
 
 /** Markdown notes and tutor answers rendered with GFM, KaTeX and safe raw details. */
-export function LessonMarkdown(props: LessonMarkdownProps) {
+function LessonMarkdownImpl(props: LessonMarkdownProps) {
   const { idPrefix, onAskCode, onJumpHeading, variant = 'article', anchorLabel } = props
   const rehypePlugins = useMemo<PluggableList>(() => [
     rehypeRaw,
@@ -154,3 +154,6 @@ export function LessonMarkdown(props: LessonMarkdownProps) {
     </ReactMarkdown>
   )
 }
+
+/** Memoized so parent composer/drag/selection state updates do not re-parse long lesson or tutor transcripts. */
+export const LessonMarkdown = memo(LessonMarkdownImpl)

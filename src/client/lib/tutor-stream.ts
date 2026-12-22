@@ -127,5 +127,40 @@ export function stabilizeStreamingMarkdown(input: string): string {
     const completeEnough = opens === closes && !body.trimEnd().endsWith('\\')
     if (completeEnough) out = out.endsWith('\n') ? out + '$$' : out + '\n$$'
   }
+  // Hide a trailing unpaired inline `$...` fragment instead of flashing raw TeX.
+  let lastUnpairedDollar = -1
+  let inlineDollars = 0
+  {
+    const source = out.split('\n')
+    let fence: { char: string; len: number } | null = null
+    let offset = 0
+    for (const line of source) {
+      const match = /^\s{0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+      if (match !== null) {
+        const marker = match[1] ?? ''
+        const rest = match[2] ?? ''
+        if (fence === null) fence = { char: marker[0] ?? '`', len: marker.length }
+        else if (marker[0] === fence.char && marker.length >= fence.len && rest.trim() === '') fence = null
+        offset += line.length + 1
+        continue
+      }
+      if (fence !== null) { offset += line.length + 1; continue }
+      let index = 0
+      let inInlineCode = false
+      while (index < line.length) {
+        const char = line[index]
+        if (char === '\\') { index += 2; continue }
+        if (char === '`') { inInlineCode = !inInlineCode; index += 1; continue }
+        if (!inInlineCode && char === '$' && line[index + 1] === '$') { index += 2; continue }
+        if (!inInlineCode && char === '$') {
+          inlineDollars += 1
+          lastUnpairedDollar = offset + index
+        }
+        index += 1
+      }
+      offset += line.length + 1
+    }
+  }
+  if (inlineDollars % 2 === 1 && lastUnpairedDollar >= 0) out = out.slice(0, lastUnpairedDollar).trimEnd()
   return trimIncompleteTrailingTable(out)
 }

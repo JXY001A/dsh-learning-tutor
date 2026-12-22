@@ -12,6 +12,15 @@ function isMathMl(node: Node): boolean {
   return node.nodeType === Node.ELEMENT_NODE && (node as Element).classList.contains('katex-mathml')
 }
 
+function isHiddenText(node: Element): boolean {
+  // KaTeX marks the visible .katex-html branch aria-hidden for accessibility; keep it.
+  return node.classList.contains('lr-ln')
+}
+
+function isBlockLike(node: Element): boolean {
+  return BLOCK_TAGS.has(node.tagName) || node.classList.contains('lr-codeLine')
+}
+
 function collectDisplay(node: Node, pieces: string[]): void {
   if (node.nodeType === Node.TEXT_NODE) {
     pieces.push(node.nodeValue ?? '')
@@ -19,11 +28,11 @@ function collectDisplay(node: Node, pieces: string[]): void {
   }
   if (node.nodeType === Node.ELEMENT_NODE) {
     const element = node as Element
-    if (isMathMl(element)) return
+    if (isMathMl(element) || isHiddenText(element)) return
     if (element.tagName === 'BR') { pieces.push('\n'); return }
-    if (BLOCK_TAGS.has(element.tagName)) pieces.push('\n')
+    if (isBlockLike(element)) pieces.push('\n')
     for (const child of Array.from(node.childNodes)) collectDisplay(child, pieces)
-    if (BLOCK_TAGS.has(element.tagName)) pieces.push('\n')
+    if (isBlockLike(element)) pieces.push('\n')
     return
   }
   if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
@@ -61,11 +70,11 @@ function collectMapped(node: Node, pieces: Array<{ kind: 'text'; segment: Mapped
   }
   if (node.nodeType === Node.ELEMENT_NODE) {
     const element = node as Element
-    if (isMathMl(element)) return
+    if (isMathMl(element) || isHiddenText(element)) return
     if (element.tagName === 'BR') { pieces.push({ kind: 'space' }); return }
-    if (BLOCK_TAGS.has(element.tagName)) pieces.push({ kind: 'space' })
+    if (isBlockLike(element)) pieces.push({ kind: 'space' })
     for (const child of Array.from(node.childNodes)) collectMapped(child, pieces)
-    if (BLOCK_TAGS.has(element.tagName)) pieces.push({ kind: 'space' })
+    if (isBlockLike(element)) pieces.push({ kind: 'space' })
     return
   }
   if (node.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {

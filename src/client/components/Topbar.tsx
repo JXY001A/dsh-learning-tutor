@@ -10,6 +10,12 @@ import type { LibraryLesson } from '@/shared/types'
 import type { ReadingView, ViewMode } from '@/client/types'
 import { PLUGIN_VERSION, DIAGNOSTICS_ROUTE } from '@/shared/constants'
 import { BUILD_ID, BUILD_PROTOCOL_VERSION } from '@/shared/build-info.generated'
+import {
+  readAnnotationVisibility,
+  subscribeAnnotationVisibility,
+  toggleAnnotationVisibility,
+  type AnnotationVisibility,
+} from '@/client/lib/personal-annotation-store'
 
 interface TopbarProps {
   lessons: LibraryLesson[]
@@ -21,6 +27,7 @@ interface TopbarProps {
   onBackToCatalog: () => void
   onOpenLesson: (id: string) => void
   onChangeView: (view: ReadingView) => void
+  onOpenNotes: () => void
 }
 
 const VIEW_TABS: { value: ReadingView; icon: 'book' | 'code' | 'split'; label: string }[] = [
@@ -28,6 +35,47 @@ const VIEW_TABS: { value: ReadingView; icon: 'book' | 'code' | 'split'; label: s
   { value: 'code', icon: 'code', label: 'view.code' },
   { value: 'split', icon: 'split', label: 'view.split' },
 ]
+
+function AnnotationVisibilityToggle() {
+  const [visibility, setVisibility] = useState<AnnotationVisibility>(() => readAnnotationVisibility())
+  useEffect(() => {
+    setVisibility(readAnnotationVisibility())
+    return subscribeAnnotationVisibility(setVisibility)
+  }, [])
+  const entries: Array<{ kind: 'personal' | 'robot' | 'all'; label: string; title: string; attr: string; active: boolean }> = [
+    { kind: 'personal', label: '个人', title: '显示/隐藏个人标注', attr: 'data-toggle-personal-visibility', active: visibility.personal },
+    { kind: 'robot', label: '助教', title: '显示/隐藏助教标注', attr: 'data-toggle-robot-visibility', active: visibility.robot },
+    { kind: 'all', label: '全部', title: '显示/隐藏全部标注', attr: 'data-toggle-all-visibility', active: visibility.personal && visibility.robot },
+  ]
+  return (
+    <div className="lr-modeTabs" role="group" aria-label="标注显示" data-annotation-visibility={`${visibility.personal ? 'personal' : ''}${visibility.robot ? ' robot' : ''}`.trim() || 'none'}>
+      {entries.map(entry => (
+        <button
+          key={entry.kind}
+          type="button"
+          className="lr-modeTab"
+          aria-pressed={entry.active}
+          aria-label={entry.title}
+          title={entry.title}
+          {...{ [entry.attr]: '' }}
+          style={{
+            padding: '4px 8px',
+            fontSize: 12,
+            ...(entry.active ? {
+              color: 'var(--lr-text)',
+              background: 'var(--lr-surface)',
+              borderColor: 'var(--lr-borderSubtle)',
+              boxShadow: '0 1px 2px rgba(16, 24, 40, 0.06)',
+            } : {}),
+          }}
+          onClick={() => setVisibility(toggleAnnotationVisibility(entry.kind))}
+        >
+          {entry.label}
+        </button>
+      ))}
+    </div>
+  )
+}
 
 export function Topbar(props: TopbarProps) {
   const t = useT()
@@ -78,6 +126,10 @@ export function Topbar(props: TopbarProps) {
           <span className="lr-workspaceTitle">{t('library.brand')}</span>
         </div>
         <div className="lr-topbarRight">
+          <button type="button" className="lr-secondaryBtn lr-topbarNotes" aria-label={t('notes.entry')} title={t('notes.entry')} onClick={props.onOpenNotes}>
+            <Icon name="note" size={15} />
+            <span>{t('notes.entry')}</span>
+          </button>
           <button type="button" className="lr-secondaryBtn lr-topbarImport" aria-label={t('import.action')} onClick={() => store.getState().openImport()}>
             <Icon name="folder" size={15} />
             <span>{t('import.action')}</span>
@@ -206,6 +258,11 @@ export function Topbar(props: TopbarProps) {
       </Tabs.Root>
 
       <div className="lr-topbarRight">
+        <AnnotationVisibilityToggle />
+        <button type="button" className="lr-secondaryBtn lr-topbarNotes" aria-label={t('notes.entry')} title={t('notes.entry')} onClick={props.onOpenNotes}>
+          <Icon name="note" size={15} />
+          <span>{t('notes.entry')}</span>
+        </button>
         {refresh}
       </div>
     </header>

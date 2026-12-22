@@ -22,6 +22,9 @@ import {
   IMPORT_ROUTE,
   LIBRARY_ROUTE,
   LIBRARY_VERSION_ROUTE,
+  NOTES_MUTATE_ROUTE,
+  NOTES_ROUTE,
+  RUNTIME_ROUTE,
 } from '../../src/shared/constants.js'
 import { apply } from '../../src/host/index.js'
 import { readLibrary } from '../../src/host/library.js'
@@ -127,6 +130,8 @@ describe('Host routes', () => {
       [
         LIBRARY_ROUTE,
         LIBRARY_VERSION_ROUTE,
+        NOTES_ROUTE,
+        NOTES_MUTATE_ROUTE,
         IMPORT_PREVIEW_ROUTE,
         IMPORT_ROUTE,
         AUTHOR_CONFIRM_ROUTE,
@@ -141,6 +146,14 @@ describe('Host routes', () => {
         AUTHOR_STOP_ROUTE,
         AUTHOR_STYLE_ROUTE,
         DIAGNOSTICS_ROUTE,
+        RUNTIME_ROUTE + '/pyodide.js',
+        RUNTIME_ROUTE + '/pyodide.asm.js',
+        RUNTIME_ROUTE + '/pyodide.asm.wasm',
+        RUNTIME_ROUTE + '/python_stdlib.zip',
+        RUNTIME_ROUTE + '/pyodide-lock.json',
+        RUNTIME_ROUTE + '/numpy-2.0.2-cp312-cp312-pyodide_2024_0_wasm32.whl',
+        RUNTIME_ROUTE + '/frame-bridge.js',
+        RUNTIME_ROUTE + '/worker.js',
       ].sort(),
     )
     for (const candidate of routes) {
@@ -149,6 +162,10 @@ describe('Host routes', () => {
     }
     expect(route(LIBRARY_ROUTE).resource).toBeTypeOf('function')
     expect(route(LIBRARY_ROUTE).handler).toBeUndefined()
+    expect(route(NOTES_ROUTE).resource).toBeTypeOf('function')
+    expect(route(NOTES_ROUTE).handler).toBeUndefined()
+    expect(route(NOTES_MUTATE_ROUTE).handler).toBeTypeOf('function')
+    expect(route(NOTES_MUTATE_ROUTE).resource).toBeUndefined()
     expect(route(IMPORT_ROUTE).handler).toBeTypeOf('function')
     expect(route(IMPORT_ROUTE).resource).toBeUndefined()
     expect(route(AUTHOR_CONFIRM_ROUTE).handler).toBeTypeOf('function')

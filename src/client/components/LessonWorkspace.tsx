@@ -1,5 +1,8 @@
 import { useInlineSelection } from '@/client/lib/inline-selection'
-import { ReadingNotes } from './ReadingNotes'
+import { ANNOTATE_SELECTION_EVENT, ReadingNotes } from './ReadingNotes'
+import { annotationAskContext, type AnnotationAskRequest, type AnnotationIntent } from '@/client/lib/annotation'
+import { notifyAnnotationHighlightClear } from '@/client/lib/layout-events'
+import { NotesCenter, type NotesContext } from '@/client/components/NotesCenter'
 import { loadDiagnosticsCached, retryProfileIdentity } from '@/client/lib/diagnostics-cache'
 import { selectionAnchorFromRange } from '@/client/lib/tutor-placement'
 import { normalizeSelectionSearch, rangeFromReadableText, readableTextFromRange } from '@/client/lib/selection-text'
@@ -30,6 +33,7 @@ import { useT } from '@/client/i18n/context'
 import { copyText } from '@/client/lib/clipboard'
 import { cx } from '@/client/lib/cx'
 import { loadLibrary, toLoadError } from '@/client/lib/lessons'
+import { createNote } from '@/client/lib/notes'
 import { recordReading } from '@/client/lib/reading-record'
 import { collectHeadings, tocFromHeadings } from '@/client/lib/markdown'
 import {
@@ -64,6 +68,7 @@ import {
 } from '@/client/lib/tutor-send'
 import { useWorkspace, useWorkspaceStore } from '@/client/store/context'
 import type {
+  AnnotationContext,
   ChatSnapshot,
   InputActions,
   InputSnapshot,
@@ -77,7 +82,7 @@ import type {
   TutorStopResult,
   ViewMode,
 } from '@/client/types'
-import type { LessonCodeFile, LibraryLesson } from '@/shared/types'
+import type { LessonCodeFile, LibraryLesson, NoteSource } from '@/shared/types'
 
 const ARTICLE_ID_PREFIX = 'lr-h'
 const EMPTY_INPUT_SNAPSHOT: InputSnapshot = { phase: 'plain', draft: '', attachmentIds: [] }
@@ -89,7 +94,12 @@ const useEmptyChat: SnapshotHook<ChatSnapshot> = selector => selector(EMPTY_CHAT
 type SendInfo = Pick<
   QuoteSelection,
   'text' | 'heading' | 'headingId' | 'lineStart' | 'lineEnd' | 'fileIndex' | 'source'
-> & Partial<Pick<QuoteSelection, 'courseId' | 'lessonId'>>
+> & Partial<Pick<QuoteSelection, 'courseId' | 'lessonId' | 'fileId' | 'annotation'>>
+
+function selectionInsideNoteSurface(node: Node | null): boolean {
+  const element = node === null ? null : node.nodeType === Node.ELEMENT_NODE ? (node as Element) : node.parentElement
+  return element?.closest('.lr-notePopup, .lr-noteSelectionBar, .lr-inlineNote') != null
+}
 
 const QUOTE_HIGHLIGHT = 'lr-tutor-quote'
 const LOCATE_HIGHLIGHT = 'lr-tutor-locate'
@@ -202,7 +212,10 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const firstPreviewDraftId = useWorkspace(state => state.firstPreviewDraftId)
   const view = useWorkspace(state => state.view)
   const aiOpen = useWorkspace(state => state.aiOpen)
-  const aiInput = useWorkspace(state => state.aiInput)
+  const notesOpen = useWorkspace(state => state.notesOpen)
+  // aiInput is intentionally not selected here: it changes on every keystroke and the
+  // composer (TutorDrawer) owns that high-frequency render. Reading it here re-rendered
+  // the whole lesson/transcript tree per character (including the long markdown tree).
   const aiQuote = useWorkspace(state => state.aiQuote)
   const ask = useWorkspace(state => state.ask)
   const notice = useWorkspace(state => state.notice)
@@ -217,6 +230,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const pendingHeadingJump = useRef<PendingHeadingJump | null>(null)
   const scrollPositions = useRef<Record<string, number>>({})
   const submitLock = useRef(false)
+  const noteCaptureRef = useRef(false)
   const askRangeRef = useRef<Range | null>(null)
   const selectionCaptureFrameRef = useRef(0)
   const pendingQuoteRangeRef = useRef<Range | null>(null)
@@ -383,8 +397,21 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     if (activeCourseIdForTutor === null) return
     const error = tutorErrors[activeCourseIdForTutor]
     if (error === undefined || error.snapshot === undefined) return
-    if (error.snapshot.input !== aiInput || error.snapshot.quote !== aiQuote) setErrorFor(activeCourseIdForTutor, null)
-  }, [aiInput, aiQuote, activeCourseIdForTutor, tutorErrors, setErrorFor])
+    // Only the rare "draft changed after an error" case needs to observe aiInput. Keep it
+    // imperative so typing does not subscribe this component to the high-frequency state.
+    const snapshot = error.snapshot
+    const clearIfDraftChanged = () => {
+      const latest = store.getState()
+      if (snapshot.input !== latest.aiInput || snapshot.quote !== latest.aiQuote) {
+        setErrorFor(activeCourseIdForTutor, null)
+      }
+    }
+    clearIfDraftChanged()
+    return store.subscribe((state, previous) => {
+      if (state.aiInput === previous.aiInput && state.aiQuote === previous.aiQuote) return
+      clearIfDraftChanged()
+    })
+  }, [store, activeCourseIdForTutor, tutorErrors, setErrorFor])
 
   useEffect(() => {
     if (props.tutorStop !== undefined) return
@@ -649,6 +676,14 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     pendingQuoteRangeRef.current = null
   }, [lessonId, actualView, fileIndex])
 
+  const lastQuoteRef = useRef<QuoteSelection | null>(null)
+  useEffect(() => {
+    if (lastQuoteRef.current?.annotation !== undefined && lastQuoteRef.current.annotation !== null && aiQuote === null) {
+      notifyAnnotationHighlightClear()
+    }
+    lastQuoteRef.current = aiQuote
+  }, [aiQuote])
+
   const onReaderScroll = () => {
     if (store.getState().ask !== null) store.getState().setAsk(null)
     const scroller = readerScrollRef.current
@@ -670,6 +705,11 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       return
     }
     const range = selection.getRangeAt(0)
+    if (selectionInsideNoteSurface(range.startContainer) || selectionInsideNoteSurface(range.endContainer) || selectionInsideNoteSurface(range.commonAncestorContainer)) {
+      // Selecting inside an annotation card belongs to its own compact toolbar only.
+      store.getState().setAsk(null)
+      return
+    }
     const anchor = range.commonAncestorContainer
     const startEl = anchor.nodeType === Node.ELEMENT_NODE
       ? (anchor as Element)
@@ -750,8 +790,13 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       if (current === null) return
       const selection = window.getSelection()
       if (selection === null || selection.rangeCount === 0 || selection.isCollapsed) { store.getState().setAsk(null); return }
+      const range = selection.getRangeAt(0)
+      if (selectionInsideNoteSurface(range.startContainer) || selectionInsideNoteSurface(range.endContainer) || selectionInsideNoteSurface(range.commonAncestorContainer)) {
+        store.getState().setAsk(null)
+        return
+      }
       let readable = ''
-      try { readable = readableTextFromRange(selection.getRangeAt(0)) } catch { readable = '' }
+      try { readable = readableTextFromRange(range) } catch { readable = '' }
       if (readable !== current.text) store.getState().setAsk(null)
     }
     document.addEventListener('selectionchange', clearAskWithSelection)
@@ -964,29 +1009,41 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     const courseNow = courses.find(candidate => candidate.id === lessonNow.courseId)
     const activeHeadingTitle = toc.find(item => item.id === state.activeHeading)?.text ?? ''
     const fileIndexForReference = info?.fileIndex ?? null
+    const annotation: AnnotationContext | null = info?.annotation ?? null
     const requestId = createTutorRequestId()
-    const reference: TutorReference | null = info === null ? null : {
-      courseId: sourceLesson.courseId, lessonId: sourceLesson.id, source: info.source, headingId: info.headingId,
-      fileId: info.source === 'code' && fileIndexForReference !== null ? (sourceLesson.code[fileIndexForReference]?.name ?? null) : null,
-      fileIndex: fileIndexForReference, lineStart: info.lineStart, lineEnd: info.lineEnd, selectionText: text,
-    }
+    const reference: TutorReference | null = info === null ? null : (() => {
+      const locator: TutorReference = {
+        courseId: sourceLesson.courseId, lessonId: sourceLesson.id, source: info.source, headingId: info.headingId,
+        fileId: info.source === 'code' ? (info.fileId ?? (fileIndexForReference !== null ? (sourceLesson.code[fileIndexForReference]?.name ?? null) : null)) : null,
+        fileIndex: fileIndexForReference, lineStart: info.lineStart, lineEnd: info.lineEnd,
+        selectionText: annotation ? (annotation.quote.trim() !== '' ? annotation.quote : text) : text,
+      }
+      if (annotation === null) return locator
+      locator.annotationId = annotation.id
+      const selected = annotation.selectedText?.trim() ?? ''
+      if (selected !== '' && selected !== locator.selectionText) locator.selectedText = selected
+      return locator
+    })()
+    const promptSelection = annotation !== null ? (annotation.selectedText?.trim() ?? '') : (info === null ? '' : text)
+    const promptHeading = annotation?.heading ?? (info === null ? '' : heading)
     let built
     try {
       built = buildTutorPrompt({
         course: { id: sourceLesson.courseId, title: courseNow?.title ?? sourceLesson.courseId, ...(courseNow?.goal ? { goal: courseNow.goal } : {}), ...(courseNow?.learnerBackground ? { background: courseNow.learnerBackground } : {}), ...(courseNow?.technicalContext?.conventions?.length ? { technicalExperience: courseNow.technicalContext.conventions.join('；') } : {}), ...(courseNow?.teachingPreferences?.length ? { teachingPreferences: courseNow.teachingPreferences } : {}) },
         lesson: { id: sourceLesson.id, title: sourceLesson.title, number: sourceLesson.number, readme: sourceLesson.readme, code: sourceLesson.code },
         question: info === null ? text : instruction,
-        source: info?.source ?? 'none',
-        selectionText: info === null ? '' : text,
-        heading: info === null ? '' : heading,
-        lineStart: info?.lineStart ?? null,
-        lineEnd: info?.lineEnd ?? null,
-        fileIndex: info?.fileIndex ?? null,
+        source: annotation?.source ?? info?.source ?? 'none',
+        selectionText: promptSelection,
+        heading: promptHeading,
+        lineStart: annotation?.lineStart ?? info?.lineStart ?? null,
+        lineEnd: annotation?.lineEnd ?? info?.lineEnd ?? null,
+        fileIndex: annotation?.fileIndex ?? info?.fileIndex ?? null,
         activeView: actualView === 'catalog' ? 'readme' : actualView,
-        activeHeading: heading !== '' ? heading : activeHeadingTitle,
+        activeHeading: promptHeading !== '' ? promptHeading : activeHeadingTitle,
         fileIndexActive: state.fileIndex,
         requestId,
         ...(reference === null ? {} : { reference }),
+        ...(annotation === null ? {} : { annotation: { id: annotation.id, ...(annotation.author === undefined ? {} : { author: annotation.author }), fullText: annotation.fullText, quote: annotation.quote } }),
       })
     } catch (error) {
       store.getState().showNotice(error instanceof Error ? error.message : String(error), 'error')
@@ -997,7 +1054,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
       label: t('ask.summaryLabel'),
       title: sourceLesson.title,
       body: text,
-      ...(heading === '' ? {} : { detail: heading }),
+      ...(promptHeading === '' ? {} : { detail: promptHeading }),
     }
     if (!state.aiOpen) state.openTutor()
     return startTutorSend({
@@ -1042,6 +1099,120 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     pendingQuoteRangeRef.current = range?.cloneRange() ?? null
     store.getState().setTutorAnchor(selectionAnchorFromRange(range))
     sendAsk(selected.text, selected.heading, t('ask.intentPrompt.' + intent), info)
+  }
+
+  const captureNote = () => {
+    const selected = store.getState().ask
+    if (selected === null || lesson === null || noteCaptureRef.current) return
+    noteCaptureRef.current = true
+    const file = selected.source === 'code' && selected.fileIndex !== null ? lesson.code[selected.fileIndex] : undefined
+    const source: NoteSource = {
+      kind: 'selection',
+      sourceType: selected.source,
+      quote: selected.text,
+      ...(selected.heading !== '' ? { heading: selected.heading } : {}),
+      ...(selected.headingId !== '' ? { headingId: selected.headingId } : {}),
+      ...(selected.lineStart !== null ? { lineStart: selected.lineStart } : {}),
+      ...(selected.lineEnd !== null ? { lineEnd: selected.lineEnd } : {}),
+      ...(selected.fileIndex !== null ? { fileIndex: selected.fileIndex } : {}),
+      ...(file !== undefined ? { fileName: file.name } : {}),
+    }
+    const rawTitle = selected.heading.trim() !== ''
+      ? selected.heading.trim()
+      : (lesson.title.trim() !== '' ? lesson.title.trim() : t('notes.captureDefaultTitle'))
+    const titleChars = Array.from(rawTitle)
+    const title = titleChars.length > 80 ? titleChars.slice(0, 80).join('') + '…' : rawTitle
+    const course = courses.find(item => item.id === lesson.courseId)
+    const input = {
+      title,
+      body: selected.text,
+      courseId: lesson.courseId,
+      ...(course !== undefined && course.title.trim() !== '' ? { courseTitle: course.title } : {}),
+      lessonId: lesson.id,
+      lessonTitle: lesson.title,
+      source,
+    }
+    void createNote(input).then(() => {
+      store.getState().setAsk(null)
+      store.getState().showNotice(t('notes.captured'), 'success')
+    }, (error: unknown) => {
+      store.getState().showNotice(t('notes.captureFailed', { message: error instanceof Error ? error.message : String(error) }), 'error')
+    }).finally(() => {
+      noteCaptureRef.current = false
+    })
+  }
+
+  const annotateSelection = () => {
+    const selected = store.getState().ask
+    if (selected === null || lesson === null || selected.source !== 'readme') return
+    const marker = rootRef.current?.querySelector<HTMLElement>('[data-reading-notes]')
+    let result = ''
+    const handled = marker?.dispatchEvent(new CustomEvent<{ text: string; heading: string; lineStart?: number | null; lineEnd?: number | null; fileIndex?: number | null; source?: 'readme' | 'code'; fileId?: string | null; done: (message: string) => void }>(ANNOTATE_SELECTION_EVENT, { cancelable: true, detail: { text: selected.text, heading: selected.headingId, lineStart: selected.lineStart, lineEnd: selected.lineEnd, fileIndex: selected.fileIndex, source: selected.source, fileId: null, done: (message) => { result = message } } })) ?? false
+    if (!handled || !result.startsWith('已')) { store.getState().showNotice(result || '请先打开讲义后再标注', 'error'); return }
+    store.getState().showNotice('已添加我的标注', 'success')
+    store.getState().setAsk(null)
+    window.getSelection()?.removeAllRanges()
+  }
+
+  const stageAnnotationFollowUp = (request: AnnotationAskRequest): boolean => {
+    const lessonNow = lesson
+    if (lessonNow === null || request.courseId !== lessonNow.courseId || request.lessonId !== lessonNow.id) {
+      store.getState().showNotice('这条标注不属于当前课时，未添加引用。', 'error')
+      return false
+    }
+    const selectedText = request.text.trim()
+    const context = annotationAskContext(lessonNow, request.note, selectedText === '' ? undefined : selectedText)
+    const quote: QuoteSelection = {
+      text: selectedText !== '' ? selectedText : (context.quote.trim() !== '' ? context.quote : context.fullText),
+      heading: context.heading,
+      headingId: context.headingId,
+      lineStart: context.lineStart,
+      lineEnd: context.lineEnd,
+      fileIndex: context.fileIndex,
+      source: context.source,
+      courseId: lessonNow.courseId,
+      lessonId: lessonNow.id,
+      fileId: context.fileId,
+      lessonTitle: lessonNow.title,
+      lessonNumber: lessonNow.number,
+      annotation: context,
+    }
+    const range = request.range?.cloneRange() ?? null
+    pendingQuoteRangeRef.current = range
+    store.getState().setTutorAnchor(request.surface ?? request.anchor ?? selectionAnchorFromRange(range))
+    store.getState().setAiQuote(quote)
+    store.getState().openTutor()
+    store.getState().setAsk(null)
+    return true
+  }
+
+  const sendAnnotationIntent = (request: AnnotationAskRequest & { intent: AnnotationIntent }): boolean => {
+    const lessonNow = lesson
+    if (lessonNow === null || request.courseId !== lessonNow.courseId || request.lessonId !== lessonNow.id) {
+      store.getState().showNotice('这条标注不属于当前课时，未发送。', 'error')
+      return false
+    }
+    const selectedText = request.text.trim()
+    if (selectedText === '') return false
+    const context = annotationAskContext(lessonNow, request.note, selectedText)
+    const info: SendInfo = {
+      text: selectedText,
+      heading: context.heading,
+      headingId: context.headingId,
+      lineStart: context.lineStart,
+      lineEnd: context.lineEnd,
+      fileIndex: context.fileIndex,
+      source: context.source,
+      courseId: lessonNow.courseId,
+      lessonId: lessonNow.id,
+      fileId: context.fileId,
+      annotation: context,
+    }
+    const range = request.range?.cloneRange() ?? null
+    pendingQuoteRangeRef.current = range
+    store.getState().setTutorAnchor(request.surface ?? request.anchor ?? selectionAnchorFromRange(range))
+    store.getState().setAsk(null)
+    return sendAsk(selectedText, context.heading, t('ask.intentPrompt.' + (request.intent === 'example' ? 'example' : 'explain')), info)
   }
 
   const askWholeFile = (file: LessonCodeFile, index: number) => {
@@ -1299,6 +1470,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
 
   const resolveTutorAnchor = useCallback((): TutorAnchor | null => {
     const state = store.getState()
+    if (state.aiQuote?.annotation != null && state.tutorAnchor !== null) return state.tutorAnchor
     const pending = selectionAnchorFromRange(pendingQuoteRangeRef.current)
     if (pending !== null) return pending
     const root = rootRef.current
@@ -1386,7 +1558,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
               onJumpHeading={jumpToHeading}
               anchorLabel={t('heading.anchor')}
             />
-            {noteProfile && <ReadingNotes key={JSON.stringify([noteProfile,lesson.key])} profile={noteProfile} lesson={lesson} />}
+            {noteProfile && <ReadingNotes key={JSON.stringify([noteProfile,lesson.key])} profile={noteProfile} lesson={lesson} courseTitle={activeCourseTitle} onFollowUp={stageAnnotationFollowUp} onIntent={sendAnnotationIntent} />}
             <LessonPager courseLessons={courseLessons} currentKey={lesson.key} onOpenLesson={openLesson} />
             </article>
           </section>
@@ -1428,7 +1600,7 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
               onJumpHeading={jumpToHeading}
               anchorLabel={t('heading.anchor')}
             />
-            {noteProfile && <ReadingNotes key={JSON.stringify([noteProfile,lesson.key])} profile={noteProfile} lesson={lesson} />}
+            {noteProfile && <ReadingNotes key={JSON.stringify([noteProfile,lesson.key])} profile={noteProfile} lesson={lesson} courseTitle={activeCourseTitle} onFollowUp={stageAnnotationFollowUp} onIntent={sendAnnotationIntent} />}
             <LessonPager courseLessons={courseLessons} currentKey={lesson.key} onOpenLesson={openLesson} />
           </article>
         </main>
@@ -1459,10 +1631,22 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
         onBackToCatalog={showCatalog}
         onOpenLesson={openLesson}
         onChangeView={changeView}
+        onOpenNotes={() => store.getState().openNotes()}
       /> : null}
       {body}
+      {notesOpen ? (
+        <NotesCenter
+          context={lesson === null ? null : {
+            courseId: lesson.courseId,
+            courseTitle: activeCourseTitle,
+            lessonId: lesson.id,
+            lessonTitle: lesson.title,
+          } satisfies NotesContext}
+          onClose={() => store.getState().closeNotes()}
+        />
+      ) : null}
       <div ref={locateGlowRef} className="lr-glowLayer" aria-hidden="true" />
-      <SelectionToolbar ask={ask} onAsk={askTutor} onIntent={askIntent} onCopy={onCopySelection} />
+      <SelectionToolbar ask={ask} onAsk={askTutor} onIntent={askIntent} onCopy={onCopySelection} onSaveNote={captureNote} {...(ask?.source === 'readme' ? { onAnnotate: annotateSelection } : {})} />
       {notice === null ? null : (
         <div className={cx('lr-notice', notice.tone === 'error' && 'is-error')} role="status">
           {notice.message}

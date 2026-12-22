@@ -24,32 +24,7 @@ import type {
   LibrarySnapshot,
 } from '@/shared/types'
 import type { LibraryLoadError, LoadErrorKind } from '@/client/types'
-
-interface DshTransportGlobal {
-  __DSH_TRANSPORT__?: { streamBaseUrl?: string }
-}
-
-/** Resolve an authenticated same-origin route for web and desktop carriers. */
-function routeUrl(route: string): string {
-  try {
-    const location = globalThis.location
-    if (location && (location.protocol === 'http:' || location.protocol === 'https:')) {
-      return new URL(route, location.origin).toString()
-    }
-    // Desktop loads the app from dsh-app://app. That protocol forwards
-    // same-origin requests to the local host with its auth cookie.
-    if (location && location.protocol === 'dsh-app:') {
-      return new URL(route, location.href).toString()
-    }
-    const transport = (globalThis as typeof globalThis & DshTransportGlobal).__DSH_TRANSPORT__
-    if (transport && typeof transport.streamBaseUrl === 'string' && transport.streamBaseUrl !== '') {
-      return new URL(route, transport.streamBaseUrl).toString()
-    }
-  } catch {
-    // Fall through to the absolute path; fetch resolves it against the page.
-  }
-  return route
-}
+import { routeUrl } from '@/client/lib/host-route'
 
 export interface HostDiagnostics {
   pluginVersion: string

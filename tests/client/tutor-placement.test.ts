@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   TUTOR_DEFAULT_WIDTH, TUTOR_GAP, TUTOR_MAX_HEIGHT_RATIO, TUTOR_MAX_WIDTH, TUTOR_MIN_WIDTH,
-  effectiveViewportRect, moveTutorBubble, moveTutorRobot, placeTutorBubble, selectionAnchorFromRange,
+  avoidRobotObstacles, effectiveViewportRect, moveTutorBubble, moveTutorRobot, placeTutorBubble, selectionAnchorFromRange,
   type TutorRect,
 } from '@/client/lib/tutor-placement'
 
@@ -36,7 +36,7 @@ describe('tutor bubble placement', () => {
     expectInside(bubbleGeometry(placement.bubble), viewport)
     expect(placement.robot.left).toBeGreaterThan(viewport.right - 100)
     expect(placement.robot.top).toBeGreaterThan(viewport.bottom - 100)
-    expect(placement.robot.size).toBe(52)
+    expect(placement.robot.size).toBe(56)
   })
 
   it('chooses a side with room at all four corners and keeps the gap and viewport bounds', () => {
@@ -110,6 +110,26 @@ describe('tutor bubble placement', () => {
     expectInside(robot, small)
     expectInside(bubbleGeometry(placement.bubble), small)
     expect(placement.bubble.transform).toBe('translateY(-100%)')
+  })
+
+  it('avoids both stacked narrow pager buttons without mutating the remembered robot position', () => {
+    const narrow: TutorRect = { left: 0, top: 84, right: 390, bottom: 720, width: 390, height: 636 }
+    const prev = { left: 58, top: 99, right: 372, bottom: 167, width: 314, height: 68 }
+    const next = { left: 58, top: 177, right: 372, bottom: 266, width: 314, height: 89 }
+    const remembered = { left: 322, top: 170, size: 56 }
+    const placement = placeTutorBubble({ anchor: null, viewport: narrow, obstacles: [prev, next] })
+    const placed = { left: placement.robot.left, top: placement.robot.top, right: placement.robot.left + placement.robot.size, bottom: placement.robot.top + placement.robot.size }
+    const overlaps = (a: { left: number; top: number; right: number; bottom: number }, b: { left: number; top: number; right: number; bottom: number }) =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+    expect(overlaps(placed, prev)).toBe(false)
+    expect(overlaps(placed, next)).toBe(false)
+    expectInside(placed, narrow)
+
+    const moved = avoidRobotObstacles(remembered, narrow, [prev, next])
+    expect(moved.left).toBe(322)
+    expect(moved.top).toBeGreaterThanOrEqual(next.bottom + TUTOR_GAP)
+    expect(remembered).toEqual({ left: 322, top: 170, size: 56 })
+    expect(avoidRobotObstacles(remembered, narrow, [])).toBe(remembered)
   })
 
   it('expands to a large reading mode on desktop and stretches the sheet height on narrow screens', () => {

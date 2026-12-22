@@ -66,4 +66,18 @@ describe('workspace store', () => {
     store.getState().beginLoad()
     expect(store.getState().load).toEqual({ status: 'ready', data, refreshing: true })
   })
+
+  it('keeps practice drafts in memory and closes practice mode when opening a lesson', () => {
+    const store = createWorkspaceStore()
+    store.getState().openLesson('embedding-lookup/lookup')
+    store.getState().setPracticeDraft('embedding-lookup/lookup\u0000lookup.py', 'print("draft")')
+    store.getState().setPracticeOpen(true)
+    expect(store.getState()).toMatchObject({
+      practiceOpen: true,
+      practiceDrafts: { 'embedding-lookup/lookup\u0000lookup.py': 'print("draft")' },
+    })
+    store.getState().openLesson('embedding-lookup/vocabulary')
+    expect(store.getState().practiceOpen).toBe(false)
+    expect(store.getState().practiceDrafts['embedding-lookup/lookup\u0000lookup.py']).toBe('print("draft")')
+  })
 })

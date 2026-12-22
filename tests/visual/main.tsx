@@ -7,6 +7,7 @@ import derivativeCode from '../fixtures/tutor-context/lesson-3/examples/derivati
 import { LessonReader } from '@/client/components/LessonReader'
 import { ZH } from '@/client/i18n/dictionaries'
 import type { Translate } from '@/client/types'
+import { TUTOR_MARKER } from '@/shared/constants'
 import type {
   CourseDraftPhase,
   CourseDraftSnapshot,
@@ -242,11 +243,54 @@ function pagerReadme(title: string, chapter: string, index: number): string {
   ].join('\n')
 }
 
+interface VisualAnnotationHarness {
+  inserted: Array<{ prompt: string; summary: unknown }>
+  notes: {
+    seq: number
+    failCreate: boolean
+    failUpdate: boolean
+    calls: Array<Record<string, unknown>>
+    items: Array<Record<string, unknown>>
+  }
+}
+const annotationHarness: VisualAnnotationHarness = { inserted: [], notes: { seq: 0, failCreate: false, failUpdate: false, calls: [], items: [] } }
+if (scenario === 'm3-annotation') (window as unknown as { __annotationHarness?: VisualAnnotationHarness }).__annotationHarness = annotationHarness
 const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
   const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
   const url = new URL(raw, window.location.href)
   const path = url.pathname
+  if (scenario === 'm3-annotation' && path === '/dsh-learning-tutor/notes' && (init?.method ?? 'GET') === 'POST') {
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    annotationHarness.notes.calls.push(body)
+    const now = new Date().toISOString()
+    if (body.action === 'create') {
+      if (annotationHarness.notes.failCreate) return json({ error: 'visual-notes-missing', code: 'visual-notes-missing', message: 'notes route missing' }, 404)
+      annotationHarness.notes.seq += 1
+      const note: Record<string, unknown> = {
+        schemaVersion: 1, id: 'note-' + String(annotationHarness.notes.seq).padStart(16, '0'),
+        title: String(body.title ?? ''), body: String(body.body ?? ''), createdAt: now, updatedAt: now, revision: 0,
+        ...(typeof body.courseId === 'string' ? { courseId: body.courseId } : {}),
+        ...(typeof body.lessonId === 'string' ? { lessonId: body.lessonId } : {}),
+        ...(typeof body.courseTitle === 'string' ? { courseTitle: body.courseTitle } : {}),
+        ...(typeof body.lessonTitle === 'string' ? { lessonTitle: body.lessonTitle } : {}),
+        ...(typeof body.source === 'object' && body.source !== null ? { source: body.source } : {}),
+      }
+      annotationHarness.notes.items.unshift(note)
+      return json({ note })
+    }
+    if (body.action === 'update') {
+      if (annotationHarness.notes.failUpdate) return json({ code: 'note-not-found', message: 'note does not exist' }, 404)
+      const index = annotationHarness.notes.items.findIndex(note => note.id === body.id)
+      if (index < 0) return json({ code: 'note-not-found', message: 'note does not exist' }, 404)
+      const existing = annotationHarness.notes.items[index]!
+      if (existing.revision !== body.expectedRevision) return json({ code: 'revision-conflict', message: 'conflict' }, 409)
+      const updated = { ...existing, title: typeof body.title === 'string' ? body.title : existing.title, body: typeof body.body === 'string' ? body.body : existing.body, revision: Number(existing.revision) + 1, updatedAt: now }
+      annotationHarness.notes.items = [updated, ...annotationHarness.notes.items.filter(note => note.id !== existing.id)]
+      return json({ note: updated })
+    }
+    return json({ error: 'invalid-action' }, 400)
+  }
   if (path === '/dsh-learning-tutor/library.json' && scenario === 'longtext') {
     const response = await nativeFetch(url.href, init)
     const data = await response.json() as LibrarySnapshot
@@ -272,9 +316,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     const data = await response.json() as LibrarySnapshot
     if (scenario === 'empty') return json({ ...data, courses: [], drafts: [], draftCourses: [] })
     if (scenario === 'tutor') { const base = expandCourses(data.courses)[0]!; const lesson = { ...base.lessons[1]!, id: 'cosine-tutor', key: 'embedding-lookup/cosine-tutor', number: '02', title: '相似度与余弦', readme: tutorReadme, code: [{ name: 'examples/cosine_similarity.py', content: tutorCode }], deliverables: ['解释余弦公式'] }; return json({ ...data, courses: [{ ...base, id: 'embedding-lookup', title: '从零理解 Embedding', goal: '用 Python 和 NumPy 从零理解 Embedding 并实现查表与相似度检索。', summary: '局部课文助教验收', learnerBackground: '前端工程师，熟悉 JS/TS，Python 与数学基础有限。', technicalContext: { conventions: ['教学策略：先直觉与具体数字，再引入公式', '技术环境：Python 3 + NumPy；适合用 JavaScript 类比'] }, teachingPreferences: ['多用 JavaScript 类比', '减少抽象推导'], lessons: [lesson] }], drafts: [], draftCourses: [] }) }
-    if (scenario === 'm3' || scenario === 'm3-dual') { const base = expandCourses(data.courses)[0]!; const lesson = { ...base.lessons[1]!, id: 'derivative-tutor', key: 'embedding-lookup/derivative-tutor', number: '03', title: '导数与求导法则', readme: derivativeReadme, code: [{ name: 'examples/derivative.py', content: derivativeCode }], deliverables: ['解释乘积法则并求导'] }; return json({ ...data, courses: [{ ...base, id: 'embedding-lookup', title: '从零理解 Embedding', goal: '用 Python 和 NumPy 从零理解 Embedding 并实现查表与相似度检索。', summary: 'M3.0 助教气泡与回答排版验收', learnerBackground: '前端工程师，熟悉 JS/TS，Python 与数学基础有限。', technicalContext: { conventions: ['教学策略：先直觉与具体数字，再引入公式', '技术环境：Python 3 + NumPy；适合用 JavaScript 类比'] }, teachingPreferences: ['多用 JavaScript 类比', '减少抽象推导'], lessons: [lesson] }], drafts: [], draftCourses: [] }) }
-    if (scenario === 'pager' || scenario === 'pager-single') {
+    if (scenario === 'm3' || scenario === 'm3-dual' || scenario === 'm3-bench' || scenario === 'm3-input-bench' || scenario === 'm3-annotation') { const base = expandCourses(data.courses)[0]!; const lesson = { ...base.lessons[1]!, id: 'derivative-tutor', key: 'embedding-lookup/derivative-tutor', number: '03', title: '导数与求导法则', readme: scenario === 'm3-input-bench' ? tutorReadme : derivativeReadme, code: [{ name: 'examples/derivative.py', content: derivativeCode }], deliverables: ['解释乘积法则并求导'] }; return json({ ...data, courses: [{ ...base, id: 'embedding-lookup', title: '从零理解 Embedding', goal: '用 Python 和 NumPy 从零理解 Embedding 并实现查表与相似度检索。', summary: 'M3.0 助教气泡与回答排版验收', learnerBackground: '前端工程师，熟悉 JS/TS，Python 与数学基础有限。', technicalContext: { conventions: ['教学策略：先直觉与具体数字，再引入公式', '技术环境：Python 3 + NumPy；适合用 JavaScript 类比'] }, teachingPreferences: ['多用 JavaScript 类比', '减少抽象推导'], lessons: [lesson] }], drafts: [], draftCourses: [] }) }
+    if (scenario === 'pager' || scenario === 'pager-single' || scenario === 'pager-tutor') {
       const base = expandCourses(data.courses)[0]!
+      const longAdjacentTitle = ('第 3 课｜' + '乘积法则与链式法则的综合应用与条件判断'.repeat(30)).slice(0, 350)
+      const pagerTutorReadme = (title: string, chapter: string, index: number) => [
+        ...Array.from({ length: 6 }, (_, i) => `## ${title} · 段落 ${i + 1}\n\n这是第 ${chapter} 章第 ${index} 课的第 ${i + 1} 段说明：沿着课程目录顺序继续阅读，正文末尾可以用随文导航前往相邻课时。学习时先观察例子，再把步骤复述成自己的话。`),
+        `## ${title} · 小结\n\n用一句话总结第 ${index} 课：先理解变化率，再按顺序完成练习。`,
+      ].join('\n\n')
       const makeLesson = (courseId: string, index: number, title: string, chapter: string) => ({
         ...base.lessons[0]!,
         id: 'lesson-' + String(index).padStart(2, '0'),
@@ -283,20 +332,26 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
         number: String(index).padStart(2, '0'),
         title,
         summary: title,
-        readme: pagerReadme(title, chapter, index),
-        code: [],
+        readme: scenario === 'pager-tutor' ? pagerTutorReadme(title, chapter, index) : pagerReadme(title, chapter, index),
+        code: scenario === 'pager-tutor' ? [{ name: 'examples/derivative.py', content: derivativeCode }] : [],
         dependsOn: [],
         deliverables: [],
       })
-      const courseId = scenario === 'pager' ? 'pager-course' : 'pager-single'
-      const titles = [
+      const courseId = scenario === 'pager-single' ? 'pager-single' : scenario === 'pager-tutor' ? 'pager-tutor-course' : 'pager-course'
+      const titles = scenario === 'pager-tutor' ? [
+        ['第 1 课｜函数与变化率', '1'],
+        ['第 2 课｜导数定义', '1'],
+        [longAdjacentTitle, '2'],
+        ['第 4 课｜链式法则', '2'],
+        ['第 5 课｜综合应用', '3'],
+      ] : [
         ['第 1 课｜函数与变化率', '1'],
         ['第 2 课｜导数定义', '1'],
         ['第 3 课｜乘积法则', '2'],
         ['第 4 课｜链式法则', '2'],
         ['第 5 课｜综合应用', '3'],
       ]
-      const lessons = scenario === 'pager'
+      const lessons = scenario !== 'pager-single'
         ? titles.map(([title, chapter], i) => makeLesson(courseId, i + 1, title!, chapter!))
         : [makeLesson(courseId, 1, '唯一的单课', '1')]
       return json({ ...data, courses: [{ ...base, id: courseId, title: scenario === 'pager' ? '求导系列课' : '单课课程', goal: '按真实课程目录顺序学习求导', summary: '随文上一课/下一课导航验收', lessons }], drafts: [], draftCourses: [] })
@@ -362,30 +417,57 @@ const DERIVATIVE_ANSWER = [
   '',
   '> **易错点**：不要漏掉第二项 $x^2\\cos x$；两项都要保留。',
 ].join('\n')
-const streamDerivativeAnswer = (prompt: string) => {
+const ANNOTATION_FOLLOWUP_ANSWER = [
+  '补充说明：先判断 $dw$ 的符号，再决定往哪边调整，步长由 $lr$ 控制。',
+  '',
+  '> **重点**：符号决定方向，步长决定每次走多远。',
+  '',
+  '$$',
+  'w = w - lr \\cdot dw',
+  '$$',
+  '',
+  '```python',
+  'w = w - lr * dw',
+  'b = b - lr * db',
+  '```',
+  '',
+  '每一步都会让 loss 变小。',
+  '',
+  '【LR_NOTE_V1】先看 dw 符号再走一小步。',
+].join('\n')
+const streamSyntheticAnswer = (prompt: string, answer: string) => {
   const nodes = [...tutorChat.legacy.nodes, { kind: 'user', seq: tutorSeq++, content: [{ type: 'text', text: prompt }] }]
   tutorChat = { legacy: { nodes, partial: { blocks: [{ kind: 'text', text: '' }] } } }
   tutorEmit()
   let cursor = 0
   const timer = window.setInterval(() => {
-    cursor = Math.min(DERIVATIVE_ANSWER.length, cursor + 46)
-    const partial = DERIVATIVE_ANSWER.slice(0, cursor)
-    if (cursor < DERIVATIVE_ANSWER.length) {
+    cursor = Math.min(answer.length, cursor + 46)
+    const partial = answer.slice(0, cursor)
+    if (cursor < answer.length) {
       tutorChat = { legacy: { nodes, partial: { blocks: [{ kind: 'text', text: partial }] } } }
       tutorEmit()
       return
     }
     window.clearInterval(timer)
     window.setTimeout(() => {
-      tutorChat = { legacy: { nodes: [...nodes, { kind: 'assistant', seq: tutorSeq++, blocks: [{ kind: 'text', text: DERIVATIVE_ANSWER }] }], partial: null } }
+      tutorChat = { legacy: { nodes: [...nodes, { kind: 'assistant', seq: tutorSeq++, blocks: [{ kind: 'text', text: answer }] }], partial: null } }
       tutorEmit()
     }, 220)
   }, 70)
 }
-const tutorActions = { insertQuote: (prompt: string) => { pendingTutor = { prompt }; return true }, submit: () => { if (pendingTutor === null) return; const q = pendingTutor; pendingTutor = null; if (scenario === 'm3' || scenario === 'm3-dual') { streamDerivativeAnswer(q.prompt); return } tutorChat = { legacy: { nodes: [...tutorChat.legacy.nodes, { kind: 'user', seq: tutorSeq++, content: [{ type: 'text', text: q.prompt }] }], partial: null } }; tutorEmit(); window.setTimeout(() => { const isCode = q.prompt.includes('当前代码文件：examples/cosine_similarity.py'); const answer = isCode ? '### 这几行在计算什么\n\n- 第 4 行 `np.dot(a, b)`：两个向量的点积，对应位相乘再相加。\n- 第 5–6 行 `np.linalg.norm`：分别求两个向量的长度。\n- 第 7 行：点积除以两个长度的乘积，得到余弦相似度。\n\n### JavaScript 的等价逻辑\n\n```js\nfunction cosine(a, b) {\n  const dot = a.reduce((s, x, i) => s + x * b[i], 0)\n  const len = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0))\n  return dot / (len(a) * len(b))\n}\n```\n\n**补充知识**：这里只是等价逻辑，未实际运行。' : '### 为什么要除以长度？\n\n点积会随着向量变长而变大，不能直接比较方向。除以两个长度后，只留下夹角的余弦：\n\n$\n\\cos(\\theta)=\\frac{a\\cdot b}{\\|a\\|\\|b\\|}\n$\n\n举例：`a=(1,0)`、`b=(0,1)` 点积为 0，互相垂直；`b=(1,0)` 时结果是 1，方向相同。\n\n**教材要点**：归一化后分数在 -1 到 1 之间。**补充**：长为 0 的向量没有方向，不能作除数。'; tutorChat = { legacy: { nodes: [...tutorChat.legacy.nodes, { kind: 'assistant', seq: tutorSeq++, blocks: [{ kind: 'text', text: answer }] }], partial: null } }; tutorEmit() }, 180) } }
+const streamDerivativeAnswer = (prompt: string) => streamSyntheticAnswer(prompt, DERIVATIVE_ANSWER)
+const tutorActions = { insertQuote: (prompt: string, summary?: unknown) => { pendingTutor = { prompt }; if (scenario === 'm3-annotation') annotationHarness.inserted.push({ prompt, summary }); return true }, submit: () => { if (pendingTutor === null) return; const q = pendingTutor; pendingTutor = null; if (scenario === 'm3-annotation') { streamSyntheticAnswer(q.prompt, ANNOTATION_FOLLOWUP_ANSWER); return } if (scenario === 'm3' || scenario === 'm3-dual' || scenario === 'm3-bench' || scenario === 'm3-input-bench') { streamDerivativeAnswer(q.prompt); return } tutorChat = { legacy: { nodes: [...tutorChat.legacy.nodes, { kind: 'user', seq: tutorSeq++, content: [{ type: 'text', text: q.prompt }] }], partial: null } }; tutorEmit(); window.setTimeout(() => { const isCode = q.prompt.includes('当前代码文件：examples/cosine_similarity.py'); const answer = isCode ? '### 这几行在计算什么\n\n- 第 4 行 `np.dot(a, b)`：两个向量的点积，对应位相乘再相加。\n- 第 5–6 行 `np.linalg.norm`：分别求两个向量的长度。\n- 第 7 行：点积除以两个长度的乘积，得到余弦相似度。\n\n### JavaScript 的等价逻辑\n\n```js\nfunction cosine(a, b) {\n  const dot = a.reduce((s, x, i) => s + x * b[i], 0)\n  const len = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0))\n  return dot / (len(a) * len(b))\n}\n```\n\n**补充知识**：这里只是等价逻辑，未实际运行。' : '### 为什么要除以长度？\n\n点积会随着向量变长而变大，不能直接比较方向。除以两个长度后，只留下夹角的余弦：\n\n$\n\\cos(\\theta)=\\frac{a\\cdot b}{\\|a\\|\\|b\\|}\n$\n\n举例：`a=(1,0)`、`b=(0,1)` 点积为 0，互相垂直；`b=(1,0)` 时结果是 1，方向相同。\n\n**教材要点**：归一化后分数在 -1 到 1 之间。**补充**：长为 0 的向量没有方向，不能作除数。'; tutorChat = { legacy: { nodes: [...tutorChat.legacy.nodes, { kind: 'assistant', seq: tutorSeq++, blocks: [{ kind: 'text', text: answer }] }], partial: null } }; tutorEmit() }, 180) } }
+if (scenario === 'm3-bench' || scenario === 'm3-input-bench') {
+  const nodes: Array<Record<string, unknown>> = []
+  for (let i = 0; i < 10; i++) {
+    nodes.push({ kind: 'user', seq: tutorSeq++, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【第 1 课】\n请解释第 ${i + 1} 个问题：为什么要用乘积法则？` }] })
+    nodes.push({ kind: 'assistant', seq: tutorSeq++, blocks: [{ kind: 'text', text: DERIVATIVE_ANSWER }] })
+  }
+  tutorChat = { legacy: { nodes, partial: null } }
+}
 createRoot(host).render(scenario === 'm3-dual' ? (
   <div style={{ display: 'flex', width: '100%', height: '100%' }}>
     <div style={{ flex: '1 1 60%', minWidth: 0, height: '100%' }}><LessonReader t={t} useChat={useTutorChat} useInput={useTutorInput} inputActions={tutorActions} /></div>
     <div style={{ flex: '1 1 40%', minWidth: 0, height: '100%', borderLeft: '1px solid #d7deea' }}><LessonReader t={t} useChat={useTutorChat} useInput={useTutorInput} inputActions={tutorActions} /></div>
   </div>
-) : scenario === 'tutor' || scenario === 'm3' || scenario === 'pager' || scenario === 'pager-single' ? <LessonReader t={t} useChat={useTutorChat} useInput={useTutorInput} inputActions={tutorActions} /> : <LessonReader t={t} />)
+) : scenario === 'tutor' || scenario === 'm3' || scenario === 'm3-bench' || scenario === 'm3-input-bench' || scenario === 'm3-annotation' || scenario === 'pager' || scenario === 'pager-single' || scenario === 'pager-tutor' ? <LessonReader t={t} useChat={useTutorChat} useInput={useTutorInput} inputActions={tutorActions} /> : <LessonReader t={t} />)
