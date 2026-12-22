@@ -203,8 +203,8 @@ export async function runPersonalBubblesAcceptance(adapter = globalThis.Personal
   }
 }
 
-if (typeof window !== 'undefined') {
+if (typeof globalThis.window !== 'undefined') {
   const report = await runPersonalBubblesAcceptance()
-  window.__PERSONAL_BUBBLES_ACCEPTANCE_REPORT__ = report
+  globalThis.window.__PERSONAL_BUBBLES_ACCEPTANCE_REPORT__ = report
   console.info('PersonalBubbles acceptance report', report)
 }
