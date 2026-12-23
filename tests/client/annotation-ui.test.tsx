@@ -324,8 +324,11 @@ describe('explicit append to the original annotation and personal-note sync fail
 
     const popup = await openPin()
     const scroll = popup.querySelector<HTMLElement>('.lr-noteScroll') as HTMLElement
+    const followToggle = within(popup).getByRole('button', { name: /补充回答 · 1/, hidden: true })
+    expect(followToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(within(scroll).queryByText('补充回答：先看 dw 的符号决定方向。')).toBeNull()
+    fireEvent.click(followToggle)
     expect(within(scroll).getByText('补充回答：先看 dw 的符号决定方向。')).toBeTruthy()
-    expect(popup.querySelector('.lr-noteFollowToggle')).toBeNull()
     const continueButton = within(popup).getByRole('button', { name: /继续追问/, hidden: true })
     expect(scroll.contains(continueButton)).toBe(false)
     expect(popup.querySelector('.lr-noteFooter')?.contains(continueButton)).toBe(true)
@@ -340,26 +343,36 @@ describe('explicit append to the original annotation and personal-note sync fail
     const popup = await openPin()
     const scroll = popup.querySelector<HTMLElement>('.lr-noteScroll') as HTMLElement
     expect(scroll.contains(popup.querySelector('.lr-noteFollowups'))).toBe(true)
+    fireEvent.click(within(popup).getByRole('button', { name: /补充回答 · 2/, hidden: true }))
+    expect(within(popup).queryByText('补充问答 1', { exact: true })).toBeNull()
     expect(within(popup).getByText('第一条补充回答')).toBeTruthy()
     expect(within(popup).getByText('第二条补充回答')).toBeTruthy()
-    fireEvent.click(within(popup).getByRole('button', { name: '删除第 1 条补充问答', hidden: true }))
+    fireEvent.click(within(popup).getByRole('button', { name: '编辑第 1 条补充回答', hidden: true }))
+    fireEvent.change(within(popup).getByRole('textbox', { name: '追问内容', hidden: true }), { target: { value: '修改后的追问' } })
+    fireEvent.change(within(popup).getByRole('textbox', { name: '补充回答', hidden: true }), { target: { value: '修改后的补充回答' } })
+    fireEvent.click(within(popup).getByRole('button', { name: '保存', hidden: true }))
+    await waitFor(() => expect(parseReadingNotes(JSON.parse(localStorage.getItem(key) ?? '[]'))[0]?.followUps?.[0]).toMatchObject({ question: '修改后的追问', answer: '修改后的补充回答' }))
+    expect(within(popup).getByText('修改后的补充回答')).toBeTruthy()
+    fireEvent.click(within(popup).getByRole('button', { name: '删除第 1 条补充回答', hidden: true }))
     await waitFor(() => expect(parseReadingNotes(JSON.parse(localStorage.getItem(key) ?? '[]'))[0]?.followUps).toHaveLength(1))
     const remaining = parseReadingNotes(JSON.parse(localStorage.getItem(key) ?? '[]'))[0]
     expect(remaining?.id).toBe('ann-1')
     expect(remaining?.followUps?.[0]?.id).toBe('fu-2')
-    expect(within(popup).queryByText('第一条补充回答')).toBeNull()
+    expect(within(popup).queryByText('修改后的补充回答')).toBeNull()
     expect(within(popup).getByText('第二条补充回答')).toBeTruthy()
   })
 
-  it('places the full-answer toggle inside the scroll content area', async () => {
+  it('uses an icon-only fold toggle inside the scroll content area', async () => {
     const seeded = storedNote({ summary: '这是简要回答。', answer: '这是完整回答。' })
     await setup({ message: null, notes: [seeded] })
     const popup = await openPin()
     const scroll = popup.querySelector<HTMLElement>('.lr-noteScroll') as HTMLElement
-    const toggle = within(popup).getByRole('button', { name: /查看完整回答/, hidden: true })
+    const toggle = within(popup).getByRole('button', { name: '展开全文', hidden: true })
     expect(scroll.contains(toggle)).toBe(true)
+    expect(toggle.textContent?.trim()).toBe('')
     fireEvent.click(toggle)
-    expect(within(popup).getByRole('button', { name: /收起全文/, hidden: true })).toBeTruthy()
+    const collapse = within(popup).getByRole('button', { name: '收起全文', hidden: true })
+    expect(collapse.textContent?.trim()).toBe('')
     expect(within(popup).getByText('这是完整回答。')).toBeTruthy()
   })
 
