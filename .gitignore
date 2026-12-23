@@ -1,8 +1,22 @@
 .DS_Store
 node_modules/
+.pnpm-store/
+.npm-cache/
+dist/
 npm-debug.log*
 pnpm-debug.log*
 .env
 .env.*
 *.tsbuildinfo
 coverage/
+visual-output/
+
+src/shared/build-info.generated.ts
+
+# Local verification artifacts
+*-acceptance/
+*-acceptance.zip
+dsh-learning-tutor-*.zip
+dsh-learning-tutor-*.tgz
+GIT_STATUS.txt
+PROJECT_SNAPSHOT.md

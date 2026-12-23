@@ -1,0 +1,105 @@
+/* Learning Tutor | load after the existing reader styles. */
+.lr-root {
+  --pick-bg: #b8d4ff;
+  --pick-ink: #192e4c;
+  --pick-paper: #fff;
+  --pick-text: #303946;
+  --pick-muted: #5c6878;
+  --pick-rule: #e2e6ec;
+  --pick-soft: #f1f4f8;
+  --pick-accent: #254f94;
+  --pick-tint: #eaf1fe;
+  --pick-hover: #dae8fe;
+  --pick-ok: #146c54;
+  --pick-shadow: 0 4px 15px #132e5210, 0 1px 3px #132e5209;
+}
+body[data-ds-dark-theme] .lr-root {
+  --pick-bg: #3d5d88;
+  --pick-ink: #f5f9ff;
+  --pick-paper: #242932;
+  --pick-text: #edf1f7;
+  --pick-muted: #bdc6d4;
+  --pick-rule: #3b434f;
+  --pick-soft: #343b46;
+  --pick-accent: #c4dcff;
+  --pick-tint: #2e4364;
+  --pick-hover: #37547e;
+  --pick-ok: #88e6c6;
+  --pick-shadow: 0 5px 18px #0003;
+}
+/* Same opaque paint for native selection and the retained citation. */
+.lr-root :is(.lr-article,.lr-codeFrame) ::selection,
+.lr-root :is(.lr-article,.lr-codeFrame)::selection {
+  background-color:var(--pick-bg);
+  color:var(--pick-ink);
+  text-shadow:none;
+}
+.lr-root :is(.lr-article,.lr-codeFrame) ::highlight(lr-tutor-quote),
+.lr-root :is(.lr-article,.lr-codeFrame)::highlight(lr-tutor-quote) {
+  background-color:var(--pick-bg);
+  color:var(--pick-ink);
+  text-shadow:none;
+}
+.lr-root .lr-article .lr-inlineCode {
+  line-height:inherit;
+  padding-block:0;
+  background:transparent;
+  color:var(--lr-text);
+  border-color:transparent;
+  box-shadow:none;
+  font-size:.91em;
+  font-weight:500;
+}
+.lr-root .lr-selectionBar {
+  box-sizing:border-box;
+  display:flex;
+  align-items:center;
+  gap:2px;
+  padding:4px;
+  width:max-content;
+  max-width:calc(100% - 16px);
+  border:1px solid var(--pick-rule);
+  border-radius:12px;
+  background:var(--pick-paper);
+  box-shadow:var(--pick-shadow);
+  user-select:none;
+  animation:lr-pick-in .13s ease-out;
+}
+.lr-root .lr-selectionBar button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  min-width:0;
+  height:28px;
+  padding:0 9px;
+  background:transparent;
+  border:0;
+  color:var(--pick-text);
+  font:500 12px/1.4 var(--lr-font-body);
+  border-radius:8px;
+  white-space:nowrap;
+  transition:background-color .13s,color .13s;
+}
+.lr-root .lr-selectionBar button:hover { background:var(--pick-soft); opacity:1 }
+.lr-root .lr-selectionBar .lr-selNoteBtn { color:var(--pick-muted) }
+.lr-root .lr-selectionBar .lr-selNoteBtn:hover { color:var(--pick-accent); background:var(--pick-tint) }
+.lr-root .lr-selectionBar button:focus-visible { outline:2px solid var(--pick-accent);outline-offset:-2px }
+.lr-root .lr-selectionBar .lr-selDivider { height:14px; margin:0 3px; background:var(--pick-rule) }
+.lr-root .lr-selectionBar .lr-selAskBtn { color:var(--pick-accent); background:var(--pick-tint); font-weight:600 }
+.lr-root .lr-selectionBar .lr-selAskBtn:hover { background:var(--pick-hover); opacity:1 }
+.lr-root .lr-selectionBar .lr-selNoteBtn { color:var(--note-user,teal); background:color-mix(in srgb,var(--note-user,teal) 9%,transparent); font-weight:600 }
+.lr-root .lr-selectionBar .lr-selNoteBtn:hover { background:color-mix(in srgb,var(--note-user,teal) 16%,transparent); opacity:1 }
+.lr-root .lr-selectionBar .lr-selCaptureBtn { color:var(--pick-muted) }
+.lr-root .lr-selectionBar .lr-selCaptureBtn:hover { color:var(--pick-accent); background:var(--pick-tint) }
+.lr-root .lr-selectionBar .lr-selCopyBtn { color:var(--pick-muted); min-width:70px; padding:0 5px }
+.lr-root .lr-selectionBar .lr-selCopyBtn.is-copied { color:var(--pick-ok); background:var(--pick-soft) }
+.lr-root .lr-selectionBar .lr-selCopyBtn.is-failed { color:var(--lr-error) }
+.lr-root .lr-selectionBar button:active { background:var(--pick-bg) }
+@keyframes lr-pick-in { from { opacity:0; translate:0 2px } to { opacity:1; translate:0 0 } }
+@media(prefers-reduced-motion:reduce) {
+  .lr-root .lr-selectionBar, .lr-root .lr-selectionBar button { animation:none; transition:none }
+}
+@media(forced-colors:active) {
+  .lr-root { --pick-bg:Highlight; --pick-ink:HighlightText }
+}

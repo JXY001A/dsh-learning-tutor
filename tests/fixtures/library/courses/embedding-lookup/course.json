@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "id": "embedding-lookup",
+  "title": "用 NumPy 理解 Embedding 查表",
+  "goal": "实现向量查表并解释输出形状",
+  "summary": "三节课走通一次向量查表：建立词表矩阵、实现查表、解释重复 ID 的输出。",
+  "locale": "zh-CN",
+  "technicalContext": {
+    "language": "python",
+    "dependencies": [
+      "numpy"
+    ],
+    "conventions": [
+      "E 的形状为 (V, D)",
+      "ids 是一维整数数组"
+    ]
+  },
+  "lessons": [
+    {
+      "id": "vocabulary",
+      "title": "第 1 课｜建立词表与向量矩阵",
+      "content": "README.md",
+      "examples": [
+        "examples/vocabulary.py"
+      ],
+      "deliverables": [
+        "构造形状为 (4, 3) 的 E"
+      ]
+    },
+    {
+      "id": "lookup",
+      "title": "第 2 课｜用词 ID 查找向量",
+      "content": "README.md",
+      "examples": [
+        "examples/lookup.py"
+      ],
+      "dependsOn": [
+        "vocabulary"
+      ],
+      "deliverables": [
+        "实现 lookup(E, ids)，结果形状为 (len(ids), 3)"
+      ]
+    },
+    {
+      "id": "check",
+      "title": "第 3 课｜预测重复 ID 的输出并解释原因",
+      "content": "README.md",
+      "examples": [],
+      "dependsOn": [
+        "lookup"
+      ],
+      "deliverables": [
+        "独立判断输入 [2, 0, 2] 时哪些输出行相同"
+      ]
+    }
+  ],
+  "provenance": {
+    "origin": "generated",
+    "source": "m0-fixture",
+    "createdAt": "2026-12-17T00:00:00.000Z",
+    "promptVersion": "m0-fixture"
+  }
+}

@@ -1,0 +1,48 @@
+/* Inline previous/next lesson navigation at the end of the lesson body. */
+.lr-lessonPager {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  width: 100%;
+  margin: 28px 0 0;
+  padding-top: 20px;
+  border-top: 1px solid var(--lr-border);
+}
+.lr-pagerItem {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  min-height: 74px;
+  padding: 12px 14px;
+  border: 1px solid var(--lr-border);
+  border-radius: 12px;
+  background: var(--lr-surface);
+  color: var(--lr-text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease, transform .14s ease;
+}
+.lr-pagerItem.is-prev { grid-column: 1; align-items: flex-start; }
+.lr-pagerItem.is-next { grid-column: 2; align-items: flex-end; text-align: right; }
+.lr-pagerItem:hover { border-color: color-mix(in srgb, var(--lr-primary) 45%, var(--lr-border)); background: var(--lr-surface2); box-shadow: 0 4px 14px rgba(16, 24, 40, .08); }
+.lr-pagerItem:active { transform: translateY(1px); }
+.lr-pagerItem:focus-visible { outline: 2px solid var(--lr-primary); outline-offset: 2px; }
+.lr-pagerDirection { display: inline-flex; align-items: center; gap: 6px; color: var(--lr-muted); font-size: 12px; line-height: 18px; font-weight: 500; }
+.lr-pagerTitle { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; max-width: 100%; font-size: 14px; line-height: 21px; font-weight: 600; overflow-wrap: anywhere; }
+body[data-ds-dark-theme] .lr-pagerItem { box-shadow: none; }
+body[data-ds-dark-theme] .lr-pagerItem:hover { box-shadow: none; border-color: color-mix(in srgb, var(--lr-primary) 55%, var(--lr-border)); }
+
+/* Keep the floating robot clear of the last content and the pager when scrolled to the bottom. */
+.lr-readerMain .lr-article { padding-bottom: 112px; }
+.lr-splitReader .lr-article { padding-bottom: 104px; }
+
+@container lr (max-width: 560px) {
+  .lr-lessonPager { grid-template-columns: 1fr; gap: 10px; margin-top: 22px; padding-top: 16px; }
+  .lr-pagerItem.is-prev, .lr-pagerItem.is-next { grid-column: 1; }
+  .lr-pagerItem { min-height: 68px; padding: 11px 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lr-pagerItem { transition: none; }
+}

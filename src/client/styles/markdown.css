@@ -1,0 +1,64 @@
+/* Markdown, code-block, GFM table and KaTeX presentation. */
+/* ── Markdown ──────────────────────────────────────────────────────────── */
+.lr-mdHeading { display: flex; align-items: baseline; gap: 6px; font-weight: 600; color: var(--lr-text); scroll-margin-top: 16px; }
+.lr-mdH1 { margin: 0 0 16px; font-size: 26px; line-height: 36px; letter-spacing: -0.3px; }
+.lr-mdH2 { margin: 28px 0 12px; font-size: 21px; line-height: 30px; letter-spacing: -0.2px; }
+.lr-mdH3 { margin: 22px 0 8px; font-size: 17px; line-height: 26px; }
+.lr-mdH4, .lr-mdH5, .lr-mdH6 { margin: 18px 0 6px; font-size: 15px; line-height: 24px; }
+.lr-headingText { min-width: 0; }
+.lr-headingAnchor { flex: none; color: var(--lr-subtle); font-family: var(--lr-font-code); font-size: 13px; line-height: 18px; text-decoration: none; opacity: 0.5; padding: 0 3px; border-radius: 4px; }
+.lr-mdHeading:hover .lr-headingAnchor, .lr-headingAnchor:hover { opacity: 1; color: var(--lr-primary); background: var(--lr-hover); }
+.lr-mdP { margin: 0 0 16px; }
+.lr-mdList { margin: 8px 0 16px; padding-left: 22px; }
+.lr-mdLi { padding-left: 2px; }
+.lr-mdLi::marker { color: var(--lr-muted); }
+.lr-mdQuote { margin: 0 0 24px; padding: 16px; border: 1px solid var(--lr-calloutBorder); border-radius: 8px; background: var(--lr-callout); }
+.lr-mdQuote > .lr-mdP { margin: 0 0 4px; font-size: 14px; line-height: 24px; }
+.lr-mdQuote > .lr-mdP:last-child { margin-bottom: 0; }
+.lr-mdQuote .lr-inlineCode { background: var(--lr-surface); border: 1px solid var(--lr-border); }
+.lr-mdDetails { margin: 16px 0; border: 1px solid var(--lr-borderSubtle); border-radius: 8px; background: var(--lr-surface2); }
+.lr-mdSummary { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; font-size: 14px; line-height: 22px; font-weight: 500; }
+.lr-mdSummary .lr-mdChevron { display: inline-flex; color: var(--lr-muted); }
+.lr-mdSummary .lr-mdChevron svg { transition: transform 120ms ease-out; }
+.lr-mdDetails[open] .lr-mdChevron { transform: rotate(90deg); }
+.lr-mdDetailsBody { padding: 0 12px 12px; }
+.lr-mdHr { border: 0; border-top: 1px solid var(--lr-borderSubtle); margin: 24px 0; }
+.lr-inlineCode { font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; padding: 2px 4px; border-radius: 4px; background: var(--lr-code); color: var(--lr-text); white-space: break-spaces; }
+.lr-link { color: var(--lr-primary); text-decoration: underline; text-underline-offset: 2px; }
+
+/* code block inside a lecture */
+.lr-codeBlock { margin: 16px 0; border: 1px solid var(--lr-border); border-radius: 8px; overflow: hidden; background: var(--lr-code); }
+.lr-codeHead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--lr-border); background: var(--lr-surface2); }
+.lr-codeLang { display: inline-flex; align-items: center; gap: 8px; font-family: var(--lr-font-code); font-size: 12px; line-height: 18px; font-weight: 500; }
+.lr-codeCount { color: var(--lr-muted); font-size: 12px; line-height: 18px; }
+.lr-copyBtn { appearance: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--lr-muted); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.lr-copyBtn:hover { color: var(--lr-text); background: var(--lr-hover); }
+.lr-codeAskBtn { color: var(--lr-primary); }
+.lr-codeAskBtn:hover { color: var(--lr-primary); background: var(--lr-selection); }
+.lr-codePre { margin: 0; padding: 12px; overflow-x: auto; background: var(--lr-code); color: var(--lr-text); font-family: var(--lr-font-code); font-size: 13px; line-height: 22px; tab-size: 2; }
+.lr-codeLines { display: block; min-width: max-content; }
+.lr-codeLine { display: flex; align-items: baseline; width: max-content; min-width: 100%; padding-right: 16px; }
+.lr-codeLine:hover { background: color-mix(in srgb, var(--lr-selection) 50%, transparent); }
+.lr-codeLine:hover .lr-ln { color: var(--lr-primary); }
+.lr-ln { flex: none; width: 34px; padding-right: 12px; text-align: right; color: var(--lr-subtle); font-variant-numeric: tabular-nums; user-select: none; -webkit-user-select: none; }
+.lr-codeText { white-space: pre; }
+.lr-tokKw { color: var(--lr-synKw); }
+.lr-tokStr { color: var(--lr-synStr); }
+.lr-tokCom { color: var(--lr-synCom); }
+.lr-tokNum { color: var(--lr-synNum); }
+.lr-tokFn { color: var(--lr-synFn); }
+
+.lr-tableWrap { margin: 16px 0 22px; overflow-x: auto; border: 1px solid var(--lr-borderSubtle); border-radius: 8px; }
+.lr-mdTable { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+.lr-mdTable th { text-align: left; font-family: var(--lr-font-body); font-weight: 500; padding: 8px 12px; background: var(--lr-surface2); border-bottom: 1px solid var(--lr-border); color: var(--lr-muted); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.lr-mdTable td { padding: 8px 12px; border-top: 1px solid var(--lr-borderSubtle); vertical-align: top; }
+
+/* react-markdown extras */
+.lr-mdImage { display: block; max-width: 100%; height: auto; margin: 16px 0; border-radius: 8px; }
+.lr-mdList input[type="checkbox"] { margin: 0 6px 0 -18px; vertical-align: middle; accent-color: var(--lr-primary); }
+.lr-mdHr { clear: both; }
+
+/* KaTeX display blocks keep the old calm, bordered math surface. */
+.lr-article .katex-display { margin: 16px 0; padding: 16px 24px; overflow-x: auto; overflow-y: hidden; border: 1px solid var(--lr-borderSubtle); border-radius: 8px; background: var(--lr-surface2); color: var(--lr-text); }
+.lr-article .katex-display > .katex { font-size: 1.08em; }
+.lr-article .katex { color: var(--lr-text); }
