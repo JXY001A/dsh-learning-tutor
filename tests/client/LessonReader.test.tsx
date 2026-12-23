@@ -115,6 +115,30 @@ describe('LessonReader in a DOM', () => {
     fireEvent.click(screen.getByRole('button', { name: t('ai.close') })); expect(screen.queryByRole('dialog', { name: t('ai.title') })).toBeNull()
   })
 
+  it('mounts only the recent tutor transcript tail and loads history in batches on demand', async () => {
+    const nodes: ChatNode[] = []
+    for (let i = 0; i < 6; i += 1) {
+      nodes.push({ kind: 'user', seq: i * 2 + 1, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【历史】\n第 ${i + 1} 个问题` }] })
+      nodes.push({ kind: 'assistant', seq: i * 2 + 2, blocks: [{ kind: 'text', text: `第 ${i + 1} 个回答` }] })
+    }
+    const chat: ChatSnapshot = { legacy: { nodes, partial: null } }
+    const useChat: SnapshotHook<ChatSnapshot> = selector => selector(chat)
+    await renderOpenedLesson({ useChat })
+    fireEvent.click(screen.getByRole('button', { name: t('ai.toggle') }))
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    await waitFor(() => expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(2))
+    const loadEarlier = document.querySelector<HTMLButtonElement>('[data-tutor-load-earlier]')
+    expect(loadEarlier?.textContent).toContain('还有 10 条')
+    fireEvent.click(loadEarlier!)
+    await waitFor(() => expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(10))
+    expect(document.querySelector('[data-tutor-load-earlier]')?.textContent).toContain('还有 2 条')
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-tutor-load-earlier]')!)
+    await waitFor(() => expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(12))
+    expect(document.querySelector('[data-tutor-load-earlier]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('ai.close') }))
+    expect(screen.queryByRole('dialog', { name: t('ai.title') })).toBeNull()
+  })
+
   it('opens the non-modal tutor dialog and closes it again', async () => {
     await renderOpenedLesson()
     fireEvent.click(screen.getByRole('button', { name: t('ai.toggle') }))

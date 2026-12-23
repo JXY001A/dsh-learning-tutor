@@ -107,3 +107,19 @@
 - `src/client/components/TutorCatAvatar.tsx`：Shadow DOM 猫咪、WAAPI 眨眼、HTML 包装层思考动画、主题变量。
 - `src/client/styles/tutor.css`：常驻宿主 containment、去除全局 SVG 动画与动画祖先 filter、恢复过渡。
 - `tests/client/tutor-cat.test.tsx`、`tests/client/tutor-placement.test.ts`、`scripts/m3-cat-check.mjs`：适配 Shadow DOM 与动画回归。
+
+## 9. 追加根因：长对话历史在打开/输入时被一次性全量挂载
+
+合并后复测确认浮层优化仍在 `main` 和 `dist` 中（`lr-tutorOverlayHost`、Shadow DOM 猫咪、`TutorComposer` 叶子组件均已加载）；进一步用当前真实助教会话数据复现（`session-a652...`，60 条 tutor 消息、约 9.4 万字，含大量 Markdown/公式），问题出在长对话历史渲染：
+
+- 旧逻辑 `LONG_TRANSCRIPT_THRESHOLD/INITIAL_TRANSCRIPT_TAIL/TRANSCRIPT_BATCH` 虽然先挂最近 2 条，但随后会在约 2 秒内每 16ms 自动补 2 条，把全部 60 条历史全部挂载；关闭时还会通过 `handoff` 强制补完全部历史再关闭。
+- 真实 60 条历史复现（Vite harness + Headless Chrome）：打开后 `tutorNodes` 33,864，页面总计 34,340 节点；`TaskDuration` **1,287ms**，出现 **2 个 Long Task（69ms / 54ms）**，峰值帧 **50ms**；此时主线程被历史 Markdown/KaTeX 渲染占满，输入自然卡顿。历史挂载完成后逐键输入本身仍是 **2.9ms**。
+- 这正是截图中 DOM 约 5.8 万 + CPU 100% 的场景：会话累积到 30 轮问答后，打开弹窗/输入时历史渲染把 CPU 拉满。
+
+修复：
+
+- 打开时只挂载最近 2 条消息，不再自动逐批补全全部历史；
+- 在消息列表顶部提供「加载更早消息（还有 N 条）」按钮，每次按 8 条向更早加载，并保持当前阅读锚点；
+- 移除长对话关闭时强制补全历史的 `handoff` 路径；
+- 修复后同一 60 条真实历史复测：打开后 `tutorNodes` **81**，`TaskDuration` **95ms**，**Long Task 0**，峰值帧 **33.4ms**，逐键输入 **4.1ms**；点击一次加载更早后显示 10 条、按钮剩余 50 条，均正常。
+- 新增 `LessonReader` 回归测试：验证长对话只先渲染尾部 2 条、按批加载历史并在加载完后移除按钮。
