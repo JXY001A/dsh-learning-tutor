@@ -64,6 +64,7 @@ export const APPEND_READING_NOTE_EVENT = 'lr:append-reading-note'
 type AnnotateRequest = {
   text: string
   heading: string
+  answer?: string
   source?: 'readme' | 'code'
   lineStart?: number | null
   lineEnd?: number | null
@@ -823,15 +824,21 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
       } else done('保存失败')
     }
     function annotate(event: Event) {
-      const { text, heading, source, lineStart, lineEnd, fileIndex, fileId, done } = (event as CustomEvent<AnnotateRequest>).detail
+      const { text, heading, answer, source, lineStart, lineEnd, fileIndex, fileId, done } = (event as CustomEvent<AnnotateRequest>).detail
       const quote = text.trim()
+      const content = typeof answer === 'string' ? answer.trim() : ''
       const target = match(article!, quote, heading)
       if (!quote || !target) { done('请重新选取一段可唯一标注的原文'); return }
       let result = '已标注 ✓'
       const ok = update(list => {
-        if (list.some(n => n.author === 'user' && n.quote === quote && n.block === target.text && n.heading === target.heading)) { result = '已标注 ✓'; return list }
+        const existing = list.find(n => n.author === 'user' && n.quote === quote && n.block === target.text && n.heading === target.heading)
+        if (existing !== undefined) {
+          if (content === '') { result = '已标注 ✓'; return list }
+          result = '已更新 ✓'
+          return list.map(n => n.id === existing.id ? { ...n, answer: content, editedAnswer: content } : n)
+        }
         return [...list, {
-          id: Date.now().toString(36) + Math.random().toString(36).slice(2), quote, answer: '', block: target.text, heading: target.heading, folded: false, author: 'user' as const,
+          id: Date.now().toString(36) + Math.random().toString(36).slice(2), quote, answer: content, block: target.text, heading: target.heading, folded: false, author: 'user' as const,
           ...(source === undefined ? {} : { source }),
           ...(lineStart === undefined ? {} : { lineStart }),
           ...(lineEnd === undefined ? {} : { lineEnd }),
@@ -929,6 +936,11 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
       getAnchor: () => personalAnchorFor(articleEl, note),
     }
   })
+  const removeFollowUp = (noteId: string, followUpId: string) => {
+    if (!update(list => list.map(note => note.id === noteId
+      ? { ...note, followUps: (note.followUps ?? []).filter(item => item.id !== followUpId) }
+      : note))) warn('补充问答未能删除，请检查本地存储。')
+  }
   const rootEl = anchor.current?.closest<HTMLElement>('.lr-root') ?? (typeof document === 'undefined' ? null : document.body)
   const hiddenTotal = hiddenCounts.robot + hiddenCounts.personal
   const hiddenLabel = hiddenCounts.robot > 0 && hiddenCounts.personal > 0
@@ -963,7 +975,7 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
       const groupsByText = group.missing ? [notes] : Array.from(new Set(notes.map(n => n.quote)), q => notes.filter(n => n.quote === q))
       return groupsByText.map(groupNotes => createPortal(<NoteBubble host={host} notes={groupNotes} missing={group.missing} unanchored={notes.every(n => n.answerOnly === true)}
         lesson={lesson} onFollowUp={onFollowUp} onIntent={onIntent} onRetrySync={syncNote}
-        edit={edit} remove={id => update(list => list.filter(n => n.id !== id))} />, host, groupNotes[0].id))
+        edit={edit} remove={id => update(list => list.filter(n => n.id !== id))} onRemoveFollowUp={removeFollowUp} />, host, groupNotes[0].id))
     })}
     {visibility.personal && articleEl !== null && personalItems.length > 0 ? (
       <PersonalBubbles
@@ -1033,7 +1045,7 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
 function RobotBadge() { return <svg className="lr-noteBadgeRobot" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false"><path d={TUTOR_CAT_BODY_PATH} fill="currentColor" /><rect x="21" y="29" width="5.4" height="10" rx="2.7" fill="var(--note-chip,#faedcd)" /><rect x="37.6" y="29" width="5.4" height="10" rx="2.7" fill="var(--note-chip,#faedcd)" /></svg> }
 function UserBadge() { return <svg className="lr-noteBadgeUser" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="10" cy="6.2" r="3.1" /><path d="M3.8 17c.65-3.6 2.85-5.4 6.2-5.4s5.55 1.8 6.2 5.4" /></svg> }
 
-function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, lesson, onFollowUp, onIntent, onRetrySync }: {
+function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, lesson, onFollowUp, onIntent, onRetrySync, onRemoveFollowUp }: {
   edit: EditNote
   host: HTMLElement
   notes: ReadingNote[]
@@ -1044,6 +1056,7 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
   onFollowUp?: (request: AnnotationAskRequest) => boolean | void
   onIntent?: (request: AnnotationAskRequest & { intent: AnnotationIntent }) => boolean | void
   onRetrySync: (noteId: string) => Promise<AppendNoteResult>
+  onRemoveFollowUp: (noteId: string, followUpId: string) => void
 }) {
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -1135,7 +1148,10 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
       const width = Math.min(350, Math.max(120, bounds.right - bounds.left))
       popup.style.width = width + 'px'
       popup.style.maxHeight = Math.max(85, Math.min(viewport.height * 0.58, bounds.bottom - bounds.top)) + 'px'
-      const desiredHeight = Math.max(popup.scrollHeight, popup.offsetHeight, 120)
+      const scrollPane = popup.querySelector<HTMLElement>('.lr-noteScroll')
+      const desiredHeight = scrollPane === null
+        ? Math.max(popup.scrollHeight, popup.offsetHeight, 120)
+        : Math.max(popup.offsetHeight - scrollPane.clientHeight + scrollPane.scrollHeight, popup.offsetHeight, 120)
       const placement = placeNotePopup({
         target, width, desiredHeight, bounds, viewport,
         // The launcher moves itself out of the card's way; only an open tutor window needs card avoidance.
@@ -1199,7 +1215,7 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
     // Take ownership of wheel scrolling inside the card so host/ancestor wheel handlers
     // cannot block long annotation content (and nested vertical scrollers still win).
     function onPopupWheel(event: WheelEvent) {
-      const node = panel.current
+      const node = panel.current?.querySelector<HTMLElement>('.lr-noteScroll') ?? panel.current
       if (!node || event.ctrlKey || event.deltaY === 0) return
       let delta = event.deltaY
       if (event.deltaMode === 1) delta *= 16
@@ -1276,13 +1292,13 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
       </div>}
       {notes.map(note => <NoteView missing={missing} cancel={() => askDiscard(false)} key={note.id} note={note}
         edit={(n, f, v) => { askDiscard(false); return edit(n, f, v) }} remove={() => remove(note.id)}
-        onContinue={() => continueAsk(note)} onRetrySync={onRetrySync} />)}
+        onRemoveFollowUp={onRemoveFollowUp} onContinue={() => continueAsk(note)} onRetrySync={onRetrySync} />)}
       <NoteSelectionToolbar popupRef={panel} notes={notes} lesson={lesson} onFollowUp={onFollowUp} onIntent={onIntent} />
     </div>}
   </>
 }
 
-function NoteView({ note, remove, edit, cancel, missing, onContinue, onRetrySync }: {
+function NoteView({ note, remove, edit, cancel, missing, onContinue, onRetrySync, onRemoveFollowUp }: {
   missing: boolean
   cancel: () => void
   note: ReadingNote
@@ -1290,6 +1306,7 @@ function NoteView({ note, remove, edit, cancel, missing, onContinue, onRetrySync
   edit: EditNote
   onContinue: () => void
   onRetrySync: (noteId: string) => Promise<AppendNoteResult>
+  onRemoveFollowUp: (noteId: string, followUpId: string) => void
 }) {
   const [full, setFull] = useState(note.folded === true)
   useEffect(() => { setFull(note.folded === true) }, [note.folded])
@@ -1299,12 +1316,6 @@ function NoteView({ note, remove, edit, cancel, missing, onContinue, onRetrySync
   const [saved, setSaved] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const followUps = note.followUps ?? []
-  const [followOpen, setFollowOpen] = useState(false)
-  const followCountRef = useRef(followUps.length)
-  useEffect(() => {
-    if (followUps.length > followCountRef.current) setFollowOpen(true)
-    followCountRef.current = followUps.length
-  }, [followUps.length])
   const brief = !!note.summary && !full
   const value = brief ? note.summary! : (note.editedAnswer ?? note.answer)
   const changed = draft !== null && draft !== value
@@ -1343,26 +1354,25 @@ function NoteView({ note, remove, edit, cancel, missing, onContinue, onRetrySync
         <button type="button" className="lr-editCommit" disabled={!changed || !draft.trim()} onClick={save}>保存修改</button>
       </div>
     </div> : <>
-      <div className={'lr-noteAnswer lr-tutorMarkdown' + (value ? '' : ' lr-noteAnswerEmpty')}>
-        {value ? (brief ? <p className="lr-noteBrief">{value}</p> : <LessonMarkdown variant="tutor" markdown={value} idPrefix={'note-' + note.id} />) : <p className="lr-noteHint">还没有写备注，点击“编辑”写下自己的理解。</p>}
-      </div>
-      {note.author === 'user' ? null : (
-        <button type="button" className="lr-noteContinue" data-author="robot" onClick={onContinue}>
-          <span className="lr-noteContinueBadge"><RobotBadge /></span>
-          <span className="lr-noteContinueText">继续追问</span>
-          <Icon name="spark" size={14} />
-        </button>
-      )}
-      {followUps.length > 0 && (
-        <section className="lr-noteFollowups">
-          <button type="button" className="lr-noteFollowToggle" aria-expanded={followOpen} onClick={() => setFollowOpen(!followOpen)}>
-            <span>补充问答 · {followUps.length}</span>
-            <Icon name={followOpen ? 'expand' : 'chevron'} size={14} />
-          </button>
-          {followOpen && (
+      <div className="lr-noteScroll">
+        <div className={'lr-noteAnswer lr-tutorMarkdown' + (value ? '' : ' lr-noteAnswerEmpty')}>
+          {value ? (brief ? <p className="lr-noteBrief">{value}</p> : <LessonMarkdown variant="tutor" markdown={value} idPrefix={'note-' + note.id} />) : <p className="lr-noteHint">还没有写备注，点击“编辑”写下自己的理解。</p>}
+        </div>
+        {note.summary && (
+          <div className="lr-noteFold">
+            <button type="button" className="lr-noteSwitch" aria-expanded={full} onClick={() => setFull(!full)}>{full ? '收起全文' : '查看完整回答'}<Icon name={full ? 'expand' : 'chevron'} size={14} /></button>
+          </div>
+        )}
+        {followUps.length > 0 && (
+          <section className="lr-noteFollowups" aria-label="补充问答">
+            <div className="lr-noteFollowupsTitle">补充问答 · {followUps.length}</div>
             <div className="lr-noteFollowList">
               {followUps.map((followUp, index) => (
                 <article key={followUp.id} className="lr-noteFollowup" data-followup-id={followUp.id}>
+                  <div className="lr-noteFollowHead">
+                    <span>补充问答 {index + 1}</span>
+                    <button type="button" className="lr-noteFollowDelete" aria-label={`删除第 ${index + 1} 条补充问答`} onClick={() => onRemoveFollowUp(note.id, followUp.id)}>删除</button>
+                  </div>
                   {followUp.selectedText === undefined || followUp.selectedText === '' ? null : (
                     <div className="lr-noteFollowQuote"><span>针对选段</span><p>{followUp.selectedText}</p></div>
                   )}
@@ -1375,23 +1385,31 @@ function NoteView({ note, remove, edit, cancel, missing, onContinue, onRetrySync
                 </article>
               ))}
             </div>
-          )}
-        </section>
-      )}
-      {note.syncError === undefined || note.syncError === '' ? null : (
-        <div className="lr-noteSyncError" role="alert">
-          <span>{note.syncError}</span>
-          <button type="button" disabled={syncing} onClick={retrySync}>{syncing ? '同步中…' : '重试同步'}</button>
-        </div>
-      )}
-      <div className="lr-noteBottom">
+          </section>
+        )}
+        {note.syncError === undefined || note.syncError === '' ? null : (
+          <div className="lr-noteSyncError" role="alert">
+            <span>{note.syncError}</span>
+            <button type="button" disabled={syncing} onClick={retrySync}>{syncing ? '同步中…' : '重试同步'}</button>
+          </div>
+        )}
+      </div>
+      <div className="lr-noteFooter">
         {confirm ? <><span>删除整条标注？</span>
           <button type="button" onClick={() => { setConfirm(false); setError('') }}>取消</button>
           <button type="button" className="lr-deleteNote" onClick={() => { if (!remove()) setError('删除失败，标注仍然保留。') }}>确认删除</button></> : <>
-          {note.summary && <button type="button" className="lr-noteSwitch" aria-expanded={full} onClick={() => setFull(!full)}>{full ? '收起全文' : '查看完整回答'}<Icon name={full ? 'expand' : 'chevron'} size={14} /></button>}
-          <span role="status">{saved ? '已保存 ✓' : ''}</span>
-          <button type="button" className="lr-editNote" onClick={() => { setSaved(false); setDraft(value) }}>编辑</button>
-          <button type="button" onClick={() => { setSaved(false); setConfirm(true) }}>删除</button>
+          {note.author === 'user' ? null : (
+            <button type="button" className="lr-noteContinue" data-author="robot" onClick={onContinue}>
+              <span className="lr-noteContinueBadge"><RobotBadge /></span>
+              <span className="lr-noteContinueText">继续追问</span>
+              <Icon name="spark" size={12} />
+            </button>
+          )}
+          <span className="lr-noteStatus" role="status">{saved ? '已保存 ✓' : ''}</span>
+          <div className="lr-noteFooterActions">
+            <button type="button" className="lr-editNote" onClick={() => { setSaved(false); setDraft(value) }}>编辑</button>
+            <button type="button" onClick={() => { setSaved(false); setConfirm(true) }}>删除</button>
+          </div>
         </>}
       </div>
     </>}

@@ -225,25 +225,26 @@ describe('annotation card follow-up entry and compact selection toolbar', () => 
   it('scrolls long annotation content with the wheel even when an ancestor tries to block it', async () => {
     await setup({ message: null })
     const popup = await openPin()
-    Object.defineProperty(popup, 'scrollHeight', { configurable: true, value: 700 })
-    Object.defineProperty(popup, 'clientHeight', { configurable: true, value: 300 })
-    popup.scrollTop = 0
+    const pane = popup.querySelector<HTMLElement>('.lr-noteScroll') as HTMLElement
+    Object.defineProperty(pane, 'scrollHeight', { configurable: true, value: 700 })
+    Object.defineProperty(pane, 'clientHeight', { configurable: true, value: 300 })
+    pane.scrollTop = 0
     const ancestor = vi.fn((event: Event) => { event.preventDefault() })
     document.addEventListener('wheel', ancestor)
     const first = new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })
     popup.dispatchEvent(first)
-    expect(popup.scrollTop).toBe(120)
+    expect(pane.scrollTop).toBe(120)
     expect(first.defaultPrevented).toBe(true)
     expect(ancestor).not.toHaveBeenCalled()
     const lines = new WheelEvent('wheel', { deltaY: 3, deltaMode: 1, bubbles: true, cancelable: true })
     popup.dispatchEvent(lines)
-    expect(popup.scrollTop).toBe(168)
+    expect(pane.scrollTop).toBe(168)
     const huge = new WheelEvent('wheel', { deltaY: 5000, bubbles: true, cancelable: true })
     popup.dispatchEvent(huge)
-    expect(popup.scrollTop).toBe(400)
+    expect(pane.scrollTop).toBe(400)
     const up = new WheelEvent('wheel', { deltaY: -80, bubbles: true, cancelable: true })
     popup.dispatchEvent(up)
-    expect(popup.scrollTop).toBe(320)
+    expect(pane.scrollTop).toBe(320)
     document.removeEventListener('wheel', ancestor)
   })
 
@@ -322,10 +323,44 @@ describe('explicit append to the original annotation and personal-note sync fail
     expect(api.calls).toHaveLength(1)
 
     const popup = await openPin()
-    const toggle = within(popup).getByRole('button', { name: /补充问答 · 1/, hidden: true })
-    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    const scroll = popup.querySelector<HTMLElement>('.lr-noteScroll') as HTMLElement
+    expect(within(scroll).getByText('补充回答：先看 dw 的符号决定方向。')).toBeTruthy()
+    expect(popup.querySelector('.lr-noteFollowToggle')).toBeNull()
+    const continueButton = within(popup).getByRole('button', { name: /继续追问/, hidden: true })
+    expect(scroll.contains(continueButton)).toBe(false)
+    expect(popup.querySelector('.lr-noteFooter')?.contains(continueButton)).toBe(true)
+  })
+
+  it('keeps follow-up blocks expanded under the body and deletes only the selected follow-up', async () => {
+    const seeded = storedNote({ followUps: [
+      { id: 'fu-1', question: '第一个问题', answer: '第一条补充回答', createdAt: '2026-12-22T00:00:00.000Z' },
+      { id: 'fu-2', question: '第二个问题', answer: '第二条补充回答', createdAt: '2026-12-22T00:01:00.000Z' },
+    ] })
+    const { key } = await setup({ message: null, notes: [seeded] })
+    const popup = await openPin()
+    const scroll = popup.querySelector<HTMLElement>('.lr-noteScroll') as HTMLElement
+    expect(scroll.contains(popup.querySelector('.lr-noteFollowups'))).toBe(true)
+    expect(within(popup).getByText('第一条补充回答')).toBeTruthy()
+    expect(within(popup).getByText('第二条补充回答')).toBeTruthy()
+    fireEvent.click(within(popup).getByRole('button', { name: '删除第 1 条补充问答', hidden: true }))
+    await waitFor(() => expect(parseReadingNotes(JSON.parse(localStorage.getItem(key) ?? '[]'))[0]?.followUps).toHaveLength(1))
+    const remaining = parseReadingNotes(JSON.parse(localStorage.getItem(key) ?? '[]'))[0]
+    expect(remaining?.id).toBe('ann-1')
+    expect(remaining?.followUps?.[0]?.id).toBe('fu-2')
+    expect(within(popup).queryByText('第一条补充回答')).toBeNull()
+    expect(within(popup).getByText('第二条补充回答')).toBeTruthy()
+  })
+
+  it('places the full-answer toggle inside the scroll content area', async () => {
+    const seeded = storedNote({ summary: '这是简要回答。', answer: '这是完整回答。' })
+    await setup({ message: null, notes: [seeded] })
+    const popup = await openPin()
+    const scroll = popup.querySelector<HTMLElement>('.lr-noteScroll') as HTMLElement
+    const toggle = within(popup).getByRole('button', { name: /查看完整回答/, hidden: true })
+    expect(scroll.contains(toggle)).toBe(true)
     fireEvent.click(toggle)
-    expect(within(popup).getByText('补充回答：先看 dw 的符号决定方向。')).toBeTruthy()
+    expect(within(popup).getByRole('button', { name: /收起全文/, hidden: true })).toBeTruthy()
+    expect(within(popup).getByText('这是完整回答。')).toBeTruthy()
   })
 
   it('keeps content and shows an explicit 404 failure instead of fake success, then retries safely', async () => {

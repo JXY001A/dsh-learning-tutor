@@ -7,8 +7,10 @@ import { LessonReader } from '@/client/components/LessonReader'
 import { ZH } from '@/client/i18n/dictionaries'
 import type { Translate } from '@/client/types'
 import type { ChatNode, ChatSnapshot, InputSnapshot, SnapshotHook, TutorStopResult } from '@/client/types'
-import { TUTOR_MARKER } from '@/shared/constants'
+import { DIAGNOSTICS_ROUTE, TUTOR_MARKER } from '@/shared/constants'
 import { extractTutorRequestId, TUTOR_REFERENCE_PREFIX, type TutorReference } from '@/client/lib/tutor'
+import { annotationStorageKey } from '@/client/lib/annotation'
+import { resetDiagnosticsCache } from '@/client/lib/diagnostics-cache'
 import { resetTutorSendRegistryForTests } from '@/client/lib/tutor-send'
 import { collectHeadings } from '@/client/lib/markdown'
 import { readLibrary } from '../../src/host/library.js'
@@ -58,14 +60,21 @@ async function renderOpenedLesson(overrides: {
   useChat?: SnapshotHook<ChatSnapshot>
   tutorStop?: () => TutorStopResult | Promise<TutorStopResult> | void
   snapshot?: Awaited<ReturnType<typeof readLibrary>>
+  diagnosticsProfile?: string
 } = {}) {
-  const { snapshot: snapshotOverride, ...readerProps } = overrides
+  const { snapshot: snapshotOverride, diagnosticsProfile, ...readerProps } = overrides
   const snapshot = snapshotOverride ?? await readLibrary(fixture)
-  vi.stubGlobal('fetch', vi.fn(async () => ({
-    ok: true,
-    status: 200,
-    json: async () => snapshot,
-  })))
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (diagnosticsProfile !== undefined && url.endsWith(DIAGNOSTICS_ROUTE)) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ pluginVersion: '0.2.0', hostBuildId: 'x', protocolVersion: 'y', profileKey: diagnosticsProfile, tutorPreset: 'learning-tutor', runtime: 'host' }),
+      }
+    }
+    return { ok: true, status: 200, json: async () => snapshot }
+  }))
   render(<LessonReader t={t} {...readerProps} />)
   const first = snapshot.courses[0]?.lessons[0]
   if (first === undefined) throw new Error('fixture lesson missing')
@@ -137,6 +146,26 @@ describe('LessonReader in a DOM', () => {
     expect(document.querySelector('[data-tutor-load-earlier]')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: t('ai.close') }))
     expect(screen.queryByRole('dialog', { name: t('ai.title') })).toBeNull()
+  })
+
+  it('opens a content dialog for manual annotation and saves only after confirmation', async () => {
+    resetDiagnosticsCache()
+    localStorage.clear()
+    const snapshot = await renderOpenedLesson({ diagnosticsProfile: 'profile-manual' })
+    const lesson = snapshot.courses[0]!.lessons[0]!
+    const paragraph = screen.getByText((_, element) => element?.tagName === 'P' && (element.textContent ?? '').includes('建立词表和形状为 (4, 3) 的向量矩阵 E'))
+    selectParagraph(paragraph)
+    fireEvent.click(await screen.findByRole('button', { name: t('ask.note'), hidden: true }))
+    const dialog = await screen.findByRole('dialog', { name: '添加标注' })
+    expect(localStorage.getItem(annotationStorageKey('profile-manual', lesson.courseId, lesson.id))).toBeNull()
+    expect(document.querySelector('[data-personal-bubble]')).toBeNull()
+    const textarea = within(dialog).getByRole('textbox', { name: '标注内容' }) as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: '这是我手动填写的标记内容' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '确定' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '添加标注' })).toBeNull())
+    const saved = JSON.parse(localStorage.getItem(annotationStorageKey('profile-manual', lesson.courseId, lesson.id)) ?? '[]') as Array<Record<string, unknown>>
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({ author: 'user', answer: '这是我手动填写的标记内容', quote: paragraph.textContent })
   })
 
   it('opens the non-modal tutor dialog and closes it again', async () => {
