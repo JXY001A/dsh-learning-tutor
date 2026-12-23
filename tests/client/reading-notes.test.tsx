@@ -74,6 +74,40 @@ describe('tutor answer annotations after floating tutor popup', () => {
     expect(robotBadge?.getAttribute('viewBox')).toBe('0 0 64 64')
     expect(robotBadge?.querySelector('path')?.getAttribute('d')).toBe(TUTOR_CAT_BODY_PATH)
   })
+  it('anchors an answer to a multi-line code-block quote after selection whitespace normalization', async () => {
+    const library = await readLibrary(fixture); const lesson = library.courses[0]!.lessons.find(item => item.id === 'lookup')!
+    const normalizedQuote = 'def lookup(E, ids):\nreturn E[ids]'
+    const rawBlock = 'def lookup(E, ids):\n    return E[ids]'
+    const message: TutorMessage = {
+      key: 'a-code', role: 'assistant', text: '这段代码按 ID 取向量。', summary: '按 ID 取向量。',
+      reference: { courseId: lesson.courseId, lessonId: lesson.id, source: 'readme', headingId: '', fileId: null, fileIndex: null, lineStart: null, lineEnd: null, selectionText: normalizedQuote },
+    }
+    render(<I18nProvider t={t}><div className="lr-root"><article className="lr-article"><LessonMarkdown markdown={lesson.readme} idPrefix="note-test" /><ReadingNotes lesson={lesson} profile="prompt" /></article><SaveReadingNote lesson={lesson} message={message} /></div></I18nProvider>)
+    const saveButton = screen.getByRole('button', { name: /保存为标注/ }); fireEvent.click(saveButton); fireEvent.click(screen.getByRole('button', { name: '保存全文' }))
+    await waitFor(() => expect(saveButton.textContent ?? '').toContain('已保存'))
+    const saved = JSON.parse(localStorage.getItem('lr.notes.v1.' + JSON.stringify(['prompt', lesson.courseId, lesson.id])) ?? '[]') as Array<Record<string, unknown>>
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({ quote: normalizedQuote, block: rawBlock, answer: message.text })
+    expect(saved[0]?.answerOnly).toBeUndefined()
+    expect(document.querySelector('.lr-notePin')).toBeTruthy()
+  })
+
+  it('disambiguates a short repeated code token by its selected code line', async () => {
+    const library = await readLibrary(fixture); const lesson = library.courses[0]!.lessons.find(item => item.id === 'lookup')!
+    const message: TutorMessage = {
+      key: 'a-code-token', role: 'assistant', text: '这里把 E 按 ids 取出对应行。', summary: '取出 E 的行。',
+      reference: { courseId: lesson.courseId, lessonId: lesson.id, source: 'readme', headingId: '', fileId: null, fileIndex: null, lineStart: 2, lineEnd: 2, selectionText: 'E' },
+    }
+    render(<I18nProvider t={t}><div className="lr-root"><article className="lr-article"><LessonMarkdown markdown={lesson.readme} idPrefix="note-test" /><ReadingNotes lesson={lesson} profile="prompt" /></article><SaveReadingNote lesson={lesson} message={message} /></div></I18nProvider>)
+    const saveButton = screen.getByRole('button', { name: /保存为标注/ }); fireEvent.click(saveButton); fireEvent.click(screen.getByRole('button', { name: '保存全文' }))
+    await waitFor(() => expect(saveButton.textContent ?? '').toContain('已保存'))
+    const saved = JSON.parse(localStorage.getItem('lr.notes.v1.' + JSON.stringify(['prompt', lesson.courseId, lesson.id])) ?? '[]') as Array<Record<string, unknown>>
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({ quote: 'E', block: 'def lookup(E, ids):\n    return E[ids]', lineStart: 2, lineEnd: 2, answer: message.text })
+    expect(saved[0]?.answerOnly).toBeUndefined()
+    expect(document.querySelector('.lr-notePin')).toBeTruthy()
+  })
+
   it('keeps the existing textbook-anchored annotation path for answers that do have a readme selection', async () => {
     const library = await readLibrary(fixture); const lesson = library.courses[0]!.lessons[0]!; const quote = '出发，建立词表和形状为 (4, 3) 的向量矩阵 E。'
     const message: TutorMessage = { key: 'a-quote', role: 'assistant', text: '这句话在说明矩阵 E 的形状。', summary: '矩阵 E 的形状。', reference: { courseId: lesson.courseId, lessonId: lesson.id, source: 'readme', headingId: '', fileId: null, fileIndex: null, lineStart: 1, lineEnd: 1, selectionText: quote } }

@@ -42,10 +42,11 @@ function AnnotationVisibilityToggle() {
     setVisibility(readAnnotationVisibility())
     return subscribeAnnotationVisibility(setVisibility)
   }, [])
+  const allVisible = visibility.personal && visibility.robot
   const entries: Array<{ kind: 'personal' | 'robot' | 'all'; label: string; title: string; attr: string; active: boolean }> = [
-    { kind: 'personal', label: '个人', title: '显示/隐藏个人标注', attr: 'data-toggle-personal-visibility', active: visibility.personal },
-    { kind: 'robot', label: '助教', title: '显示/隐藏助教标注', attr: 'data-toggle-robot-visibility', active: visibility.robot },
-    { kind: 'all', label: '全部', title: '显示/隐藏全部标注', attr: 'data-toggle-all-visibility', active: visibility.personal && visibility.robot },
+    { kind: 'personal', label: '个人', title: visibility.personal ? '隐藏个人标注' : '显示个人标注', attr: 'data-toggle-personal-visibility', active: visibility.personal },
+    { kind: 'robot', label: '助教', title: visibility.robot ? '隐藏助教标注' : '显示助教标注', attr: 'data-toggle-robot-visibility', active: visibility.robot },
+    { kind: 'all', label: allVisible ? '隐藏全部' : '显示全部', title: allVisible ? '隐藏全部标注' : '显示全部标注', attr: 'data-toggle-all-visibility', active: allVisible },
   ]
   return (
     <div className="lr-modeTabs" role="group" aria-label="标注显示" data-annotation-visibility={`${visibility.personal ? 'personal' : ''}${visibility.robot ? ' robot' : ''}`.trim() || 'none'}>

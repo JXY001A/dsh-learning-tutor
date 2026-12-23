@@ -1,4 +1,5 @@
 import { useInlineSelection } from '@/client/lib/inline-selection'
+import { createPortal } from 'react-dom'
 import { ANNOTATE_SELECTION_EVENT, ReadingNotes } from './ReadingNotes'
 import { annotationAskContext, type AnnotationAskRequest, type AnnotationIntent } from '@/client/lib/annotation'
 import { notifyAnnotationHighlightClear } from '@/client/lib/layout-events'
@@ -18,6 +19,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { Icon } from '@/client/components/Icon'
 import { Catalog } from '@/client/components/Catalog'
 import { CodePanel } from '@/client/components/CodePanel'
 import { LessonMarkdown } from '@/client/components/LessonMarkdown'
@@ -86,6 +88,14 @@ import type {
 import type { LessonCodeFile, LibraryLesson, NoteSource } from '@/shared/types'
 
 const ARTICLE_ID_PREFIX = 'lr-h'
+interface ManualAnnotationDraft {
+  text: string
+  heading: string
+  lineStart: number | null
+  lineEnd: number | null
+  fileIndex: number | null
+  source: 'readme' | 'code'
+}
 const EMPTY_INPUT_SNAPSHOT: InputSnapshot = { phase: 'plain', draft: '', attachmentIds: [] }
 const EMPTY_CHAT_SNAPSHOT: ChatSnapshot = { legacy: { nodes: [], partial: null } }
 
@@ -242,6 +252,9 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
   const [tutorSending, setTutorSending] = useState(false)
   const [identityWaiting, setIdentityWaiting] = useState(false)
   const [tutorErrors, setTutorErrors] = useState<Record<string, TutorErrorStatus>>({})
+  const [manualAnnotation, setManualAnnotation] = useState<ManualAnnotationDraft | null>(null)
+  const [manualAnnotationText, setManualAnnotationText] = useState('')
+  const [manualAnnotationError, setManualAnnotationError] = useState('')
   const queuedIdentityRequestRef = useRef<TutorSendRequest | null>(null)
   const startTutorSendRef = useRef<((request: TutorSendRequest) => boolean) | null>(null)
   const activeCourseRef = useRef<string | null>(null)
@@ -1151,15 +1164,50 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
     })
   }
 
+  const closeManualAnnotation = () => {
+    setManualAnnotation(null)
+    setManualAnnotationText('')
+    setManualAnnotationError('')
+  }
+
   const annotateSelection = () => {
     const selected = store.getState().ask
     if (selected === null || lesson === null || selected.source !== 'readme') return
+    setManualAnnotation({
+      text: selected.text,
+      heading: selected.headingId,
+      lineStart: selected.lineStart,
+      lineEnd: selected.lineEnd,
+      fileIndex: selected.fileIndex,
+      source: selected.source,
+    })
+    setManualAnnotationText('')
+    setManualAnnotationError('')
+    store.getState().setAsk(null)
+  }
+
+  const confirmManualAnnotation = () => {
+    const draft = manualAnnotation
+    if (draft === null) return
+    const content = manualAnnotationText.trim()
+    if (content === '') { setManualAnnotationError('请填写标注内容'); return }
     const marker = rootRef.current?.querySelector<HTMLElement>('[data-reading-notes]')
     let result = ''
-    const handled = marker?.dispatchEvent(new CustomEvent<{ text: string; heading: string; lineStart?: number | null; lineEnd?: number | null; fileIndex?: number | null; source?: 'readme' | 'code'; fileId?: string | null; done: (message: string) => void }>(ANNOTATE_SELECTION_EVENT, { cancelable: true, detail: { text: selected.text, heading: selected.headingId, lineStart: selected.lineStart, lineEnd: selected.lineEnd, fileIndex: selected.fileIndex, source: selected.source, fileId: null, done: (message) => { result = message } } })) ?? false
-    if (!handled || !result.startsWith('已')) { store.getState().showNotice(result || '请先打开讲义后再标注', 'error'); return }
+    const detail = {
+      text: draft.text,
+      heading: draft.heading,
+      answer: content,
+      lineStart: draft.lineStart,
+      lineEnd: draft.lineEnd,
+      fileIndex: draft.fileIndex,
+      source: draft.source,
+      fileId: null,
+      done: (message: string) => { result = message },
+    }
+    const handled = marker?.dispatchEvent(new CustomEvent<typeof detail>(ANNOTATE_SELECTION_EVENT, { cancelable: true, detail })) ?? false
+    if (!handled || !result.startsWith('已')) { setManualAnnotationError(result || '请先打开讲义后再标注'); return }
+    closeManualAnnotation()
     store.getState().showNotice('已添加我的标注', 'success')
-    store.getState().setAsk(null)
     window.getSelection()?.removeAllRanges()
   }
 
@@ -1667,6 +1715,37 @@ export function LessonWorkspace(props: LessonWorkspaceProps) {
           {notice.message}
         </div>
       )}
+      {manualAnnotation !== null && typeof document !== 'undefined' ? createPortal(
+        <div className="lr-manualNoteBackdrop" onMouseDown={event => { if (event.target === event.currentTarget) closeManualAnnotation() }}>
+          <div className="lr-manualNoteDialog" role="dialog" aria-modal="true" aria-label="添加标注" onMouseDown={event => event.stopPropagation()}>
+            <div className="lr-popupTop">
+              <strong>添加标注</strong>
+              <button type="button" aria-label="关闭标注输入" onClick={closeManualAnnotation}><Icon name="close" size={17} /></button>
+            </div>
+            <div className="lr-noteTop"><span>{manualAnnotation.text}</span></div>
+            <label className="lr-manualNoteField">
+              <span>标注内容</span>
+              <textarea
+                aria-label="标注内容"
+                autoFocus
+                rows={4}
+                placeholder="写下你的理解或备注"
+                value={manualAnnotationText}
+                onChange={event => { setManualAnnotationText(event.target.value); setManualAnnotationError('') }}
+                onKeyDown={event => {
+                  if (event.nativeEvent.isComposing) return
+                  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeManualAnnotation() }
+                  else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); confirmManualAnnotation() }
+                }}
+              />
+            </label>
+            {manualAnnotationError === '' ? null : <p className="lr-manualNoteError" role="alert">{manualAnnotationError}</p>}
+            <div className="lr-manualNoteActions">
+              <button type="button" onClick={closeManualAnnotation}>取消</button>
+              <button type="button" className="lr-manualNoteConfirm" disabled={manualAnnotationText.trim() === ''} onClick={confirmManualAnnotation}>确定</button>
+            </div>
+          </div>
+        </div>, rootRef.current ?? document.body) : null}
     </div>
   )
 }

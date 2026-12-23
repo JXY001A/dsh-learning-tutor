@@ -228,6 +228,21 @@ describe('ReadingNotes personal annotation bubble integration', () => {
     })
   })
 
+  it('shows a recoverable notice when existing annotations are hidden by the stored preference', async () => {
+    writeAnnotationVisibility({ personal: true, robot: false })
+    const { key } = await setup([userNote(), robotNote()])
+    const notesBefore = localStorage.getItem(key)
+    await waitFor(() => expect(document.querySelector('.lr-notePin')).toBeNull())
+    const notice = document.querySelector<HTMLElement>('[data-note-hidden-notice]')
+    expect(notice).not.toBeNull()
+    expect(notice?.textContent).toContain('已隐藏 1 条助教标注')
+    fireEvent.click(notice!.querySelector<HTMLButtonElement>('[data-note-show-hidden]')!)
+    await waitFor(() => expect(document.querySelector('.lr-notePin')).not.toBeNull())
+    expect(readAnnotationVisibility()).toEqual({ personal: true, robot: true })
+    expect(document.querySelector('[data-note-hidden-notice]')).toBeNull()
+    expect(localStorage.getItem(key)).toBe(notesBefore)
+  })
+
   it('honors global visibility changes without rewriting personal or robot records, and keeps creation/editing intact', async () => {
     const { key } = await setup([userNote(), robotNote()])
     const notesBefore = localStorage.getItem(key)
@@ -286,6 +301,7 @@ describe('Topbar global annotation visibility controls', () => {
     const robot = document.querySelector<HTMLButtonElement>('[data-toggle-robot-visibility]')!
     const all = document.querySelector<HTMLButtonElement>('[data-toggle-all-visibility]')!
     expect([personal.getAttribute('aria-pressed'), robot.getAttribute('aria-pressed'), all.getAttribute('aria-pressed')]).toEqual(['true', 'true', 'true'])
+    expect(all.textContent).toBe('隐藏全部')
     fireEvent.click(personal)
     expect(readAnnotationVisibility()).toEqual({ personal: false, robot: true })
     expect(personal.getAttribute('aria-pressed')).toBe('false')
@@ -294,6 +310,7 @@ describe('Topbar global annotation visibility controls', () => {
     expect(readAnnotationVisibility()).toEqual({ personal: true, robot: true })
     fireEvent.click(robot)
     expect(readAnnotationVisibility()).toEqual({ personal: true, robot: false })
+    expect(all.textContent).toBe('显示全部')
     fireEvent.click(all)
     expect(readAnnotationVisibility()).toEqual({ personal: true, robot: true })
     fireEvent.click(all)

@@ -64,7 +64,7 @@ function catMatrixFromRobot(state: TutorWindowState): string {
 
 const LONG_TRANSCRIPT_THRESHOLD = 8
 const INITIAL_TRANSCRIPT_TAIL = 2
-const TRANSCRIPT_BATCH = 2
+const TRANSCRIPT_BATCH = 8
 
 interface TutorDrawerProps { onStop?: () => void; lesson: LibraryLesson | null; phase: string; busy?: boolean; thread: TutorThread; onSubmit: () => void; onLocate: (reference: TutorReference) => void; feedbacks?: TutorFeedback[]; onRetry?: () => void; onReleasePending?: () => void; getAnchor?: () => TutorAnchor | null; onComposerInput?: () => void; onComposerCommit?: () => void; onComposerOpen?: () => void }
 function fallbackViewport(): TutorRect {
@@ -177,9 +177,6 @@ export function TutorDrawer(props: TutorDrawerProps) {
   const [away, setAway] = useState(false)
   const [transcriptReady, setTranscriptReady] = useState(false)
   const [visibleFrom, setVisibleFrom] = useState<number | null>(null)
-  const [handoff, setHandoff] = useState(false)
-  const handoffRef = useRef(false)
-  const longTranscriptActiveRef = useRef(false)
   const stickToBottom = useRef(true); const savedScrollTop = useRef(0); const hasOpened = useRef(false)
   const renderedScrollHeightRef = useRef(0)
   const composingRef = useRef(false)
@@ -336,11 +333,6 @@ export function TutorDrawer(props: TutorDrawerProps) {
     morphingRef.current = null
     openingPendingRef.current = false
     clearReverseHits()
-    if (longTranscriptActiveRef.current) {
-      handoffRef.current = true
-      setHandoff(true)
-      return
-    }
     setMorphDom(null)
     store.getState().setTutorOpen(false)
     window.setTimeout(() => robotRef.current?.focus({ preventScroll: true }), 0)
@@ -716,8 +708,6 @@ export function TutorDrawer(props: TutorDrawerProps) {
     if (!aiOpen) {
       setTranscriptReady(false)
       setVisibleFrom(null)
-      setHandoff(false)
-      handoffRef.current = false
       renderedScrollHeightRef.current = 0
       return undefined
     }
@@ -734,50 +724,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
     return () => { cancelled = true; window.cancelAnimationFrame(frame) }
   }, [aiOpen, transcriptReady, props.thread.messages.length])
   useEffect(() => {
-    if (!aiOpen || handoff || !transcriptReady || visibleFrom === null) return undefined
-    const count = props.thread.messages.length
-    if (count <= LONG_TRANSCRIPT_THRESHOLD) return undefined
-    if (visibleFrom > count) {
-      setVisibleFrom(Math.max(0, count - INITIAL_TRANSCRIPT_TAIL))
-      return undefined
-    }
-    if (visibleFrom <= 0) return undefined
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      if (cancelled) return
-      startTransition(() => {
-        setVisibleFrom(current => current === null ? current : Math.max(0, current - TRANSCRIPT_BATCH))
-      })
-    }, 16)
-    return () => { cancelled = true; window.clearTimeout(timer) }
-  }, [aiOpen, handoff, transcriptReady, visibleFrom, props.thread.messages.length])
-  useEffect(() => {
-    if (!handoff || !aiOpen) return undefined
-    const count = props.thread.messages.length
-    const current = visibleFrom
-    if (current === null || current >= count) {
-      const timer = window.setTimeout(() => {
-        if (!handoffRef.current) return
-        handoffRef.current = false
-        setHandoff(false)
-        setTranscriptReady(false)
-        setVisibleFrom(null)
-        store.getState().setTutorOpen(false)
-        window.setTimeout(() => robotRef.current?.focus({ preventScroll: true }), 0)
-      }, 16)
-      return () => window.clearTimeout(timer)
-    }
-    const batch = Math.min(32, Math.max(4, Math.ceil(count / 10)))
-    const timer = window.setTimeout(() => {
-      if (!handoffRef.current) return
-      startTransition(() => {
-        setVisibleFrom(value => value === null ? count : Math.min(count, value + batch))
-      })
-    }, 16)
-    return () => window.clearTimeout(timer)
-  }, [handoff, aiOpen, visibleFrom, props.thread.messages.length, store])
-  useEffect(() => {
-    if (!aiOpen || handoff) return undefined
+    if (!aiOpen) return undefined
     if (props.thread.messages.length > LONG_TRANSCRIPT_THRESHOLD && !transcriptReady) return undefined
     const frame = window.requestAnimationFrame(() => {
       const scroller = scrollerRef.current; if (scroller === null) return
@@ -786,13 +733,23 @@ export function TutorDrawer(props: TutorDrawerProps) {
       renderedScrollHeightRef.current = scroller.scrollHeight
     })
     return () => window.cancelAnimationFrame(frame)
-  }, [aiOpen, handoff, transcriptReady, props.thread.messages.length])
-  const longTranscript = props.thread.messages.length > LONG_TRANSCRIPT_THRESHOLD
+  }, [aiOpen, transcriptReady, props.thread.messages.length])
+  const messageCount = props.thread.messages.length
+  const longTranscript = messageCount > LONG_TRANSCRIPT_THRESHOLD
   const showTranscript = !longTranscript || transcriptReady
-  const transcriptStart = !longTranscript ? 0 : Math.min(visibleFrom ?? 0, props.thread.messages.length)
-  longTranscriptActiveRef.current = longTranscript && transcriptReady && !handoff
+  const tailStart = Math.max(0, messageCount - INITIAL_TRANSCRIPT_TAIL)
+  const transcriptStart = !longTranscript ? 0 : (visibleFrom !== null && visibleFrom < messageCount ? visibleFrom : tailStart)
+  const loadEarlier = useCallback(() => {
+    stickToBottom.current = false
+    const currentCount = props.thread.messages.length
+    setVisibleFrom(current => {
+      const fallback = Math.max(0, currentCount - INITIAL_TRANSCRIPT_TAIL)
+      const start = current !== null && current < currentCount ? current : fallback
+      return Math.max(0, start - TRANSCRIPT_BATCH)
+    })
+  }, [props.thread.messages.length])
   useLayoutEffect(() => {
-    if (!aiOpen || handoff || !showTranscript) return
+    if (!aiOpen || !showTranscript) return
     const scroller = scrollerRef.current; if (scroller === null) return
     const nextHeight = scroller.scrollHeight
     const previousHeight = renderedScrollHeightRef.current
@@ -803,7 +760,7 @@ export function TutorDrawer(props: TutorDrawerProps) {
       savedScrollTop.current = scroller.scrollTop
     }
     renderedScrollHeightRef.current = nextHeight
-  }, [aiOpen, handoff, showTranscript, transcriptStart, props.thread.messages.length])
+  }, [aiOpen, showTranscript, transcriptStart, props.thread.messages.length])
   useEffect(() => {
     if (aiOpen) onComposerOpen?.()
   }, [aiOpen, onComposerOpen])
@@ -980,35 +937,12 @@ export function TutorDrawer(props: TutorDrawerProps) {
     ))
   }
   const toggleCollapse = () => {
-    if (handoffRef.current) {
-      handoffRef.current = false
-      setHandoff(false)
-      setTranscriptReady(false)
-      setVisibleFrom(null)
-      if (morphingRef.current !== null) cancelMorph()
-      if (!startMorph('opening')) store.getState().setTutorOpen(false)
-      return
-    }
     if (morphingRef.current === 'closing') requestClose()
     else if (aiOpen) requestClose()
   }
   const robotShownOpen = aiOpen
   const activateRobot = () => {
     if (suppressRobotClickRef.current) { suppressRobotClickRef.current = false; return }
-    if (handoffRef.current) {
-      handoffRef.current = false
-      setHandoff(false)
-      setTranscriptReady(false)
-      setVisibleFrom(null)
-      store.getState().setTutorOpen(false)
-      window.setTimeout(() => {
-        if (!store.getState().aiOpen) {
-          props.onComposerOpen?.()
-          store.getState().setTutorOpen(true)
-        }
-      }, 0)
-      return
-    }
     if (!aiOpen) props.onComposerOpen?.()
     store.getState().setTutorOpen(!aiOpen)
   }
@@ -1091,6 +1025,11 @@ export function TutorDrawer(props: TutorDrawerProps) {
             </div>
             <div className="lr-tutorBody" ref={scrollerRef} aria-live="polite" onScroll={() => { const scroller = scrollerRef.current; if (scroller === null) return; savedScrollTop.current = scroller.scrollTop; renderedScrollHeightRef.current = scroller.scrollHeight; stickToBottom.current = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < 36; setAway(!stickToBottom.current) }}>
               {empty ? <div className="lr-tutorEmpty"><div className="lr-tutorEmptyTitle">{t('ai.emptyTitle')}</div><p className="lr-tutorEmptyText">{t('ai.emptyBody')}</p></div> : null}
+              {showTranscript && longTranscript && transcriptStart > 0 ? (
+                <button type="button" className="lr-tutorLoadEarlier" data-tutor-load-earlier="" onClick={loadEarlier}>
+                  加载更早消息（还有 {transcriptStart} 条）
+                </button>
+              ) : null}
               {showTranscript ? (
                 <TutorMessageList
                   messages={props.thread.messages}

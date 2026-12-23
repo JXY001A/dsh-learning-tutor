@@ -7,8 +7,10 @@ import { LessonReader } from '@/client/components/LessonReader'
 import { ZH } from '@/client/i18n/dictionaries'
 import type { Translate } from '@/client/types'
 import type { ChatNode, ChatSnapshot, InputSnapshot, SnapshotHook, TutorStopResult } from '@/client/types'
-import { TUTOR_MARKER } from '@/shared/constants'
+import { DIAGNOSTICS_ROUTE, TUTOR_MARKER } from '@/shared/constants'
 import { extractTutorRequestId, TUTOR_REFERENCE_PREFIX, type TutorReference } from '@/client/lib/tutor'
+import { annotationStorageKey } from '@/client/lib/annotation'
+import { resetDiagnosticsCache } from '@/client/lib/diagnostics-cache'
 import { resetTutorSendRegistryForTests } from '@/client/lib/tutor-send'
 import { collectHeadings } from '@/client/lib/markdown'
 import { readLibrary } from '../../src/host/library.js'
@@ -58,14 +60,21 @@ async function renderOpenedLesson(overrides: {
   useChat?: SnapshotHook<ChatSnapshot>
   tutorStop?: () => TutorStopResult | Promise<TutorStopResult> | void
   snapshot?: Awaited<ReturnType<typeof readLibrary>>
+  diagnosticsProfile?: string
 } = {}) {
-  const { snapshot: snapshotOverride, ...readerProps } = overrides
+  const { snapshot: snapshotOverride, diagnosticsProfile, ...readerProps } = overrides
   const snapshot = snapshotOverride ?? await readLibrary(fixture)
-  vi.stubGlobal('fetch', vi.fn(async () => ({
-    ok: true,
-    status: 200,
-    json: async () => snapshot,
-  })))
+  vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (diagnosticsProfile !== undefined && url.endsWith(DIAGNOSTICS_ROUTE)) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ pluginVersion: '0.2.0', hostBuildId: 'x', protocolVersion: 'y', profileKey: diagnosticsProfile, tutorPreset: 'learning-tutor', runtime: 'host' }),
+      }
+    }
+    return { ok: true, status: 200, json: async () => snapshot }
+  }))
   render(<LessonReader t={t} {...readerProps} />)
   const first = snapshot.courses[0]?.lessons[0]
   if (first === undefined) throw new Error('fixture lesson missing')
@@ -113,6 +122,82 @@ describe('LessonReader in a DOM', () => {
     fireEvent.mouseDown(head, { button: 0, clientX: 700, clientY: 300 }); fireEvent.mouseMove(window, { clientX: 500, clientY: 400 }); fireEvent.mouseUp(window)
     expect({ left: dialog.style.left, top: dialog.style.top }).not.toEqual({ left: left0, top: top0 }); expect(dialog.style.transform).toBe('')
     fireEvent.click(screen.getByRole('button', { name: t('ai.close') })); expect(screen.queryByRole('dialog', { name: t('ai.title') })).toBeNull()
+  })
+
+  it('mounts only the recent tutor transcript tail and loads history in batches on demand', async () => {
+    const nodes: ChatNode[] = []
+    for (let i = 0; i < 6; i += 1) {
+      nodes.push({ kind: 'user', seq: i * 2 + 1, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【历史】\n第 ${i + 1} 个问题` }] })
+      nodes.push({ kind: 'assistant', seq: i * 2 + 2, blocks: [{ kind: 'text', text: `第 ${i + 1} 个回答` }] })
+    }
+    const chat: ChatSnapshot = { legacy: { nodes, partial: null } }
+    const useChat: SnapshotHook<ChatSnapshot> = selector => selector(chat)
+    await renderOpenedLesson({ useChat })
+    fireEvent.click(screen.getByRole('button', { name: t('ai.toggle') }))
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    await waitFor(() => expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(2))
+    const loadEarlier = document.querySelector<HTMLButtonElement>('[data-tutor-load-earlier]')
+    expect(loadEarlier?.textContent).toContain('还有 10 条')
+    fireEvent.click(loadEarlier!)
+    await waitFor(() => expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(10))
+    expect(document.querySelector('[data-tutor-load-earlier]')?.textContent).toContain('还有 2 条')
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-tutor-load-earlier]')!)
+    await waitFor(() => expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(12))
+    expect(document.querySelector('[data-tutor-load-earlier]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: t('ai.close') }))
+    expect(screen.queryByRole('dialog', { name: t('ai.title') })).toBeNull()
+  })
+
+  it('keeps the latest replies visible when a shrunk long transcript falls behind the lazy start index', async () => {
+    const nodes: ChatNode[] = []
+    for (let i = 0; i < 6; i += 1) {
+      nodes.push({ kind: 'user', seq: i * 2 + 1, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【历史】\n旧问题 ${i + 1}` }] })
+      nodes.push({ kind: 'assistant', seq: i * 2 + 2, blocks: [{ kind: 'text', text: `旧回答 ${i + 1}` }] })
+    }
+    let chat: ChatSnapshot = { legacy: { nodes, partial: null } }
+    const listeners = new Set<() => void>()
+    const emit = () => { for (const listener of listeners) listener() }
+    const useChat: SnapshotHook<ChatSnapshot> = selector => selector(useSyncExternalStore(listener => {
+      listeners.add(listener); return () => { listeners.delete(listener) }
+    }, () => chat))
+    await renderOpenedLesson({ useChat })
+    fireEvent.click(screen.getByRole('button', { name: t('ai.toggle') }))
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    await waitFor(() => expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(2))
+    expect(document.querySelector('.lr-tutor')?.textContent).toContain('旧问题 6')
+
+    const nextNodes: ChatNode[] = []
+    for (let i = 0; i < 4; i += 1) {
+      nextNodes.push({ kind: 'user', seq: i * 2 + 1, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【历史】\n收缩后问题 ${i + 1}` }] })
+      nextNodes.push({ kind: 'assistant', seq: i * 2 + 2, blocks: [{ kind: 'text', text: `收缩后回答 ${i + 1}` }] })
+    }
+    nextNodes.push({ kind: 'user', seq: 101, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【历史】\n新的问题` }] })
+    nextNodes.push({ kind: 'assistant', seq: 102, blocks: [{ kind: 'text', text: '新的回答' }] })
+    chat = { legacy: { nodes: nextNodes, partial: null } }
+    emit()
+    await waitFor(() => expect(document.querySelector('.lr-tutor')?.textContent).toContain('新的回答'))
+    expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(2)
+    expect(document.querySelector('.lr-tutor')?.textContent).toContain('新的问题')
+  })
+
+  it('opens a content dialog for manual annotation and saves only after confirmation', async () => {
+    resetDiagnosticsCache()
+    localStorage.clear()
+    const snapshot = await renderOpenedLesson({ diagnosticsProfile: 'profile-manual' })
+    const lesson = snapshot.courses[0]!.lessons[0]!
+    const paragraph = screen.getByText((_, element) => element?.tagName === 'P' && (element.textContent ?? '').includes('建立词表和形状为 (4, 3) 的向量矩阵 E'))
+    selectParagraph(paragraph)
+    fireEvent.click(await screen.findByRole('button', { name: t('ask.note'), hidden: true }))
+    const dialog = await screen.findByRole('dialog', { name: '添加标注' })
+    expect(localStorage.getItem(annotationStorageKey('profile-manual', lesson.courseId, lesson.id))).toBeNull()
+    expect(document.querySelector('[data-personal-bubble]')).toBeNull()
+    const textarea = within(dialog).getByRole('textbox', { name: '标注内容' }) as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: '这是我手动填写的标记内容' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '确定' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '添加标注' })).toBeNull())
+    const saved = JSON.parse(localStorage.getItem(annotationStorageKey('profile-manual', lesson.courseId, lesson.id)) ?? '[]') as Array<Record<string, unknown>>
+    expect(saved).toHaveLength(1)
+    expect(saved[0]).toMatchObject({ author: 'user', answer: '这是我手动填写的标记内容', quote: paragraph.textContent })
   })
 
   it('opens the non-modal tutor dialog and closes it again', async () => {
