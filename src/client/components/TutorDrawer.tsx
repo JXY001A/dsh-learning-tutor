@@ -734,13 +734,17 @@ export function TutorDrawer(props: TutorDrawerProps) {
     })
     return () => window.cancelAnimationFrame(frame)
   }, [aiOpen, transcriptReady, props.thread.messages.length])
-  const longTranscript = props.thread.messages.length > LONG_TRANSCRIPT_THRESHOLD
+  const messageCount = props.thread.messages.length
+  const longTranscript = messageCount > LONG_TRANSCRIPT_THRESHOLD
   const showTranscript = !longTranscript || transcriptReady
-  const transcriptStart = !longTranscript ? 0 : Math.min(visibleFrom ?? Math.max(0, props.thread.messages.length - INITIAL_TRANSCRIPT_TAIL), props.thread.messages.length)
+  const tailStart = Math.max(0, messageCount - INITIAL_TRANSCRIPT_TAIL)
+  const transcriptStart = !longTranscript ? 0 : (visibleFrom !== null && visibleFrom < messageCount ? visibleFrom : tailStart)
   const loadEarlier = useCallback(() => {
     stickToBottom.current = false
+    const currentCount = props.thread.messages.length
     setVisibleFrom(current => {
-      const start = current ?? Math.max(0, props.thread.messages.length - INITIAL_TRANSCRIPT_TAIL)
+      const fallback = Math.max(0, currentCount - INITIAL_TRANSCRIPT_TAIL)
+      const start = current !== null && current < currentCount ? current : fallback
       return Math.max(0, start - TRANSCRIPT_BATCH)
     })
   }, [props.thread.messages.length])

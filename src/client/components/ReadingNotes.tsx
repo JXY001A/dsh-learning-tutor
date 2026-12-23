@@ -103,28 +103,95 @@ type AppendRequest = {
 const eventName = 'lr:save-reading-note'
 const PICK_HIGHLIGHT = 'lr-note-pick'
 
-// Paint the saved excerpt without inserting marks into selectable Markdown.
-function excerptRanges(el: HTMLElement, block: string, quote: string) {
-  const start = block.indexOf(quote)
-  if (!quote || start < 0 || start !== block.lastIndexOf(quote)) return []
-  const end = start + quote.length
-  const lines = el.matches('.lr-codeBlock') ? Array.from(el.querySelectorAll('.lr-codeText')) : [el]
-  const ranges: Range[] = []
-  let offset = 0
-  lines.forEach(line => {
-    const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const len = node.textContent?.length ?? 0
-      const a = Math.max(0, start - offset), b = Math.min(len, end - offset)
-      if (a < b) {
-        const r = document.createRange()
-        r.setStart(node, a); r.setEnd(node, b)
-        ranges.push(r)
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function quotePattern(quote: string): RegExp | null {
+  const tokens = quote.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean)
+  return tokens.length === 0 ? null : new RegExp(tokens.map(escapeRegExp).join('\\s+'))
+}
+
+function blockTextMap(el: HTMLElement) {
+  const chars: Array<{ node: Text; offset: number } | null> = []
+  const lines: Array<number | null> = []
+  let text = ''
+  const codeBlock = el.matches('.lr-codeBlock')
+  const parts = codeBlock ? Array.from(el.querySelectorAll<HTMLElement>('.lr-codeText')) : [el]
+  parts.forEach((part, index) => {
+    const lineValue = codeBlock ? Number(part.closest<HTMLElement>('.lr-codeLine')?.dataset.line ?? index + 1) : null
+    const lineNumber = Number.isFinite(lineValue) ? lineValue : index + 1
+    const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT)
+    let node: Node | null
+    while ((node = walker.nextNode()) !== null) {
+      const value = node.textContent ?? ''
+      for (let offset = 0; offset < value.length; offset += 1) {
+        text += value[offset]
+        chars.push({ node: node as Text, offset })
+        lines.push(codeBlock ? lineNumber : null)
       }
-      offset += len
     }
-    offset++
+    if (codeBlock && index < parts.length - 1) {
+      text += '\n'
+      chars.push(null)
+      lines.push(null)
+    }
   })
+  return { text, chars, lines }
+}
+
+// Paint the saved excerpt without inserting marks into selectable Markdown.
+function excerptRanges(el: HTMLElement, _block: string, quote: string, lineStart?: number | null, lineEnd?: number | null) {
+  const pattern = quotePattern(quote)
+  if (pattern === null) return []
+  const { text, chars, lines } = blockTextMap(el)
+  const flags = pattern.flags.includes('g') ? pattern.flags : pattern.flags + 'g'
+  const regex = new RegExp(pattern.source, flags)
+  const found: Array<{ start: number; end: number; lineStart: number | null; lineEnd: number | null }> = []
+  let match: RegExpExecArray | null
+  while ((match = regex.exec(text)) !== null) {
+    const start = match.index
+    const end = start + match[0].length
+    let firstLine: number | null = null
+    let lastLine: number | null = null
+    for (let index = start; index < end; index += 1) {
+      const lineNumber = lines[index]
+      if (lineNumber === null || lineNumber === undefined) continue
+      if (firstLine === null) firstLine = lineNumber
+      lastLine = lineNumber
+    }
+    found.push({ start, end, lineStart: firstLine, lineEnd: lastLine })
+    if (match[0] === '') regex.lastIndex += 1
+  }
+  let candidates = found
+  if (typeof lineStart === 'number') {
+    const targetEnd = typeof lineEnd === 'number' ? lineEnd : lineStart
+    const ranged = candidates.filter(item => item.lineStart !== null && item.lineEnd !== null && item.lineEnd >= lineStart && item.lineStart <= targetEnd)
+    if (ranged.length > 0) candidates = ranged
+  }
+  if (candidates.length !== 1) return []
+  const span = candidates[0]!
+  const ranges: Range[] = []
+  let current: { node: Text; start: number; end: number } | null = null
+  const flush = () => {
+    if (current === null) return
+    const r = document.createRange()
+    r.setStart(current.node, current.start)
+    r.setEnd(current.node, current.end)
+    ranges.push(r)
+    current = null
+  }
+  for (let index = span.start; index < span.end; index += 1) {
+    const pos = chars[index]
+    if (pos === null || pos === undefined) { flush(); continue }
+    if (current !== null && current.node === pos.node && pos.offset === current.end) {
+      current.end = pos.offset + 1
+    } else {
+      flush()
+      current = { node: pos.node, start: pos.offset, end: pos.offset + 1 }
+    }
+  }
+  flush()
   return ranges
 }
 
@@ -159,15 +226,31 @@ function paintPickHighlight(range: Range | null): boolean {
 
 function blocks(article: HTMLElement) {
   return Array.from(article.querySelectorAll<HTMLElement>('.lr-mdP,.lr-codeBlock'))
-    .filter(el => !el.closest('[data-note]')).map(el => ({
-      el, heading: el.dataset.headingId || '',
-      text: el.matches('.lr-codeBlock') ? Array.from(el.querySelectorAll('.lr-codeText'), n => n.textContent).join('\n') : el.textContent || '',
-    }))
+    .filter(el => !el.closest('[data-note]')).map(el => {
+      const codeLines = el.matches('.lr-codeBlock') ? Array.from(el.querySelectorAll<HTMLElement>('.lr-codeLine')) : []
+      const firstLine = codeLines.length === 0 ? null : Number(codeLines[0]!.dataset.line ?? 1)
+      const lastLine = codeLines.length === 0 ? null : Number(codeLines[codeLines.length - 1]!.dataset.line ?? codeLines.length)
+      return {
+        el, heading: el.dataset.headingId || '',
+        text: el.matches('.lr-codeBlock') ? Array.from(el.querySelectorAll('.lr-codeText'), n => n.textContent).join('\n') : el.textContent || '',
+        lineStart: firstLine === null || !Number.isFinite(firstLine) ? null : firstLine,
+        lineEnd: lastLine === null || !Number.isFinite(lastLine) ? null : lastLine,
+      }
+    })
 }
-function match(article: HTMLElement, quote: string, heading: string, block?: string) {
-  const matches = blocks(article).filter(b => block ? b.text === block : b.text.includes(quote))
+function match(article: HTMLElement, quote: string, heading: string, block?: string, lineStart?: number | null, lineEnd?: number | null) {
+  const pattern = quotePattern(quote)
+  const matches = blocks(article).filter(b => {
+    if (block) return b.text === block || b.text.replace(/\s+/g, ' ').trim() === block.replace(/\s+/g, ' ').trim()
+    return pattern !== null && pattern.test(b.text)
+  })
   const local = heading ? matches.filter(b => b.heading === heading) : []
-  const targets = local.length ? local : matches
+  let targets = local.length ? local : matches
+  if (typeof lineStart === 'number') {
+    const targetEnd = typeof lineEnd === 'number' ? lineEnd : lineStart
+    const ranged = targets.filter(b => b.lineStart !== null && b.lineEnd !== null && b.lineEnd >= lineStart && b.lineStart <= targetEnd)
+    if (ranged.length > 0) targets = ranged
+  }
   return targets.length === 1 ? targets[0] : null
 }
 
@@ -178,9 +261,9 @@ function readNotes(key: string): ReadingNote[] {
 /** Accurate DOMRect of the quote's last text/code line, used by PersonalBubbles anchors. */
 function personalAnchorFor(article: HTMLElement | null, note: ReadingNote): DOMRect | null {
   if (article === null || !article.isConnected || note.answerOnly === true) return null
-  const target = match(article, note.quote, note.heading, note.block)
+  const target = match(article, note.quote, note.heading, note.block, note.lineStart, note.lineEnd)
   if (target === null) return null
-  const rects = excerptRanges(target.el, target.text, note.quote).flatMap(range => {
+  const rects = excerptRanges(target.el, target.text, note.quote, note.lineStart, note.lineEnd).flatMap(range => {
     const getRects = (range as Range & { getClientRects?: () => ArrayLike<DOMRect> }).getClientRects
     return typeof getRects === 'function' ? Array.from(getRects.call(range)) : []
   })
@@ -290,21 +373,23 @@ export function AppendReadingNote({ message, lesson }: { message: TutorMessage; 
     }
     if (unhandled) finish({ status: 'error', message: '标注尚未就绪，回答仍保留在对话中，可稍后重试。' })
   }
+  const savedMessage = result?.status === 'saved' ? result.message : null
+  const label = pending ? '正在追加…' : savedMessage ?? '追加到标注'
   return <div ref={boxRef} className="lr-appendNote">
     <button
       type="button"
-      className="lr-tutorAction lr-appendNoteBtn"
+      className={'lr-tutorAction lr-appendNoteBtn' + (savedMessage !== null ? ' is-saved' : '')}
       disabled={pending || !sameLesson}
       title={sameLesson ? '把这次回答追加到它来自的原标注' : '请回到原课时后再追加到原标注'}
       onClick={append}
     >
-      <Icon name="noteAdd" size={14} />
-      <span>{pending ? '正在追加…' : '追加到标注'}</span>
+      <Icon name={savedMessage !== null ? 'check' : 'noteAdd'} size={14} />
+      <span aria-live="polite">{label}</span>
     </button>
-    {result === null ? null : (
-      <span className={'lr-appendNoteStatus' + (result.status === 'saved' ? ' is-saved' : result.status === 'warning' ? ' is-warning' : ' is-error')}
-        role={result.status === 'saved' ? 'status' : 'alert'}>{result.message}</span>
-    )}
+    {result !== null && result.status !== 'saved' ? (
+      <span className={'lr-appendNoteStatus' + (result.status === 'warning' ? ' is-warning' : ' is-error')}
+        role="alert">{result.message}</span>
+    ) : null}
   </div>
 }
 
@@ -790,9 +875,9 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
     setHiddenCounts(current => current.robot === nextHidden.robot && current.personal === nextHidden.personal ? current : nextHidden)
     const visibleNotes = notes.filter(note => note.author === 'user' ? visibility.personal : visibility.robot)
     setItems(visibleNotes.map(note => {
-      const target = note.answerOnly === true ? null : match(article, note.quote, note.heading, note.block)
+      const target = note.answerOnly === true ? null : match(article, note.quote, note.heading, note.block, note.lineStart, note.lineEnd)
       const inline = note.author === 'user'
-      if (target) (inline ? personalRanges : robotRanges).push(...excerptRanges(target.el, target.text, note.quote))
+      if (target) (inline ? personalRanges : robotRanges).push(...excerptRanges(target.el, target.text, note.quote, note.lineStart, note.lineEnd))
       const missing = note.answerOnly === true ? false : !target
       if (inline) return { host: marker, note, missing, inline: true }
       const parent = note.answerOnly === true ? marker : target?.el ?? marker
@@ -807,7 +892,7 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
     function save(event: Event) {
       event.preventDefault()
       const { quote, answer, summary, heading, answerOnly, source, lineStart, lineEnd, fileIndex, fileId, done } = (event as CustomEvent<Request>).detail
-      const target = answerOnly === true ? null : match(article!, quote, heading)
+      const target = answerOnly === true ? null : match(article!, quote, heading, undefined, lineStart, lineEnd)
       if (answerOnly !== true && !target) { done('请重新选取一段可唯一定位的原文'); return }
       const existing = notes.find(n => n.answer === answer && (answerOnly === true ? n.answerOnly === true : n.answerOnly !== true && target !== null && n.quote === quote && n.block === target.text && (n.heading === target.heading || !n.heading)))
       const note: ReadingNote = existing ?? {
@@ -828,7 +913,7 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
       const { text, heading, answer, source, lineStart, lineEnd, fileIndex, fileId, done } = (event as CustomEvent<AnnotateRequest>).detail
       const quote = text.trim()
       const content = typeof answer === 'string' ? answer.trim() : ''
-      const target = match(article!, quote, heading)
+      const target = match(article!, quote, heading, undefined, lineStart, lineEnd)
       if (!quote || !target) { done('请重新选取一段可唯一标注的原文'); return }
       let result = '已标注 ✓'
       const ok = update(list => {
@@ -1090,6 +1175,8 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
     askDiscard(false); setOpen(false)
   }, [])
   const { id: identity, block: blockText, quote } = notes[0]
+  const notesRef = useRef(notes)
+  notesRef.current = notes
   const userOnly = notes.every(note => note.author === 'user')
   const robotOnly = notes.every(note => note.author !== 'user')
   const author = userOnly ? 'user' : robotOnly ? 'robot' : 'mixed'
@@ -1098,7 +1185,7 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
     if (!btn || !block) return
     const container = host.closest('.lr-article')
     const scroller = host.closest('.lr-readerMain,.lr-splitReader,.demoMain article') ?? container
-    const quoteRanges = missing ? [] : excerptRanges(block as HTMLElement, blockText, quote)
+    const quoteRanges = missing ? [] : notesRef.current.flatMap(note => excerptRanges(block as HTMLElement, blockText, quote, note.lineStart, note.lineEnd))
     function rects() {
       return quoteRanges.flatMap(r => Array.from(r.getClientRects?.() ?? [])).filter(r => r.width > 0 && r.height > 0)
     }
@@ -1274,17 +1361,6 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
       if (open) notifyAnnotationLayout()
     }
   }, [open, host, missing, unanchored, identity, blockText, quote, close, author])
-  const surfaceAnchor = (): { left: number; top: number; right: number; bottom: number; width: number; height: number } | null => {
-    const rect = panel.current?.getBoundingClientRect()
-    return rect && rect.width > 0 && rect.height > 0
-      ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height }
-      : null
-  }
-  const continueAsk = (note: ReadingNote) => {
-    if (onFollowUp === undefined) return
-    const surface = surfaceAnchor()
-    onFollowUp({ note, text: '', anchor: surface, surface, range: null, courseId: lesson.courseId, lessonId: lesson.id })
-  }
   return <>
     <button ref={trigger} type="button" className="lr-notePin" data-author={author} aria-expanded={open} aria-haspopup="dialog"
       title={'查看标注 · ' + notes.length} aria-label={'查看标注 · ' + (quote || notes[0]?.summary || notes[0]?.answer.slice(0, 32) || '').slice(0, 32)} onClick={() => { line.current = 0; if (open) close(); else setOpen(true) }}>
@@ -1299,13 +1375,13 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
       {notes.map(note => <NoteView missing={missing} cancel={() => askDiscard(false)} key={note.id} note={note}
         title={missing ? '原文有变 · 保留的标注' : userOnly ? '我的标注' : '助教标注'} noteCount={notes.length} onClose={close}
         edit={(n, f, v) => { askDiscard(false); return edit(n, f, v) }} remove={() => remove(note.id)}
-        onRemoveFollowUp={onRemoveFollowUp} onEditFollowUp={onEditFollowUp} onContinue={() => continueAsk(note)} onRetrySync={onRetrySync} />)}
+        onRemoveFollowUp={onRemoveFollowUp} onEditFollowUp={onEditFollowUp} onRetrySync={onRetrySync} />)}
       <NoteSelectionToolbar popupRef={panel} notes={notes} lesson={lesson} onFollowUp={onFollowUp} onIntent={onIntent} />
     </div>}
   </>
 }
 
-function NoteView({ note, title, noteCount, onClose, remove, edit, cancel, missing, onContinue, onRetrySync, onRemoveFollowUp, onEditFollowUp }: {
+function NoteView({ note, title, noteCount, onClose, remove, edit, cancel, missing, onRetrySync, onRemoveFollowUp, onEditFollowUp }: {
   title: string
   noteCount: number
   onClose: () => void
@@ -1314,7 +1390,6 @@ function NoteView({ note, title, noteCount, onClose, remove, edit, cancel, missi
   note: ReadingNote
   remove: () => boolean
   edit: EditNote
-  onContinue: () => void
   onRetrySync: (noteId: string) => Promise<AppendNoteResult>
   onRemoveFollowUp: (noteId: string, followUpId: string) => void
   onEditFollowUp: (noteId: string, followUpId: string, patch: { question: string; answer: string }) => boolean
@@ -1361,8 +1436,7 @@ function NoteView({ note, title, noteCount, onClose, remove, edit, cancel, missi
     setEditingFollow(null)
   }
   const followLabel = (followUp: AnnotationFollowUp) => {
-    const raw = (followUp.selectedText ?? '').trim() || followUp.question.trim() || '补充回答'
-    return raw.length > 24 ? raw.slice(0, 24) + '…' : raw
+    return (followUp.selectedText ?? '').trim() || followUp.question.trim() || '补充回答'
   }
   return <section className="lr-readingNote" data-note-id={note.id}>
     <div className="lr-popupTop">
@@ -1407,14 +1481,15 @@ function NoteView({ note, title, noteCount, onClose, remove, edit, cancel, missi
         {note.summary && (
           <div className="lr-noteFold">
             <button type="button" className="lr-noteFoldToggle" aria-expanded={full} aria-label={full ? '收起全文' : '展开全文'} title={full ? '收起全文' : '展开全文'} onClick={() => setFull(!full)}>
-              <Icon name="expand" size={15} className={full ? 'is-open' : undefined} />
+              <span>{full ? '收起全文' : '展开全文'}</span>
+              <Icon name="expand" size={14} className={full ? 'is-open' : undefined} />
             </button>
           </div>
         )}
       </>}
       {followUps.length > 0 && (
         <section className="lr-noteFollowups" aria-label="补充回答">
-          <button type="button" className="lr-noteFollowToggle" aria-expanded={followOpen} onClick={() => setFollowOpen(v => !v)}>
+          <button type="button" className="lr-noteFollowToggle" aria-expanded={followOpen} title={followOpen ? '收起补充回答' : '展开补充回答'} onClick={() => setFollowOpen(v => !v)}>
             <span>补充回答 · {followUps.length}</span>
             <Icon name="expand" size={14} className={followOpen ? 'is-open' : undefined} />
           </button>
@@ -1471,19 +1546,10 @@ function NoteView({ note, title, noteCount, onClose, remove, edit, cancel, missi
         </div>
       )}
     </div>
-    {draft === null && (confirm || note.author !== 'user' || saved) ? <div className="lr-noteFooter">
+    {draft === null && (confirm || saved) ? <div className="lr-noteFooter">
       {confirm ? <><span>删除整条标注？</span>
         <button type="button" onClick={() => { setConfirm(false); setError('') }}>取消</button>
-        <button type="button" className="lr-deleteNote" onClick={() => { if (!remove()) setError('删除失败，标注仍然保留。') }}>确认删除</button></> : <>
-        {note.author === 'user' ? null : (
-          <button type="button" className="lr-noteContinue" data-author="robot" onClick={onContinue}>
-            <span className="lr-noteContinueBadge"><RobotBadge /></span>
-            <span className="lr-noteContinueText">继续追问</span>
-            <Icon name="spark" size={12} />
-          </button>
-        )}
-        <span className="lr-noteStatus" role="status">{saved ? '已保存 ✓' : ''}</span>
-      </>}
+        <button type="button" className="lr-deleteNote" onClick={() => { if (!remove()) setError('删除失败，标注仍然保留。') }}>确认删除</button></> : <span className="lr-noteStatus" role="status">{saved ? '已保存 ✓' : ''}</span>}
     </div> : null}
     {error && <p role="alert">{error}</p>}
   </section>

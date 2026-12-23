@@ -148,6 +148,38 @@ describe('LessonReader in a DOM', () => {
     expect(screen.queryByRole('dialog', { name: t('ai.title') })).toBeNull()
   })
 
+  it('keeps the latest replies visible when a shrunk long transcript falls behind the lazy start index', async () => {
+    const nodes: ChatNode[] = []
+    for (let i = 0; i < 6; i += 1) {
+      nodes.push({ kind: 'user', seq: i * 2 + 1, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【历史】\n旧问题 ${i + 1}` }] })
+      nodes.push({ kind: 'assistant', seq: i * 2 + 2, blocks: [{ kind: 'text', text: `旧回答 ${i + 1}` }] })
+    }
+    let chat: ChatSnapshot = { legacy: { nodes, partial: null } }
+    const listeners = new Set<() => void>()
+    const emit = () => { for (const listener of listeners) listener() }
+    const useChat: SnapshotHook<ChatSnapshot> = selector => selector(useSyncExternalStore(listener => {
+      listeners.add(listener); return () => { listeners.delete(listener) }
+    }, () => chat))
+    await renderOpenedLesson({ useChat })
+    fireEvent.click(screen.getByRole('button', { name: t('ai.toggle') }))
+    await screen.findByRole('dialog', { name: t('ai.title') })
+    await waitFor(() => expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(2))
+    expect(document.querySelector('.lr-tutor')?.textContent).toContain('旧问题 6')
+
+    const nextNodes: ChatNode[] = []
+    for (let i = 0; i < 4; i += 1) {
+      nextNodes.push({ kind: 'user', seq: i * 2 + 1, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【历史】\n收缩后问题 ${i + 1}` }] })
+      nextNodes.push({ kind: 'assistant', seq: i * 2 + 2, blocks: [{ kind: 'text', text: `收缩后回答 ${i + 1}` }] })
+    }
+    nextNodes.push({ kind: 'user', seq: 101, content: [{ type: 'text', text: `${TUTOR_MARKER}\n【历史】\n新的问题` }] })
+    nextNodes.push({ kind: 'assistant', seq: 102, blocks: [{ kind: 'text', text: '新的回答' }] })
+    chat = { legacy: { nodes: nextNodes, partial: null } }
+    emit()
+    await waitFor(() => expect(document.querySelector('.lr-tutor')?.textContent).toContain('新的回答'))
+    expect(document.querySelectorAll('.lr-tutorMsg')).toHaveLength(2)
+    expect(document.querySelector('.lr-tutor')?.textContent).toContain('新的问题')
+  })
+
   it('opens a content dialog for manual annotation and saves only after confirmation', async () => {
     resetDiagnosticsCache()
     localStorage.clear()

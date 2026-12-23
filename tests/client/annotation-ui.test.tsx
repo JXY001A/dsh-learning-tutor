@@ -4,7 +4,6 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppendReadingNote, ReadingNotes, type AppendNoteResult } from '@/client/components/ReadingNotes'
 import { LessonMarkdown } from '@/client/components/LessonMarkdown'
-import { TUTOR_CAT_BODY_PATH } from '@/client/components/TutorCatAvatar'
 import { I18nProvider } from '@/client/i18n/context'
 import { ZH } from '@/client/i18n/dictionaries'
 import { annotationStorageKey, parseReadingNotes, type AnnotationAskRequest, type ReadingNote } from '@/client/lib/annotation'
@@ -148,21 +147,14 @@ async function openPin() {
 }
 
 describe('annotation card follow-up entry and compact selection toolbar', () => {
-  it('keeps the warm card + cat badge + full-row continue entry and shows one compact toolbar for selections inside', async () => {
+  it('keeps the warm card and shows one compact toolbar for selections inside', async () => {
     const marks = new Map<string, Set<Range>>()
     vi.stubGlobal('CSS', Object.assign(Object.create(null), { highlights: marks }))
     vi.stubGlobal('Highlight', class extends Set<Range> { priority = 0 })
     const { onFollowUp, onIntent } = await setup({ message: null })
     const popup = await openPin()
     expect(popup.className).toContain('lr-notePopup')
-    const continueButton = within(popup).getByRole('button', { name: /继续追问/, hidden: true })
-    expect(continueButton.className).toContain('lr-noteContinue')
-    const badgePath = popup.querySelector('.lr-noteContinueBadge .lr-noteBadgeRobot path')
-    expect(badgePath?.getAttribute('d')).toBe(TUTOR_CAT_BODY_PATH)
-
-    fireEvent.click(continueButton)
-    expect((onFollowUp as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1)
-    expect((onFollowUp as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toMatchObject({ text: '', note: { id: 'ann-1' } })
+    expect(within(popup).queryByRole('button', { name: /继续追问/, hidden: true })).toBeNull()
 
     const body = popup.querySelector('.lr-noteAnswer') as HTMLElement
     selectTextIn(body, '先看 dw 的符号')
@@ -190,8 +182,8 @@ describe('annotation card follow-up entry and compact selection toolbar', () => 
       return found
     })
     fireEvent.click(within(second).getByRole('button', { name: '追问', hidden: true }))
-    expect((onFollowUp as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(2)
-    expect((onFollowUp as ReturnType<typeof vi.fn>).mock.calls[1]![0]).toMatchObject({ text: '先看 dw 的符号', note: { id: 'ann-1' } })
+    expect((onFollowUp as ReturnType<typeof vi.fn>)).toHaveBeenCalledTimes(1)
+    expect((onFollowUp as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toMatchObject({ text: '先看 dw 的符号', note: { id: 'ann-1' } })
     expect([...(marks.get('lr-note-pick') ?? [])][0]?.toString()).toBe('先看 dw 的符号')
     window.dispatchEvent(new Event('lr:annotation-highlight-clear'))
     expect(marks.has('lr-note-pick')).toBe(false)
@@ -286,7 +278,7 @@ describe('user-authored annotations render through PersonalBubbles', () => {
     fireEvent.click(pin!)
     const popup = document.querySelector<HTMLElement>('.lr-notePopup') as HTMLElement
     expect(popup.getAttribute('aria-label')).toBe('助教标注')
-    expect(within(popup).getByRole('button', { name: /继续追问/, hidden: true })).toBeTruthy()
+    expect(within(popup).queryByRole('button', { name: /继续追问/, hidden: true })).toBeNull()
     expect(popup.textContent).toContain('助教解释：乘积法则需要两项相加。')
     expect(popup.textContent).not.toContain(userContent)
   })
@@ -307,6 +299,8 @@ describe('explicit append to the original annotation and personal-note sync fail
     const button = screen.getByRole('button', { name: '追加到标注' })
     fireEvent.click(button)
     expect(await screen.findByText('已追加到标注 ✓')).toBeTruthy()
+    expect(button.textContent).toContain('已追加到标注 ✓')
+    expect(document.querySelector('.lr-appendNoteStatus')).toBeNull()
     await waitFor(() => expect(api.calls.filter(call => call.action === 'create')).toHaveLength(1))
     const saved = parseReadingNotes(JSON.parse(localStorage.getItem(key) ?? '[]'))
     expect(saved[0]?.followUps).toHaveLength(1)
@@ -320,6 +314,7 @@ describe('explicit append to the original annotation and personal-note sync fail
 
     fireEvent.click(button)
     expect(await screen.findByText('已在标注中 ✓')).toBeTruthy()
+    expect(button.textContent).toContain('已在标注中 ✓')
     expect(parseReadingNotes(JSON.parse(localStorage.getItem(key) ?? '[]'))[0]?.followUps).toHaveLength(1)
     expect(api.calls).toHaveLength(1)
 
@@ -330,9 +325,7 @@ describe('explicit append to the original annotation and personal-note sync fail
     expect(within(scroll).queryByText('补充回答：先看 dw 的符号决定方向。')).toBeNull()
     fireEvent.click(followToggle)
     expect(within(scroll).getByText('补充回答：先看 dw 的符号决定方向。')).toBeTruthy()
-    const continueButton = within(popup).getByRole('button', { name: /继续追问/, hidden: true })
-    expect(scroll.contains(continueButton)).toBe(false)
-    expect(popup.querySelector('.lr-noteFooter')?.contains(continueButton)).toBe(true)
+    expect(within(popup).queryByRole('button', { name: /继续追问/, hidden: true })).toBeNull()
   })
 
   it('keeps follow-up blocks expanded under the body and deletes only the selected follow-up', async () => {
@@ -363,18 +356,31 @@ describe('explicit append to the original annotation and personal-note sync fail
     expect(within(popup).getByText('第二条补充回答')).toBeTruthy()
   })
 
-  it('uses an icon-only fold toggle inside the scroll content area', async () => {
+  it('uses a plain text fold toggle without border or background inside the scroll content area', async () => {
     const seeded = storedNote({ summary: '这是简要回答。', answer: '这是完整回答。' })
     await setup({ message: null, notes: [seeded] })
     const popup = await openPin()
     const scroll = popup.querySelector<HTMLElement>('.lr-noteScroll') as HTMLElement
     const toggle = within(popup).getByRole('button', { name: '展开全文', hidden: true })
     expect(scroll.contains(toggle)).toBe(true)
-    expect(toggle.textContent?.trim()).toBe('')
+    expect(toggle.textContent?.trim()).toBe('展开全文')
     fireEvent.click(toggle)
     const collapse = within(popup).getByRole('button', { name: '收起全文', hidden: true })
-    expect(collapse.textContent?.trim()).toBe('')
+    expect(collapse.textContent?.trim()).toBe('收起全文')
     expect(within(popup).getByText('这是完整回答。')).toBeTruthy()
+  })
+
+  it('does not truncate a long follow-up label in the annotation card', async () => {
+    const longLabel = '这是一段非常长的追问选段标题，用来确认补充回答区域不会把它截断成省略号'
+    const seeded = storedNote({ followUps: [
+      { id: 'fu-long', question: '为什么？', answer: '因为这样更容易定位。', selectedText: longLabel, createdAt: '2026-12-22T00:00:00.000Z' },
+    ] })
+    await setup({ message: null, notes: [seeded] })
+    const popup = await openPin()
+    fireEvent.click(within(popup).getByRole('button', { name: /补充回答 · 1/, hidden: true }))
+    const meta = within(popup).getByText('追问 · ' + longLabel)
+    expect(meta.textContent).toBe('追问 · ' + longLabel)
+    expect(meta.textContent).not.toContain('…')
   })
 
   it('keeps content and shows an explicit 404 failure instead of fake success, then retries safely', async () => {
