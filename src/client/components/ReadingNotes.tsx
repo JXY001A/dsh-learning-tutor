@@ -45,6 +45,7 @@ import {
   personalBubbleText,
   readAnnotationVisibility,
   readReadingNotes,
+  writeAnnotationVisibility,
   restorePersonalAnnotation,
   subscribeAnnotationVisibility,
   updatePersonalAnnotationColor,
@@ -582,6 +583,8 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
   const hostsRef = useRef<Map<HTMLElement, HTMLElement>>(new Map())
   const [articleEl, setArticleEl] = useState<HTMLElement | null>(null)
   const [visibility, setVisibility] = useState<AnnotationVisibility>(() => readAnnotationVisibility())
+  const [hiddenCounts, setHiddenCounts] = useState({ robot: 0, personal: 0 })
+  const [hiddenNoticeClosed, setHiddenNoticeClosed] = useState(false)
   const [personalEditor, setPersonalEditor] = useState<{ id: string; draft: string; original: string; quote: string } | null>(null)
   const [personalEditError, setPersonalEditError] = useState('')
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
@@ -594,6 +597,9 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
     setVisibility(readAnnotationVisibility())
     return subscribeAnnotationVisibility(setVisibility)
   }, [])
+  useEffect(() => {
+    setHiddenNoticeClosed(false)
+  }, [visibility.personal, visibility.robot])
   useEffect(() => () => {
     if (undoTimerRef.current !== undefined) window.clearTimeout(undoTimerRef.current)
   }, [])
@@ -748,9 +754,13 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
     const marker = anchor.current
     const article = marker?.closest<HTMLElement>('.lr-article') ?? null
     setArticleEl(current => current === article ? current : article)
-    if (!marker || article === null || !profile) return undefined
+    if (!marker || article === null || !profile) { setHiddenCounts({ robot: 0, personal: 0 }); return undefined }
     let notes: ReadingNote[]
-    try { notes = readNotes(key) } catch { warn('本地标注无法读取，已保留原始数据。'); return undefined }
+    try { notes = readNotes(key) } catch {
+      warn('本地标注无法读取，已保留原始数据。')
+      setHiddenCounts({ robot: 0, personal: 0 })
+      return undefined
+    }
     const hosts = hostsRef.current
     const used = new Set<HTMLElement>()
     const hostFor = (parent: HTMLElement) => {
@@ -769,6 +779,13 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
       return host
     }
     const robotRanges: Range[] = []; const personalRanges: Range[] = []
+    const robotTotal = notes.filter(note => note.author !== 'user').length
+    const personalTotal = notes.length - robotTotal
+    const nextHidden = {
+      robot: visibility.robot ? 0 : robotTotal,
+      personal: visibility.personal ? 0 : personalTotal,
+    }
+    setHiddenCounts(current => current.robot === nextHidden.robot && current.personal === nextHidden.personal ? current : nextHidden)
     const visibleNotes = notes.filter(note => note.author === 'user' ? visibility.personal : visibility.robot)
     setItems(visibleNotes.map(note => {
       const target = note.answerOnly === true ? null : match(article, note.quote, note.heading, note.block)
@@ -913,6 +930,12 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
     }
   })
   const rootEl = anchor.current?.closest<HTMLElement>('.lr-root') ?? (typeof document === 'undefined' ? null : document.body)
+  const hiddenTotal = hiddenCounts.robot + hiddenCounts.personal
+  const hiddenLabel = hiddenCounts.robot > 0 && hiddenCounts.personal > 0
+    ? `已隐藏 ${hiddenTotal} 条标注`
+    : hiddenCounts.robot > 0
+      ? `已隐藏 ${hiddenCounts.robot} 条助教标注`
+      : `已隐藏 ${hiddenCounts.personal} 条个人标注`
   let pendingDeleteNote: ReadingNote | undefined
   if (pendingDelete !== null) {
     pendingDeleteNote = items.find(item => item.inline && item.note.id === pendingDelete)?.note
@@ -929,6 +952,12 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
     maxHeight: 'min(70vh, 620px)', zIndex: 1,
   }
   return <><div data-reading-notes="" ref={anchor} role="status">{warning}</div>
+    {rootEl !== null && hiddenTotal > 0 && !hiddenNoticeClosed ? createPortal(
+      <div className="lr-noteHiddenNotice" role="status" data-note-hidden-notice="">
+        <span>{hiddenLabel}</span>
+        <button type="button" data-note-show-hidden="" onClick={() => writeAnnotationVisibility({ personal: true, robot: true })}>显示标注</button>
+        <button type="button" className="lr-noteHiddenClose" aria-label="关闭提示" onClick={() => setHiddenNoticeClosed(true)}><Icon name="close" size={14} /></button>
+      </div>, rootEl) : null}
     {Array.from(bubbleGroups, ([host, group]) => {
       const notes = group.notes
       const groupsByText = group.missing ? [notes] : Array.from(new Set(notes.map(n => n.quote)), q => notes.filter(n => n.quote === q))

@@ -233,3 +233,20 @@ body[data-ds-dark-theme] .lr-root .lr-inlineNote {
 .lr-root .lr-inlineNoteConfirm span { flex:1; }
 .lr-root .lr-inlineNote .lr-deleteNote { color:var(--lr-error); }
 .lr-root .lr-inlineNoteError { margin:6px 0 0; color:var(--lr-error); font-size:12px; line-height:1.5; }
+
+.lr-noteHiddenNotice {
+  position:fixed; left:16px; bottom:16px; z-index:75; display:flex; align-items:center; gap:8px;
+  padding:8px 10px 8px 12px; border:1px solid var(--lr-border); border-radius:10px;
+  background:var(--lr-surface); color:var(--lr-text); font-size:12px; line-height:18px;
+  box-shadow:0 6px 20px rgba(16,24,40,.14);
+}
+.lr-noteHiddenNotice button {
+  appearance:none; border:0; background:transparent; color:var(--lr-primary); font:inherit; font-weight:600;
+  cursor:pointer; padding:2px 4px; border-radius:5px;
+}
+.lr-noteHiddenNotice button:hover { background:var(--lr-hover); }
+.lr-noteHiddenNotice .lr-noteHiddenClose {
+  display:grid; place-items:center; width:22px; height:22px; padding:0; color:var(--lr-muted);
+  border-radius:6px;
+}
+.lr-noteHiddenNotice .lr-noteHiddenClose:hover { color:var(--lr-text); }
