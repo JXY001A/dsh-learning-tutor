@@ -552,9 +552,10 @@ function NoteSelectionToolbar(props: {
       popover="manual"
       onMouseDown={event => event.preventDefault()}
     >
-      <button type="button" className="lr-noteSelFollow" onClick={followUp}>追问</button>
+      <button type="button" className="lr-noteSelFollow" onClick={followUp}><Icon name="spark" size={13} /><span>追问</span></button>
       <button type="button" onClick={() => intent('explain')}>解释</button>
       <button type="button" onClick={() => intent('example')}>举例</button>
+      <span className="lr-noteSelDivider" aria-hidden="true" />
       <button
         type="button"
         className={'lr-noteSelCopy' + (copyState === 'copied' ? ' is-copied' : copyState === 'failed' ? ' is-failed' : '')}
@@ -1055,6 +1056,9 @@ export function ReadingNotes({ lesson, profile, courseTitle, onFollowUp, onInten
   </>
 }
 
+function PencilGlyph() { return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9" /><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" /></svg> }
+function TrashGlyph() { return <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 6h18" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /><path d="M10 11v6M14 11v6" /></svg> }
+
 function RobotBadge() { return <svg className="lr-noteBadgeRobot" viewBox="0 0 64 64" fill="none" aria-hidden="true" focusable="false"><path d={TUTOR_CAT_BODY_PATH} fill="currentColor" /><rect x="21" y="29" width="5.4" height="10" rx="2.7" fill="var(--note-chip,#faedcd)" /><rect x="37.6" y="29" width="5.4" height="10" rx="2.7" fill="var(--note-chip,#faedcd)" /></svg> }
 function UserBadge() { return <svg className="lr-noteBadgeUser" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.55" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="10" cy="6.2" r="3.1" /><path d="M3.8 17c.65-3.6 2.85-5.4 6.2-5.4s5.55 1.8 6.2 5.4" /></svg> }
 
@@ -1288,13 +1292,12 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
     </button>
     {open && <span ref={pointer} className="lr-noteArrow" popover="manual" aria-hidden="true" data-side="top" data-author={author} />}
     {open && <div ref={panel} className="lr-notePopup" data-author={author} onInput={() => askDiscard(false)} role="dialog" tabIndex={-1} popover="manual" aria-label={userOnly ? '我的标注' : '助教标注'}>
-      <div className="lr-popupTop"><strong>{missing ? '原文有变 · 保留的标注' : userOnly ? '我的标注' : '助教标注'}{notes.length > 1 ? ' · ' + notes.length : ''}</strong>
-        <button type="button" aria-label="关闭标注" onClick={() => { close() }}><Icon name="close" size={17} /></button></div>
       {discard && <div className="lr-noteDiscard">放弃未保存的修改？
         <button type="button" onClick={() => { askDiscard(false); panel.current?.querySelector('textarea')?.focus() }}>继续编辑</button>
         <button type="button" className="lr-deleteNote" onClick={() => { askDiscard(false); setOpen(false) }}>放弃</button>
       </div>}
       {notes.map(note => <NoteView missing={missing} cancel={() => askDiscard(false)} key={note.id} note={note}
+        title={missing ? '原文有变 · 保留的标注' : userOnly ? '我的标注' : '助教标注'} noteCount={notes.length} onClose={close}
         edit={(n, f, v) => { askDiscard(false); return edit(n, f, v) }} remove={() => remove(note.id)}
         onRemoveFollowUp={onRemoveFollowUp} onEditFollowUp={onEditFollowUp} onContinue={() => continueAsk(note)} onRetrySync={onRetrySync} />)}
       <NoteSelectionToolbar popupRef={panel} notes={notes} lesson={lesson} onFollowUp={onFollowUp} onIntent={onIntent} />
@@ -1302,7 +1305,10 @@ function NoteBubble({ host, notes, missing, unanchored = false, remove, edit, le
   </>
 }
 
-function NoteView({ note, remove, edit, cancel, missing, onContinue, onRetrySync, onRemoveFollowUp, onEditFollowUp }: {
+function NoteView({ note, title, noteCount, onClose, remove, edit, cancel, missing, onContinue, onRetrySync, onRemoveFollowUp, onEditFollowUp }: {
+  title: string
+  noteCount: number
+  onClose: () => void
   missing: boolean
   cancel: () => void
   note: ReadingNote
@@ -1354,103 +1360,131 @@ function NoteView({ note, remove, edit, cancel, missing, onContinue, onRetrySync
     }
     setEditingFollow(null)
   }
+  const followLabel = (followUp: AnnotationFollowUp) => {
+    const raw = (followUp.selectedText ?? '').trim() || followUp.question.trim() || '补充回答'
+    return raw.length > 24 ? raw.slice(0, 24) + '…' : raw
+  }
   return <section className="lr-readingNote" data-note-id={note.id}>
+    <div className="lr-popupTop">
+      <strong className="lr-noteHeading">
+        <span className="lr-noteSpark" aria-hidden="true">✦</span>
+        <span>{title}{noteCount > 1 ? ' · ' + noteCount : ''}</span>
+        {draft !== null && <span className="lr-noteEditBadge">编辑中</span>}
+      </strong>
+      <span className="lr-noteHeaderActions">
+        <button type="button" className={'lr-noteIconBtn' + (draft !== null ? ' is-active' : '')} aria-label={draft !== null ? '取消编辑' : '编辑标注'} aria-pressed={draft !== null} title={draft !== null ? '取消编辑' : '编辑标注'} onClick={() => {
+          if (draft !== null) { cancel(); setDraft(null); setError('') }
+          else { setSaved(false); setDraft(value) }
+        }}><PencilGlyph /></button>
+        <button type="button" className="lr-noteIconBtn lr-noteDeleteIcon" aria-label="删除标注" title="删除标注" onClick={() => { setSaved(false); setConfirm(true) }}><TrashGlyph /></button>
+        <button type="button" className="lr-noteIconBtn" aria-label="关闭标注" title="关闭标注" onClick={onClose}><Icon name="close" size={15} /></button>
+      </span>
+    </div>
     {missing && <div className="lr-noteTop"><span>{note.quote}</span></div>}
-    {draft !== null ? <div className="lr-noteEdit">
-      <label>{brief ? '编辑要点' : '编辑全文'}<small>{brief ? '仅修改要点' : '支持 Markdown'}</small>
-        <textarea rows={Math.max(3, Math.min(8, Math.ceil(draft.length / 22) + 1))}
-          autoFocus value={draft} data-unsaved={changed ? 'yes' : 'no'} onChange={e => setDraft(e.target.value)}
+    <div className="lr-noteScroll">
+      {draft !== null ? <div className="lr-noteEdit">
+        <textarea rows={Math.max(3, Math.min(8, Math.ceil(draft.length / 24) + 1))}
+          autoFocus value={draft} data-unsaved={changed ? 'yes' : 'no'} aria-label={brief ? '编辑要点' : '编辑全文'}
+          onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
             e.stopPropagation()
-            if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); save() }
+            if (e.nativeEvent.isComposing) return
+            if (e.key === 'Escape') { e.preventDefault(); cancel(); setDraft(null); setError('') }
+            else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); save() }
           }} />
-      </label>
-      <div className="lr-noteBottom">
-        <span>{draft.trim() ? '' : '内容不能为空'}</span>
-        <button type="button" onClick={() => { cancel(); setDraft(null); setError('') }}>取消</button>
-        <button type="button" className="lr-editCommit" disabled={!changed || !draft.trim()} onClick={save}>保存修改</button>
-      </div>
-    </div> : <>
-      <div className="lr-noteScroll">
+        <div className="lr-noteEditFooter">
+          <span className="lr-noteEditHint">Esc 取消 · ⌘↵ 保存</span>
+          <span className="lr-noteEditActions">
+            <button type="button" className="lr-noteEditCancel" onClick={() => { cancel(); setDraft(null); setError('') }}>取消</button>
+            <button type="button" className="lr-noteEditSave" disabled={!changed || !draft.trim()} onClick={save}>保存</button>
+          </span>
+        </div>
+        {draft.trim() === '' ? <p className="lr-noteEditError" role="alert">内容不能为空</p> : null}
+      </div> : <>
         <div className={'lr-noteAnswer lr-tutorMarkdown' + (value ? '' : ' lr-noteAnswerEmpty')}>
           {value ? (brief ? <p className="lr-noteBrief">{value}</p> : <LessonMarkdown variant="tutor" markdown={value} idPrefix={'note-' + note.id} />) : <p className="lr-noteHint">还没有写备注，点击“编辑”写下自己的理解。</p>}
         </div>
         {note.summary && (
           <div className="lr-noteFold">
             <button type="button" className="lr-noteFoldToggle" aria-expanded={full} aria-label={full ? '收起全文' : '展开全文'} title={full ? '收起全文' : '展开全文'} onClick={() => setFull(!full)}>
-              <Icon name={full ? 'expand' : 'chevron'} size={15} />
+              <Icon name="expand" size={15} className={full ? 'is-open' : undefined} />
             </button>
           </div>
         )}
-        {followUps.length > 0 && (
-          <section className="lr-noteFollowups" aria-label="补充回答">
-            <button type="button" className="lr-noteFollowToggle" aria-expanded={followOpen} onClick={() => setFollowOpen(v => !v)}>
-              <span>补充回答 · {followUps.length}</span>
-              <Icon name={followOpen ? 'expand' : 'chevron'} size={14} />
-            </button>
-            {followOpen && (
-              <div className="lr-noteFollowList">
-                {followUps.map((followUp, index) => (
-                  <article key={followUp.id} className="lr-noteFollowup" data-followup-id={followUp.id}>
-                    {editingFollow?.id === followUp.id ? (
-                      <div className="lr-noteFollowEdit">
-                        <label>追问内容<input type="text" value={editingFollow.question} onChange={e => setEditingFollow({ ...editingFollow, question: e.target.value, error: '' })} /></label>
-                        <label>补充回答<textarea rows={Math.max(3, Math.min(8, Math.ceil(editingFollow.answer.length / 28) + 1))} value={editingFollow.answer} onChange={e => setEditingFollow({ ...editingFollow, answer: e.target.value, error: '' })} /></label>
-                        {editingFollow.error === '' ? null : <p role="alert" className="lr-noteFollowEditError">{editingFollow.error}</p>}
-                        <div className="lr-noteFollowEditActions">
-                          <button type="button" onClick={() => setEditingFollow(null)}>取消</button>
-                          <button type="button" className="lr-editCommit" disabled={editingFollow.answer.trim() === ''} onClick={saveFollowEdit}>保存</button>
-                        </div>
+      </>}
+      {followUps.length > 0 && (
+        <section className="lr-noteFollowups" aria-label="补充回答">
+          <button type="button" className="lr-noteFollowToggle" aria-expanded={followOpen} onClick={() => setFollowOpen(v => !v)}>
+            <span>补充回答 · {followUps.length}</span>
+            <Icon name="expand" size={14} className={followOpen ? 'is-open' : undefined} />
+          </button>
+          {followOpen && (
+            <div className="lr-noteFollowList">
+              {followUps.map((followUp, index) => (
+                <article key={followUp.id} className="lr-noteFollowup" data-followup-id={followUp.id}>
+                  {editingFollow?.id === followUp.id ? (
+                    <div className="lr-noteFollowEdit" onKeyDown={event => {
+                      event.stopPropagation()
+                      if (event.nativeEvent.isComposing) return
+                      if (event.key === 'Escape') { event.preventDefault(); setEditingFollow(null) }
+                      else if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') { event.preventDefault(); saveFollowEdit() }
+                    }}>
+                      <div className="lr-noteFollowType"><span>追问 · {followLabel(followUp)}</span><span className="lr-noteEditBadge">编辑中</span></div>
+                      <label>追问内容<input type="text" aria-label="追问内容" value={editingFollow.question} onChange={e => setEditingFollow({ ...editingFollow, question: e.target.value, error: '' })} /></label>
+                      <label>补充回答<textarea aria-label="补充回答" rows={Math.max(3, Math.min(8, Math.ceil(editingFollow.answer.length / 26) + 1))} value={editingFollow.answer} onChange={e => setEditingFollow({ ...editingFollow, answer: e.target.value, error: '' })} /></label>
+                      {editingFollow.error === '' ? null : <p role="alert" className="lr-noteFollowEditError">{editingFollow.error}</p>}
+                      <div className="lr-noteEditFooter">
+                        <span className="lr-noteEditHint">Esc 取消 · ⌘↵ 保存</span>
+                        <span className="lr-noteEditActions">
+                          <button type="button" className="lr-noteEditCancel" onClick={() => setEditingFollow(null)}>取消</button>
+                          <button type="button" className="lr-noteEditSave" disabled={editingFollow.answer.trim() === ''} onClick={saveFollowEdit}>保存</button>
+                        </span>
                       </div>
-                    ) : (
-                      <>
-                        <div className="lr-noteFollowActions">
-                          <button type="button" className="lr-noteFollowEditBtn" aria-label={`编辑第 ${index + 1} 条补充回答`} onClick={() => setEditingFollow({ id: followUp.id, question: followUp.question, answer: followUp.answer, error: '' })}>编辑</button>
-                          <button type="button" className="lr-noteFollowDelete" aria-label={`删除第 ${index + 1} 条补充回答`} onClick={() => { setEditingFollow(current => current?.id === followUp.id ? null : current); onRemoveFollowUp(note.id, followUp.id) }}>删除</button>
-                        </div>
-                        {followUp.selectedText === undefined || followUp.selectedText === '' ? null : (
-                          <div className="lr-noteFollowQuote"><span>针对选段</span><p>{followUp.selectedText}</p></div>
-                        )}
-                        {followUp.question.trim() === '' ? null : (
-                          <div className="lr-noteFollowQuestion"><p>{followUp.question}</p></div>
-                        )}
-                        <div className="lr-noteFollowAnswer lr-tutorMarkdown">
-                          <LessonMarkdown variant="tutor" markdown={followUp.answer} idPrefix={'note-follow-' + note.id + '-' + followUp.id} />
-                        </div>
-                      </>
-                    )}
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
-        {note.syncError === undefined || note.syncError === '' ? null : (
-          <div className="lr-noteSyncError" role="alert">
-            <span>{note.syncError}</span>
-            <button type="button" disabled={syncing} onClick={retrySync}>{syncing ? '同步中…' : '重试同步'}</button>
-          </div>
-        )}
-      </div>
-      <div className="lr-noteFooter">
-        {confirm ? <><span>删除整条标注？</span>
-          <button type="button" onClick={() => { setConfirm(false); setError('') }}>取消</button>
-          <button type="button" className="lr-deleteNote" onClick={() => { if (!remove()) setError('删除失败，标注仍然保留。') }}>确认删除</button></> : <>
-          {note.author === 'user' ? null : (
-            <button type="button" className="lr-noteContinue" data-author="robot" onClick={onContinue}>
-              <span className="lr-noteContinueBadge"><RobotBadge /></span>
-              <span className="lr-noteContinueText">继续追问</span>
-              <Icon name="spark" size={12} />
-            </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="lr-noteFollowMeta">
+                        <span className="lr-noteFollowType">追问 · {followLabel(followUp)}</span>
+                        <span className="lr-noteFollowActions">
+                          <button type="button" className="lr-noteIconBtn" aria-label={`编辑第 ${index + 1} 条补充回答`} title="编辑" onClick={() => setEditingFollow({ id: followUp.id, question: followUp.question, answer: followUp.answer, error: '' })}><PencilGlyph /></button>
+                          <button type="button" className="lr-noteIconBtn lr-noteDeleteIcon" aria-label={`删除第 ${index + 1} 条补充回答`} title="删除" onClick={() => { setEditingFollow(current => current?.id === followUp.id ? null : current); onRemoveFollowUp(note.id, followUp.id) }}><TrashGlyph /></button>
+                        </span>
+                      </div>
+                      {followUp.selectedText?.trim() && followUp.question.trim() !== '' ? (
+                        <div className="lr-noteFollowQuestion"><p>{followUp.question}</p></div>
+                      ) : null}
+                      <div className="lr-noteFollowAnswer lr-tutorMarkdown">
+                        <LessonMarkdown variant="tutor" markdown={followUp.answer} idPrefix={'note-follow-' + note.id + '-' + followUp.id} />
+                      </div>
+                    </>
+                  )}
+                </article>
+              ))}
+            </div>
           )}
-          <span className="lr-noteStatus" role="status">{saved ? '已保存 ✓' : ''}</span>
-          <div className="lr-noteFooterActions">
-            <button type="button" className="lr-editNote" onClick={() => { setSaved(false); setDraft(value) }}>编辑</button>
-            <button type="button" onClick={() => { setSaved(false); setConfirm(true) }}>删除</button>
-          </div>
-        </>}
-      </div>
-    </>}
+        </section>
+      )}
+      {note.syncError === undefined || note.syncError === '' ? null : (
+        <div className="lr-noteSyncError" role="alert">
+          <span>{note.syncError}</span>
+          <button type="button" disabled={syncing} onClick={retrySync}>{syncing ? '同步中…' : '重试同步'}</button>
+        </div>
+      )}
+    </div>
+    {draft === null && (confirm || note.author !== 'user' || saved) ? <div className="lr-noteFooter">
+      {confirm ? <><span>删除整条标注？</span>
+        <button type="button" onClick={() => { setConfirm(false); setError('') }}>取消</button>
+        <button type="button" className="lr-deleteNote" onClick={() => { if (!remove()) setError('删除失败，标注仍然保留。') }}>确认删除</button></> : <>
+        {note.author === 'user' ? null : (
+          <button type="button" className="lr-noteContinue" data-author="robot" onClick={onContinue}>
+            <span className="lr-noteContinueBadge"><RobotBadge /></span>
+            <span className="lr-noteContinueText">继续追问</span>
+            <Icon name="spark" size={12} />
+          </button>
+        )}
+        <span className="lr-noteStatus" role="status">{saved ? '已保存 ✓' : ''}</span>
+      </>}
+    </div> : null}
     {error && <p role="alert">{error}</p>}
   </section>
 }
